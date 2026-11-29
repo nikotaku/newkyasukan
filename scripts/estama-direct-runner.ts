@@ -36,7 +36,7 @@ async function request(body: Record<string,unknown>) {
 // 02の登録画面（/cast-register/）の人間確認（Turnstile）が、この環境の Chromium で通るかを診断する。
 // push で起動した回だけ行う（本番の作業や手動の audit には影響させない）。フォームは送信しない＝登録は作らない。
 try {
-  if (!process.env.ESTAMA_RUN_MODE) {
+  if (process.env.GITHUB_EVENT_NAME === 'push') {
     const probeBrowser = await chromium.launch({ headless: true, args: ['--disable-blink-features=AutomationControlled'] });
     const probeContext = await openContext(probeBrowser);
     const probePage = await probeContext.newPage();
