@@ -4,7 +4,7 @@ import { O2StoreAvailabilitySettings } from "@/components/O2StoreAvailabilitySet
 import StoreInfo from "./StoreInfo";
 import StoreContactMaster from "./StoreContactMaster";
 import HpSnsLinks from "./HpSnsLinks";
-import type { ComponentType } from "react";
+import type { LucideIcon } from "lucide-react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { Bell, BookOpen, Flag, Coins, CreditCard, FileText, Gift, Layers, Megaphone, MinusCircle, Phone, PlusCircle, Sparkles, UserCheck } from "lucide-react";
 import { AdminPageShell } from "@/components/AdminPageShell";
@@ -24,7 +24,7 @@ import PhoneSettings from "./PhoneSettings";
 type TabDef = {
   value: string;
   label: string;
-  icon: ComponentType<{ size?: number; className?: string }>;
+  icon: LucideIcon;
   render: () => JSX.Element;
 };
 
