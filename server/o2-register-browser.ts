@@ -39,7 +39,11 @@ export type O2TurnstileProbe = {
   tokenLength: number;
   waitedMs: number;
   challenge: boolean;
-  widget: { width: number; height: number; iframes: number } | null;
+  widget: { width: number; height: number; iframes: number; children: number } | null;
+  api: boolean;
+  webdriver: boolean;
+  requests: string[];
+  testSitekey: boolean;
   error?: string;
 };
 
@@ -94,9 +98,52 @@ export async function waitForTurnstile(page: Page, timeoutMs = 45000, stepMs = 5
 
 /** 画面を開いて、人間確認が通るかだけを確かめる（フォームは送信しない） */
 export async function probeO2Turnstile(page: Page): Promise<O2TurnstileProbe> {
+  const requests: string[] = [];
+  page.on('response', (response) => {
+    const url = response.url();
+    if (/challenges\.cloudflare\.com|\/turnstile\//.test(url) && requests.length < 8)
+      requests.push(`${response.status()} ${new URL(url).pathname.slice(0, 48)}`);
+  });
+  page.on('requestfailed', (request) => {
+    if (/challenges\.cloudflare\.com/.test(request.url()) && requests.length < 8)
+      requests.push(`failed ${new URL(request.url()).pathname.slice(0, 40)} ${request.failure()?.errorText || ''}`.slice(0, 90));
+  });
   try {
     await page.goto(O2_REGISTER_URL, { waitUntil: 'domcontentloaded', timeout: 45000 });
-    return await waitForTurnstile(page);
+    const result = await waitForTurnstile(page);
+    const details = await page
+      .evaluate(() => ({
+        api: typeof (window as unknown as { turnstile?: unknown }).turnstile !== 'undefined',
+        webdriver: navigator.webdriver === true,
+        children: document.querySelector('.cf-turnstile')?.children.length ?? 0,
+      }))
+      .catch(() => ({ api: false, webdriver: false, children: 0 }));
+    // Cloudflare の「必ず通る」テスト用サイトキーで、この環境が Turnstile のトークンを得られるか
+    let testSitekey = false;
+    try {
+      await page.setContent(
+        '<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>' +
+          '<div class="cf-turnstile" data-sitekey="1x00000000000000000000AA"></div>',
+      );
+      const started = Date.now();
+      while (Date.now() - started < 20000) {
+        if (await turnstileToken(page)) {
+          testSitekey = true;
+          break;
+        }
+        await page.waitForTimeout(500);
+      }
+    } catch {
+      testSitekey = false;
+    }
+    return {
+      ...result,
+      widget: result.widget ? { ...result.widget, children: details.children } : null,
+      api: details.api,
+      webdriver: details.webdriver,
+      requests,
+      testSitekey,
+    };
   } catch (error) {
     return {
       token: false,
@@ -104,6 +151,10 @@ export async function probeO2Turnstile(page: Page): Promise<O2TurnstileProbe> {
       waitedMs: 0,
       challenge: false,
       widget: null,
+      api: false,
+      webdriver: false,
+      requests,
+      testSitekey: false,
       error: `${error instanceof Error ? `${error.name}: ${error.message.split('\n')[0]}` : 'unknown'} @ ${path(page)}`,
     };
   }
