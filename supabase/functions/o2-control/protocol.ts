@@ -274,3 +274,26 @@ export function memberIds(html: string): Set<string> {
     [...html.matchAll(/\bid=["']member-(\d+)["']/gi)].map((m) => m[1]),
   );
 }
+
+/**
+ * 02が登録を受け付けなかったときの、画面のエラー文（短く）。error / alert / danger / flash / invalid の付いた要素の文、
+ * 無ければ「失敗・使用されています・正しくありません」などの文。送った値（パスワード・メール）は伏せる
+ */
+export function registerErrorHint(html: string, secrets: string[] = []): string {
+  const pieces: string[] = [];
+  const re = /<(div|p|span|li|ul|small)\b([^>]*)>([\s\S]*?)<\/\1>/gi;
+  for (const m of html.matchAll(re)) {
+    const cls = attrs(m[2]).class || "";
+    if (!/\b(error|errors|alert|danger|flash|invalid|warning|notice-error)\b/i.test(cls)) continue;
+    const t = text(m[3]);
+    if (t && !pieces.includes(t)) pieces.push(t);
+  }
+  if (!pieces.length) {
+    const body = text(html);
+    const sentence = /[^。！!？?]{0,60}(失敗しました|できませんでした|使用されています|登録されています|正しくありません|入力してください|もう一度お試し|確認できませんでした|不正な)[^。！!？?]{0,40}/.exec(body);
+    if (sentence) pieces.push(sentence[0].trim());
+  }
+  let out = pieces.join(" / ");
+  for (const secret of secrets) if (secret && secret.length >= 4) out = out.split(secret).join("＊＊＊");
+  return out.slice(0, 160);
+}

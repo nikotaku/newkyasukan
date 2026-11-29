@@ -374,6 +374,12 @@
 - 流れ：登録 → メール認証 → O2の審査待ち（5分ごとの確認）→ 審査が通ったら プロフィール・写真の反映 → 店舗連携の申請 → 店舗アカウントで自動承認（`autoApproveLink`）→ 本人のマイページに「設定完了」（`therapist_notifications` の `sns_ready`）。送った後に結果が分からないときは二重登録を防ぐため送り直さず `review_required`
 - 各段階（送信・認証済み・完了・失敗）は「エスたま自動化履歴」に「O2アカウントの自動作成」で残る（`estama_sync_reports` の results の kind = `o2_account`）
 
+## O2アカウントの自動作成（02の登録・連携管理 `/education?tab=media#o2-control`）
+
+- ボタン1つで enka_〇〇@enka-salon.jp・共通のパスワードで O2 のセラピスト登録を送り（Edge Function `o2-control`、表 `o2_account_jobs`）、認証コードのメール（`enka-salon.jp` は Cloudflare Email Routing → Worker `mail-intake` → `report-email-ingest` → `o2-control` の `ingest`）でコードを入れ、O2運営の審査が通ったら5分ごとの状態確認でプロフィール反映・艶華への連携申請と承認・本人への通知まで進む
+- **O2の登録画面（`/cast-register/`）には人間確認（Cloudflare Turnstile）がある**。2026-11-28〜29 の3件（天音かれん・三上りりか・早川みな）はこれで受け付けられず、認証メールも来ないまま「認証待ちの結果を確認できません」で止まっていた。02の運営側で「ヘッダー `X-ZR-Registration-Key` が合言葉と一致した登録は Turnstile を省く」ようにし、キャスカンはその合言葉を付けて送る。合言葉は Vault の `o2_registration_key`（画面の「登録用の合言葉」→ RPC `create_o2_registration_key`（オーナー、1回だけ表示）、状態は `o2_registration_key_status`、o2-control は `get_o2_registration_key`）。02側の見本（PHP、環境変数 `ZR_REGISTRATION_KEY`・`hash_equals`）は `src/lib/o2RegistrationKey.ts`。合言葉が無いと送信前に止める。02が入力画面に戻したときは画面のエラー文を残して送り直せる失敗（`failed`）にする（`registerErrorHint`、テスト `npm run test:o2`）。`20261129120000_o2_registration_key.sql`
+- @enka-salon.jp のアドレスで登録し直すときは Gmail の連携（`gmail-o2-verification-sync.gs`）を求めない（受付メールで届くため）
+
 ## セラピストのSNSアカウント（X・O2）の受け渡し
 
 - お店が作った X・O2 のログインID・パスワード（`cast_site_credentials`、スタッフ画面のセラピスト編集の「O2・X・魂セラピスト」で保存）を、セラピストのマイページのメニュー「SNSアカウント」（`?view=sns`）で本人が見られる。RPC `get_therapist_sns_account(p_token)`（anon可・トークンで本人確認）。画面は `src/components/therapist/TherapistSnsAccount.tsx`、例文・データは `src/lib/therapistSns.ts`
