@@ -3,6 +3,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { auditPreparedEstamaDiaryOnPage, runEstamaAvailabilityOnPage, runPreparedEstamaDiaryOnPage, runShiftJobOnPage, type PreparedEstamaDiary } from '../server/estama-automation.js';
 import { assertUploadedPhotoCount } from '../server/estama-photo-upload.js';
 import { loginEstamaAdmin, scrubSecrets } from '../server/estama-relogin.js';
+import { probeO2Turnstile } from '../server/o2-register-browser.js';
 
 const endpoint='https://enka-salon.jp/api/automations/estama-direct-runner';
 const mode=process.env.ESTAMA_RUN_MODE==='relogin'?'relogin':process.env.ESTAMA_RUN_MODE==='pr'?'pr':process.env.ESTAMA_RUN_MODE==='work'?'work':process.env.ESTAMA_RUN_MODE==='availability'?'availability':'audit';
@@ -30,6 +31,23 @@ async function request(body: Record<string,unknown>) {
   const response=await fetch(endpoint,{method:'POST',headers:{Authorization:`Bearer ${value}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
   if(!response.ok) throw new Error(`runner_http_${response.status}`);
   return response.json();
+}
+
+// 02の登録画面（/cast-register/）の人間確認（Turnstile）が、この環境の Chromium で通るかを診断する。
+// push で起動した回だけ行う（本番の作業や手動の audit には影響させない）。フォームは送信しない＝登録は作らない。
+try {
+  if (!process.env.ESTAMA_RUN_MODE) {
+    const probeBrowser = await chromium.launch({ headless: true, args: ['--disable-blink-features=AutomationControlled'] });
+    const probeContext = await openContext(probeBrowser);
+    const probePage = await probeContext.newPage();
+    probePage.setDefaultTimeout(15000);
+    const result = await probeO2Turnstile(probePage);
+    console.log(JSON.stringify({ event: 'o2_turnstile_probe', ...result }));
+    await probeContext.close().catch(() => {});
+    await probeBrowser.close().catch(() => {});
+  }
+} catch (error) {
+  console.log(JSON.stringify({ event: 'o2_turnstile_probe', error: error instanceof Error ? error.message.split('\n')[0] : 'unknown' }));
 }
 
 try {
