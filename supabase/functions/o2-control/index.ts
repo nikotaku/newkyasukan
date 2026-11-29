@@ -8,6 +8,7 @@ import {
   safeUrl,
   assertPage,
   parseVerificationMail,
+  registerErrorHint,
   relationRequests,
   relationShopId,
   memberIds,
@@ -127,11 +128,11 @@ class O2Session {
     if (!data || data.success !== true) fail("02側で処理が完了しませんでした");
     return data;
   }
-  async submit(form: Form, fields: Record<string, string>) {
+  async submit(form: Form, fields: Record<string, string>, extraHeaders: Record<string, string> = {}) {
     if (form.method !== "POST") fail("この02の操作形式は未確認です");
     return this.request(form.url, {
       method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      headers: { "Content-Type": "application/x-www-form-urlencoded", ...extraHeaders },
       body: new URLSearchParams({ ...form.fields, ...fields }),
     });
   }
@@ -890,6 +891,12 @@ async function processJob(job: Record<string, any>) {
     }
     if (cast.o2_created)
       fail("既に02作成済みです。「状態を確認」を使用してください");
+    // 02の登録画面には人間確認（Cloudflare Turnstile）がある。02の運営側で「合言葉の付いた登録は人間確認を省く」
+    // ようにしてあり、合言葉（Vault の o2_registration_key）を X-ZR-Registration-Key で送る。無ければ送っても
+    // 受け付けられない（認証コードのメールも来ない）ので、送る前に止める
+    const registrationKey = checked(await admin.rpc("get_o2_registration_key")) as string | null;
+    if (!registrationKey)
+      fail("02の登録用の合言葉が未設定です。02の登録・連携管理の「登録用の合言葉」を設定してください");
     const page = await session.request(`${BASE}/cast-register/`);
     const candidates = forms(page.html, page.url).filter(
       (f) =>
@@ -948,7 +955,8 @@ async function processJob(job: Record<string, any>) {
       agree_rules: f.inputs.find((i) => i.name === "agree_rules")?.value || "1",
     });
     submitted = true;
-    let result = await session.submit(f, fields);
+    const keyHeader = { "X-ZR-Registration-Key": registrationKey! };
+    let result = await session.submit(f, fields, keyHeader);
     const confirmation = forms(result.html, result.url).filter(
       (form) =>
         /登録内容.{0,10}確認|確認内容/.test(text(result.html)) &&
@@ -959,7 +967,7 @@ async function processJob(job: Record<string, any>) {
         ),
     );
     if (confirmation.length === 1)
-      result = await session.submit(confirmation[0], {});
+      result = await session.submit(confirmation[0], {}, keyHeader);
     const verify = forms(result.html, result.url).filter((f) =>
       f.inputs.some((i) =>
         /^(code|verification_code|verify_code|auth_code|otp)$/.test(
@@ -967,10 +975,25 @@ async function processJob(job: Record<string, any>) {
         ),
       ),
     );
-    if (verify.length !== 1)
-      fail(
-        "02へ登録を送信しましたが、認証待ちの結果を確認できません。重複登録を防ぐため停止しました",
+    if (verify.length !== 1) {
+      // 02が登録を受け付けなかったとき（同じ入力画面に戻された）は、画面のエラー文を残して「送り直せる」失敗にする
+      const backToForm = forms(result.html, result.url).some(
+        (form) =>
+          form.inputs.some((i) => i.name === "password_confirm") &&
+          form.inputs.some((i) => i.name === "stage_name_verify"),
       );
+      const reason = registerErrorHint(result.html, [
+        fields.password,
+        fields.email,
+      ]);
+      if (backToForm) {
+        submitted = false;
+        fail(`02が登録を受け付けませんでした${reason ? `（02の表示：${reason}）` : ""}`);
+      }
+      fail(
+        `02へ登録を送信しましたが、認証待ちの結果を確認できません。重複登録を防ぐため停止しました${reason ? `（02の表示：${reason}）` : ""}`,
+      );
+    }
     checked(
       await admin
         .from("o2_control_secrets")
@@ -1346,8 +1369,10 @@ Deno.serve(async (req) => {
             409,
           );
       }
-      // 自動作成は受付メール（Cloudflare → mail-intake）で認証コードを受けるので、Gmailの連携は見ない
-      if (kind === "register" && !auto) {
+      // 自動作成は受付メール（Cloudflare → mail-intake）で認証コードを受けるので、Gmailの連携は見ない。
+      // 自動作成で作った @enka-salon.jp のアドレスで登録し直すときも同じ（受付メールに届く）
+      const viaMailIntake = /@enka-salon\.jp$/i.test(d.cast.o2_login_email || "");
+      if (kind === "register" && !auto && !viaMailIntake) {
         const setting = checked(
           await admin
             .from("o2_control_settings")

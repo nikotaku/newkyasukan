@@ -21,6 +21,7 @@ import { useO2Control } from "@/hooks/useO2Control";
 import { useAdminStore } from "@/hooks/useAdminStore";
 import { callO2Control, O2_JOB_LABELS, type O2Request } from "@/lib/o2Control";
 import relayScript from "../../../scripts/gmail-o2-verification-sync.gs?raw";
+import { O2RegistrationKeyCard } from "@/components/sns/O2RegistrationKeyCard";
 
 type Cast = {
   cast_id: string;
@@ -258,6 +259,7 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
         onChanged={() => void state.refetch()}
       />
       <div className="border-t pt-3 space-y-2">
+        <O2RegistrationKeyCard />
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-sm font-medium">セラピストの登録状況</h4>
           <Button
