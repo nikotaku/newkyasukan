@@ -881,7 +881,8 @@ const ESTAMA_CAST_LIST_URL = "https://estama.jp/admin/cast/";
 async function estamaCastRowState(page: Page, externalId: string): Promise<"shown" | "hidden" | "missing"> {
   await page.goto(ESTAMA_CAST_LIST_URL, { waitUntil: "domcontentloaded" });
   await ensureAdminLogin(page);
-  const row = page.locator(`li.tg_block:has(a[href="/admin/cast_edit/${externalId}/"])`).first();
+  // 非表示の人の「編集」のリンクは /admin/cast_edit/<ID>/?disabled=true
+  const row = page.locator(`li.tg_block:has(a[href^="/admin/cast_edit/${externalId}/"])`).first();
   if (!(await row.count())) return "missing";
   return /(^|\s)disabled(\s|$)/.test((await row.getAttribute("class")) || "") ? "hidden" : "shown";
 }
@@ -917,6 +918,49 @@ export async function hideEstamaCast(page: Page, externalId: string, shopId: str
   const listed = await publicCheck();
   if (after === "shown" || listed === true) throw new Error("エステ魂で非表示になったことを確かめられませんでした");
   return { hidden: true };
+}
+
+/**
+ * 在籍に戻した人をエステ魂のセラピスト一覧で「表示」に戻す。
+ * 非表示の行の「表示する」（data-post="cast_enable"、押すとブラウザの確認が出る）を押し、行と公開の在籍一覧で確かめる。
+ * 「非表示のセラピストを除外する」がオンだと行は隠れている（display:none）ので、要素を直接クリックする。
+ */
+export async function showEstamaCast(page: Page, externalId: string, shopId: string | null | undefined) {
+  if (!/^\d+$/.test(externalId)) throw new Error("エステ魂のセラピストIDが正しくありません");
+  const publicCheck = async () => (shopId && /^\d+$/.test(shopId) ? estamaCastListedPublicly(page, shopId, externalId) : null);
+  const before = await estamaCastRowState(page, externalId);
+  if (before === "missing") throw new Error("エステ魂のセラピスト一覧にこの人がいません（エステ魂で削除された可能性）");
+  if (before === "shown") return { shown: true, already: true };
+  const button = page.locator(`a[data-post="cast_enable"][data-row="${externalId}"]`).first();
+  if (!(await button.count())) throw new Error("エステ魂のセラピスト一覧に「表示する」のボタンが見つかりません");
+  page.once("dialog", (dialog) => { void dialog.accept(); });
+  await Promise.all([
+    page.waitForResponse((response) => response.url().includes("/admin_post/cast_enable"), { timeout: 20_000 }).catch(() => null),
+    button.evaluate((element) => (element as HTMLElement).click()),
+  ]);
+  await page.waitForTimeout(1_500);
+  const after = await estamaCastRowState(page, externalId);
+  const listed = await publicCheck();
+  if (after !== "shown" || listed === false) throw new Error("エステ魂で表示に戻ったことを確かめられませんでした");
+  return { shown: true };
+}
+
+async function showCastJob(admin: AdminClient, page: Page, job: AutomationJob): Promise<Json> {
+  if (!job.cast_id) throw new Error("表示に戻すセラピストがありません");
+  const { data: external } = await admin.from("external_cast_profiles").select("id, external_cast_id")
+    .eq("cast_id", job.cast_id).eq("provider", "estama").maybeSingle();
+  const externalId = (external as { external_cast_id?: string | null } | null)?.external_cast_id;
+  if (!externalId) return { skipped: true, reason: "not_listed_on_estama" };
+  const { data: connectionRow } = await admin.from("automation_connections").select("shop_id")
+    .eq("store_id", job.store_id).eq("provider", "estama").maybeSingle();
+  const result = await showEstamaCast(page, externalId, (connectionRow as { shop_id?: string | null } | null)?.shop_id);
+  await admin.from("casts").update({ estama_listed: true }).eq("id", job.cast_id);
+  // 非表示の間に変わった名前・写真などを、続けてプロフィール同期で送る
+  await admin.rpc("enqueue_estama_job", {
+    p_store_id: job.store_id, p_job_type: "estama_register_cast", p_cast_id: job.cast_id, p_shift_id: null,
+    p_dedupe_key: `estama:cast:${job.cast_id}`, p_payload: { source: "cast_returned" },
+  });
+  return { ...result, externalId, action: "show" } as Json;
 }
 
 async function hideCastJob(admin: AdminClient, page: Page, job: AutomationJob): Promise<Json> {
@@ -4312,6 +4356,7 @@ export async function processAvailableJobs(
         usedPage = true;
         let result: Json;
         if (isHideJob) result = await hideCastJob(admin, page, job);
+        else if (job.job_type === "estama_register_cast" && job.payload?.action === "show") result = await showCastJob(admin, page, job);
         else if (job.job_type === "estama_register_cast") result = await registerCast(admin, page, job, connection, options.soulCredentials);
         else if (job.job_type === "estama_sync_shift") result = await syncShift(admin, page, job, connection);
         else if (job.job_type === "estama_post_diary") result = await postEstamaDiary(admin, page, job);

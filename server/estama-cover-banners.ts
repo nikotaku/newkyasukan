@@ -1,14 +1,15 @@
 // エステ魂のカバー画像（店舗プロフィール「集客用 カバー画像」の3枠。店舗ページ上部のスライド）を、
 // HPのトップバナーと同じセラピストのバナーで入れ替える。
 //   pg_cron（private.dispatch_estama_cover_banners）→ /api/cron/estama-appeal?action=estama-scout（mode: cover-banners）
-//   1. その営業日の出勤から、HPと同じ決め方（castHeroBannersForDay）でバナーを並べ、設定の枠の数だけ先頭から使う
+//   1. その営業日の出勤から、HPと同じ決め方（castHeroBannersForDay）でバナーを並べ、設定の枠の数だけ先頭から使う。
+//      枠が余ればHPの画像バナー（stores.settings.hero_banners）を入れる（HPのトップと同じ並び）
 //   2. HPの /banner-render（1000×500）をブラウザで開いて撮る（HPと同じデザイン・同じ写真）
 //   3. エステ魂の /admin/shop/profile/edit/ で、その枠に画像を入れて「保存する」（「保存と同時に上位表示する」は外す）
 //   4. 店舗ページで画像が替わったことを確かめて、RPC finish_estama_cover_rotation に記録（露出ノルマも）
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Page } from "playwright-core";
 import { castHeroBannersForDay, type BannerShiftRow } from "../src/lib/castHeroBanners.js";
-import { assignCoverSlots, bannerRenderUrl, type CoverAssignment } from "./estama-cover-slots.js";
+import { assignCoverSlots, bannerRenderUrl, heroBannerImages, type CoverAssignment } from "./estama-cover-slots.js";
 import {
   connectSession,
   createBrowserSession,
@@ -43,6 +44,25 @@ async function loadDayBanners(client: SupabaseClient, storeId: string, date: str
     .order("start_time");
   if (error) throw new Error(`出勤を読めませんでした：${error.message}`);
   return castHeroBannersForDay((data ?? []) as unknown as BannerShiftRow[], date, Number.MAX_SAFE_INTEGER);
+}
+
+async function loadHeroImages(client: SupabaseClient, storeId: string) {
+  const { data, error } = await client.from("stores").select("settings").eq("id", storeId).maybeSingle();
+  if (error) throw new Error(`HPのバナーを読めませんでした：${error.message}`);
+  return heroBannerImages((data?.settings as { hero_banners?: unknown } | null)?.hero_banners);
+}
+
+/** HPの画像バナーを 1000×500 に収めて（はみ出しは切る）PNGにする */
+async function renderImageBanner(page: Page, url: string) {
+  await page.setViewportSize({ width: ESTAMA_COVER_WIDTH, height: ESTAMA_COVER_HEIGHT });
+  const safe = url.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  await page.setContent(
+    `<html><body style="margin:0;background:#000"><img id="b" src="${safe}" style="display:block;width:${ESTAMA_COVER_WIDTH}px;height:${ESTAMA_COVER_HEIGHT}px;object-fit:cover"></body></html>`,
+    { waitUntil: "load" },
+  );
+  const ok = await page.locator("#b").evaluate((image) => (image as HTMLImageElement).complete && (image as HTMLImageElement).naturalWidth > 0);
+  if (!ok) throw new Error("HPのバナー画像を読めませんでした");
+  return page.screenshot({ type: "png", clip: { x: 0, y: 0, width: ESTAMA_COVER_WIDTH, height: ESTAMA_COVER_HEIGHT } });
 }
 
 /** /banner-render を開いて 1000×500 のPNGを撮る */
@@ -131,8 +151,9 @@ export async function rotateEstamaCoverBanners(client: SupabaseClient, runToken:
       p_run_token: runToken,
       p_status: status,
       p_slots: assignments.map((item) => item.slot),
-      p_cast_ids: assignments.map((item) => item.banner.castId),
-      p_cast_names: assignments.map((item) => item.banner.name),
+      // 露出ノルマに記録するのはセラピストのバナーだけ（HPの画像バナーは名前を「HPバナー」で残す）
+      p_cast_ids: assignments.flatMap((item) => (item.banner ? [item.banner.castId] : [])),
+      p_cast_names: assignments.map((item) => item.banner?.name ?? "HPバナー"),
       p_image_urls: imageUrls,
       p_error: error ?? null,
     });
@@ -144,9 +165,9 @@ export async function rotateEstamaCoverBanners(client: SupabaseClient, runToken:
     return { status: "skipped", reason: "disabled" };
   }
   const banners = await loadDayBanners(client, started.storeId, started.date);
-  const assignments = assignCoverSlots(started.slots, banners);
+  const assignments = assignCoverSlots(started.slots, banners, await loadHeroImages(client, started.storeId));
   if (!assignments.length) {
-    await finish("skipped", [], [], "今日の出勤にバナーの素材があるセラピストがいません（カバー画像はそのまま）");
+    await finish("skipped", [], [], "今日の出勤にバナーの素材があるセラピストがいなく、HPの画像バナーもありません（カバー画像はそのまま）");
     return { status: "skipped", reason: "no-banners" };
   }
 
@@ -166,7 +187,12 @@ export async function rotateEstamaCoverBanners(client: SupabaseClient, runToken:
       const images: Array<{ slot: number; png: Buffer }> = [];
       try {
         for (const item of assignments) {
-          images.push({ slot: item.slot, png: await renderBanner(renderPage, bannerRenderUrl(SITE_URL, started.storeId, started.date, item.banner.castId)) });
+          images.push({
+            slot: item.slot,
+            png: item.banner
+              ? await renderBanner(renderPage, bannerRenderUrl(SITE_URL, started.storeId, started.date, item.banner.castId))
+              : await renderImageBanner(renderPage, item.imageUrl),
+          });
         }
       } finally {
         await renderPage.close().catch(() => undefined);
@@ -195,7 +221,7 @@ export async function rotateEstamaCoverBanners(client: SupabaseClient, runToken:
       }
       const publicCovers = connection.shop_id ? await readPublicCovers(page, String(connection.shop_id)).catch(() => []) : [];
       await finish("done", assignments, imageUrls);
-      return { status: "done", slots: assignments.map((item) => item.slot), casts: assignments.map((item) => item.banner.name), publicCovers: publicCovers.length };
+      return { status: "done", slots: assignments.map((item) => item.slot), casts: assignments.map((item) => item.banner?.name ?? "HPバナー"), publicCovers: publicCovers.length };
     } finally {
       await disconnect(browser);
     }

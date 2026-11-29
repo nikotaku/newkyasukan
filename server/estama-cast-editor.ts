@@ -36,6 +36,8 @@ export function estamaCastEditUrlCandidates(externalId: string | null | undefine
   const urls = [
     savedUrl && estamaCastIdFromUrl(savedUrl) === externalId ? savedUrl : null,
     `https://estama.jp/admin/cast_edit/${externalId}/`,
+    // 非表示にしたセラピストの編集画面は ?disabled=true 付き（一覧の「編集」のリンク。2026-11 に確認）
+    `https://estama.jp/admin/cast_edit/${externalId}/?disabled=true`,
     `https://estama.jp/admin/cast_edit/?cast_id=${externalId}`,
     `https://estama.jp/admin/cast_edit/?id=${externalId}`,
   ];
