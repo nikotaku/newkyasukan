@@ -2,12 +2,44 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  accountEmail,
+  accountNameCandidates,
   decideSoulAccount,
   isEmailAddress,
+  kanaToRomaji,
   o2SoulLogin,
+  pickAccountLocalPart,
   storedSoulLogin,
   takenLocalParts,
-} from "../src/lib/soulAccount.ts";
+} from "../server/estama-soul-account.ts";
+import {
+  accountEmail as srcAccountEmail,
+  accountNameCandidates as srcAccountNameCandidates,
+  kanaToRomaji as srcKanaToRomaji,
+  pickAccountLocalPart as srcPickAccountLocalPart,
+} from "../src/lib/therapistAccountId.ts";
+
+// server 側にも同じユーザー名の作り方を持っている（Vercel の関数から src/lib の .ts を読めないため）。
+// 2つがずれていないことを確かめる
+test("サーバー側のユーザー名の作り方が画面側と同じ", () => {
+  const samples = [
+    { name: "如月ゆず", name_kana: "キサラギユズ" },
+    { name: "天音かれん", name_kana: "アマネカレン" },
+    { name: "三上りりか" },
+    { name: "テスト花子", name_en: "Hanako Test" },
+    { name: "りりか&ももか" },
+    { name: "源氏名未定" },
+    { name: "しょうこ", name_kana: "ショウコ" },
+  ] as const;
+  for (const sample of samples) {
+    assert.deepEqual(accountNameCandidates(sample), srcAccountNameCandidates(sample));
+    for (const used of [[], ["enka_yuzu"], ["enka_karen", "enka_amane"]]) {
+      assert.deepEqual(pickAccountLocalPart(sample, used), srcPickAccountLocalPart(sample, used));
+    }
+  }
+  assert.equal(kanaToRomaji("まっちゃ"), srcKanaToRomaji("まっちゃ"));
+  assert.equal(accountEmail("enka_yuzu"), srcAccountEmail("enka_yuzu"));
+});
 
 test("保存済みの魂セラピストのログイン情報はそのまま使う（メールのIDにも対応）", () => {
   assert.deepEqual(
