@@ -3,7 +3,6 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { auditPreparedEstamaDiaryOnPage, runEstamaAvailabilityOnPage, runPreparedEstamaDiaryOnPage, runShiftJobOnPage, type PreparedEstamaDiary } from '../server/estama-automation.js';
 import { assertUploadedPhotoCount } from '../server/estama-photo-upload.js';
 import { loginEstamaAdmin, scrubSecrets } from '../server/estama-relogin.js';
-import { submitO2Registration } from '../server/o2-register-browser.js';
 
 const endpoint='https://enka-salon.jp/api/automations/estama-direct-runner';
 const mode=process.env.ESTAMA_RUN_MODE==='relogin'?'relogin':process.env.ESTAMA_RUN_MODE==='pr'?'pr':process.env.ESTAMA_RUN_MODE==='work'?'work':process.env.ESTAMA_RUN_MODE==='availability'?'availability':'audit';
@@ -22,13 +21,13 @@ function openContext(target: Browser) {
   return target.newContext({locale:'ja-JP',timezoneId:'Asia/Tokyo',viewport:{width:1440,height:1000},userAgent});
 }
 
-async function request(body: Record<string,unknown>, timeoutMs=30000) {
+async function request(body: Record<string,unknown>) {
   const url=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL!);
   url.searchParams.set('audience','https://enka-salon.jp/estama-direct-runner');
   const identity=await fetch(url,{headers:{Authorization:`Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}`},signal:AbortSignal.timeout(15000)});
   if(!identity.ok) throw new Error('identity_unavailable');
   const {value}=await identity.json();
-  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:`Bearer ${value}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeoutMs)});
+  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:`Bearer ${value}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
   if(!response.ok) throw new Error(`runner_http_${response.status}`);
   return response.json();
 }
@@ -182,26 +181,6 @@ try {
     while(processed<80 && Date.now()-started<12*60000 && !leaseLost) {
       const {work}=await request({action:'claim'});
       if(!work) break;
-      if(work.type==='o2') {
-        // 02の登録：画面を開いて入力・送信し、認証コードの入力に使う Cookie を受け口へ渡す（コードはメールで入る）
-        const secrets=[work.form?.password, work.form?.email];
-        browser ||= await chromium.launch({headless:true,args:['--disable-blink-features=AutomationControlled']});
-        const o2Context=await openContext(browser);
-        const o2Page=await o2Context.newPage(); o2Page.setDefaultTimeout(20000); o2Page.setDefaultNavigationTimeout(45000);
-        try {
-          const outcome=await submitO2Registration(o2Context,o2Page,work.form);
-          const safe = outcome.kind==='awaiting_email' ? outcome
-            : {...outcome, reason: scrubSecrets(String(outcome.reason),secrets).slice(0,300)};
-          await request({action:'o2_finish',jobId:work.jobId,outcome:safe});
-          if(outcome.kind!=='awaiting_email') ok=false;
-        } catch(error) {
-          ok=false;
-          const reason=scrubSecrets(error instanceof Error?error.message.split('\n')[0]:String(error),secrets).slice(0,300);
-          await request({action:'o2_finish',jobId:work.jobId,outcome:{kind:'unknown',reason:`ブラウザの操作を完了できませんでした：${reason}`,screen:''}}).catch(()=>{leaseLost=true;});
-        } finally { await o2Context.close().catch(()=>{}); }
-        processed++;
-        continue;
-      }
       current={jobId:work.jobId,lease:work.lease};
       if(work.type==='shift') {
         const secrets=[work.adminLogin?.mail,work.adminLogin?.password];

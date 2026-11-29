@@ -4,13 +4,8 @@ import { availabilityFailurePayload, availabilitySuccessPayload } from './estama
 import type { EstamaAvailabilityRefreshResult } from './estama-automation.js';
 import { verifyActionsIdentity } from './github-actions-identity.js';
 import { summarizeAutomation } from './automation-runner-summary.js';
-import { isValidO2SessionUrl, o2JobStatus, sanitizeO2Cookies } from './o2-registration-session.js';
 
 const STORE_ID = '404499ab-5350-490f-9608-5814faffda6f';
-// 02の登録は、人間確認（Cloudflare Turnstile）があるためブラウザで入力する（エステ魂と同じランナー）。
-// 送信できる画面の条件は Edge Function o2-control と同じ（艶華・enka-salon.jp・宮城）
-const O2_AREA_LABEL = '宮城';
-const O2_PUBLIC_BASE = 'https://enka-salon.jp';
 type Request = { method?: string; headers?: Record<string, string | string[] | undefined>; body?: Record<string, unknown>; query?: Record<string, string | string[] | undefined> };
 type Response = { status(code: number): Response; json(body: unknown): void; setHeader(name: string, value: string): void };
 // 送信前の準備で止まった理由。管理画面にそのまま出す（認証情報・本文は含めない）。
@@ -40,111 +35,6 @@ async function prepare(admin: ReturnType<typeof getAdminClient>, castId: string,
     cast: { name: cast.data.name, externalId: external.data.external_cast_id, remoteName: external.data.remote_name, publicUrl: external.data.public_profile_url, shopId: connection.data?.shop_id },
     post: post.data ? { title: post.data.title, body: post.data.body, imageUrls: post.data.image_urls } : { body: '', imageUrls: [] },
   };
-}
-
-// 02の登録の進み具合を「エスたま自動化履歴」（estama_sync_reports）に残す。results の kind = o2_account
-async function logO2Account(admin: ReturnType<typeof getAdminClient>, castId: string, status: 'success'|'warning'|'error', step: string, summary: string) {
-  const cast = checked(await admin.from('casts').select('name').eq('id', castId).maybeSingle()) as { name: string } | null;
-  const now = new Date().toISOString();
-  const result = await admin.from('estama_sync_reports').insert({
-    store_id: STORE_ID, status, started_at: now, finished_at: now, total_count: 1, success_count: status === 'success' ? 1 : 0,
-    cast_names: cast?.name ? [cast.name] : [], summary, results: [{ kind: 'o2_account', step }],
-    fatal_error: status === 'error' ? summary.slice(0, 1000) : null,
-  });
-  if (result.error) console.error('o2_account log failed', result.error.message);
-}
-
-// 02の登録ジョブ（queued）を1つ受け取る。ブラウザでの入力に必要な値はここでDBから組み立てる
-async function hasQueuedO2Registration(admin: ReturnType<typeof getAdminClient>) {
-  const row = await admin.from('o2_account_jobs').select('id')
-    .eq('store_id', STORE_ID).eq('kind', 'register').eq('status', 'queued').limit(1).maybeSingle();
-  return Boolean(row.data);
-}
-
-async function claimO2Registration(admin: ReturnType<typeof getAdminClient>) {
-  const next = checked(await admin.from('o2_account_jobs').select('id,cast_id')
-    .eq('store_id', STORE_ID).eq('kind', 'register').eq('status', 'queued')
-    .order('created_at', { ascending: true }).limit(1).maybeSingle()) as { id: string; cast_id: string } | null;
-  if (!next) return null;
-  const now = new Date().toISOString();
-  // 状態の条件付き更新で受ける（ブラウザの実行と o2-control が同じジョブを二重に扱わない）
-  const claimed = checked(await admin.from('o2_account_jobs')
-    .update({ status: 'running', started_at: now, updated_at: now })
-    .eq('id', next.id).eq('status', 'queued').select('id,cast_id').maybeSingle()) as { id: string; cast_id: string } | null;
-  if (!claimed) return null;
-  try {
-    const [cast, credentials, store] = await Promise.all([
-      admin.from('casts').select('id,name,is_active,is_visible,o2_created,o2_login_email,photo,age').eq('store_id', STORE_ID).eq('id', claimed.cast_id).maybeSingle(),
-      admin.from('cast_site_credentials').select('login_id,password').eq('store_id', STORE_ID).eq('cast_id', claimed.cast_id).eq('site', 'o2').maybeSingle(),
-      admin.from('stores').select('name,custom_domain').eq('id', STORE_ID).single(),
-    ]);
-    [cast, credentials, store].forEach(checked);
-    const c = cast.data as Record<string, any> | null;
-    const cred = credentials.data as { login_id: string | null; password: string | null } | null;
-    const s = store.data as { name: string; custom_domain: string | null } | null;
-    if (!c?.is_active) throw new PrepareError('在籍中のセラピストが見つかりません');
-    if (c.o2_created) throw new PrepareError('02は作成済みです');
-    if (!cred?.login_id || !cred.password || !c.o2_login_email) throw new PrepareError('先に02の登録メール・ユーザー名・パスワードをSNS設定に保存してください');
-    if (!c.is_visible || !c.photo || !c.age || Number(c.age) < 18) throw new PrepareError('HPで公開中・写真あり・18歳以上のプロフィールを先に用意してください');
-    if (s?.name !== '艶華' || s?.custom_domain !== 'enka-salon.jp') throw new PrepareError('この店舗の02登録エリアをまだ設定していません');
-    return {
-      type: 'o2',
-      jobId: claimed.id,
-      castId: c.id,
-      castName: c.name,
-      form: {
-        username: cred.login_id,
-        email: c.o2_login_email,
-        password: cred.password,
-        areaLabel: O2_AREA_LABEL,
-        shopName: s.name,
-        stageName: c.name,
-        profileUrl: `${O2_PUBLIC_BASE}/casts/${c.id}`,
-      },
-    };
-  } catch (error) {
-    const reason = error instanceof PrepareError ? error.message : 'セラピストの設定を確認してください';
-    await admin.from('o2_account_jobs').update({ status: 'failed', error: `${reason}（送信前に停止）`, updated_at: new Date().toISOString() }).eq('id', claimed.id).eq('status', 'running');
-    await logO2Account(admin, claimed.cast_id, 'error', 'failed', `O2のアカウント作成を始められませんでした：${reason}`);
-    return null;
-  }
-}
-
-// ブラウザで登録を送った結果を受け取る。認証コードの入力に使う Cookie だけを預かり、コードは今まで通りメールで入れる
-async function finishO2Registration(admin: ReturnType<typeof getAdminClient>, body: Record<string, unknown>) {
-  const jobId = String(body?.jobId || '');
-  const job = checked(await admin.from('o2_account_jobs').select('id,store_id,cast_id,status,username')
-    .eq('id', jobId).eq('store_id', STORE_ID).eq('kind', 'register').maybeSingle()) as Record<string, any> | null;
-  if (!job) return { ok: false, error: 'job_not_found' };
-  if (job.status !== 'running') return { ok: false, error: 'job_not_running' };
-  const outcome = (body?.outcome || {}) as Record<string, any>;
-  const kind = String(outcome.kind || '');
-  const reason = typeof outcome.reason === 'string' ? outcome.reason.replace(/\S+@\S+/g, '[mail]').slice(0, 300) : '';
-  const now = new Date().toISOString();
-  if (o2JobStatus(kind) === 'awaiting_email') {
-    const url = outcome?.session?.url;
-    if (!isValidO2SessionUrl(url)) return { ok: false, error: 'invalid_session' };
-    const cookies = sanitizeO2Cookies(outcome?.session?.cookies);
-    if (!Object.keys(cookies).length) return { ok: false, error: 'invalid_session' };
-    checked(await admin.from('o2_control_secrets').upsert({
-      job_id: job.id, session: { cookies, url }, code: null, message_id: null, code_received_at: null,
-      expires_at: new Date(Date.now() + 10 * 60000).toISOString(),
-    }, { onConflict: 'job_id' }));
-    checked(await admin.from('o2_account_jobs').update({ status: 'awaiting_email', error: null, updated_at: now }).eq('id', job.id).eq('status', 'running'));
-    await logO2Account(admin, job.cast_id, 'success', 'submitted', `O2へアカウント（${job.username}）の登録を送りました。認証メールを待っています`);
-    return { ok: true, status: 'awaiting_email' };
-  }
-  if (kind === 'rejected' || kind === 'blocked') {
-    const text = reason || (kind === 'blocked' ? '人間確認（Turnstile）が通りませんでした' : '02が登録を受け付けませんでした');
-    checked(await admin.from('o2_account_jobs').update({ status: 'failed', error: text, updated_at: now }).eq('id', job.id).eq('status', 'running'));
-    await logO2Account(admin, job.cast_id, 'error', 'failed', `O2のアカウント作成ができませんでした：${text}`);
-    return { ok: true, status: 'failed' };
-  }
-  // 送ったかどうか分からないときは、二重登録を防ぐため送り直さない
-  const text = `02へ登録を送りましたが、結果を確認できません。重複登録を防ぐため停止しました${reason ? `（${reason}）` : ''}`;
-  checked(await admin.from('o2_account_jobs').update({ status: 'review_required', error: text, updated_at: now }).eq('id', job.id).eq('status', 'running'));
-  await logO2Account(admin, job.cast_id, 'warning', 'failed', text);
-  return { ok: true, status: 'review_required' };
 }
 
 export default async function handler(req: Request, res: Response) {
@@ -180,7 +70,7 @@ export default async function handler(req: Request, res: Response) {
     const settings = checked(await admin.from('automation_runner_settings').select('*').eq('store_id',STORE_ID).single()) as any;
     if (action === 'start') {
       const mode = req.body?.mode === 'relogin' ? 'relogin' : req.body?.mode === 'pr' ? 'pr' : req.body?.mode === 'work' ? 'work' : req.body?.mode === 'availability' ? 'availability' : 'audit';
-      if ((mode==='relogin' && (!settings.relogin_enabled || identity.event_name!=='workflow_dispatch')) || (mode==='pr' && identity.event_name!=='workflow_dispatch') || (mode==='work' && (!(settings.diary_enabled || settings.shift_enabled || await hasQueuedO2Registration(admin)) || identity.event_name!=='workflow_dispatch'))
+      if ((mode==='relogin' && (!settings.relogin_enabled || identity.event_name!=='workflow_dispatch')) || (mode==='pr' && identity.event_name!=='workflow_dispatch') || (mode==='work' && (!(settings.diary_enabled || settings.shift_enabled) || identity.event_name!=='workflow_dispatch'))
         || (mode==='availability' && (!settings.availability_enabled || identity.event_name!=='workflow_dispatch'))
         || (mode==='audit' && !settings.audit_enabled)) { res.status(409).json({ error:'runner_disabled' }); return; }
       // Usage is advisory for the public repository's standard hosted runner.
@@ -242,7 +132,7 @@ export default async function handler(req: Request, res: Response) {
       // 出勤同期で画面を開かずに済むもの（同期の対象外の日など）はここで終わらせ、次の作業を渡す
       for (let skipped = 0; skipped < 30; skipped++) {
         const job = checked(await admin.rpc('claim_estama_direct_job',{p_store_id:STORE_ID,p_run_id:runId})) as any;
-        if (!job) break;
+        if (!job) { res.status(200).json({ work:null }); return; }
         if (job.job_type !== 'estama_sync_shift') { await claimDiary(job); return; }
         let plan;
         try { plan = await prepareShiftJob(admin, job, await shiftConnection()); }
@@ -257,13 +147,7 @@ export default async function handler(req: Request, res: Response) {
         }
         res.status(200).json({ work: { type:'shift', jobId:job.id, lease:job.runner_lease, plan, adminLogin: await adminLogin() } }); return;
       }
-      // エステ魂の作業が無いときは、02の登録（ブラウザで入力する）を渡す
-      res.status(200).json({ work: await claimO2Registration(admin) }); return;
-    }
-    if (action === 'o2_finish') {
-      if (run.mode!=='work') throw new Error('invalid_mode');
-      const result = await finishO2Registration(admin, req.body || {});
-      res.status(result.ok ? 200 : 409).json(result); return;
+      res.status(200).json({ work:null }); return;
     }
     if (action === 'availability_claim') {
       // 「ご案内状況」の更新の依頼（起動役が availability_requested_at を入れる）を1回だけ受け取る
