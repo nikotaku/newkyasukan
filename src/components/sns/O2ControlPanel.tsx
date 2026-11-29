@@ -304,11 +304,16 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
                     const auto =
                       !recheck &&
                       (!c.credential_configured || !c.o2_login_email);
-                    const action = recheck
-                      ? "check"
-                      : auto
-                        ? "auto-register"
-                        : "register";
+                    // 登録の送信は02の人間確認（Turnstile）のため自動ではできない。
+                    // 値がそろっている人は、ブラウザで登録してもらったあと「状態を確認」から進める
+                    if (!recheck && !auto)
+                      return (
+                        <p className="text-[11px] text-muted-foreground text-right max-w-[17rem]">
+                          02の登録はブラウザで（{c.o2_login_email}
+                          ）。登録できたら「状態を確認」
+                        </p>
+                      );
+                    const action = recheck ? "check" : "auto-register";
                     return (
                       <Button
                         size="sm"
@@ -321,11 +326,7 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
                         {busy === c.cast_id ? (
                           <Loader2 size={13} className="mr-1 animate-spin" />
                         ) : null}
-                        {recheck
-                          ? "状態を確認"
-                          : auto
-                            ? "O2アカウントを自動作成"
-                            : "登録を開始"}
+                        {recheck ? "状態を確認" : "O2アカウントを自動作成"}
                       </Button>
                     );
                   })()}
@@ -361,7 +362,7 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
                 )}
                 {!c.credential_configured && !c.o2_created && (
                   <p className="text-xs text-muted-foreground">
-                    自動作成：ユーザー名・メールは enka_（源氏名の名前のローマ字）@enka-salon.jp、パスワードは共通のものを使います。
+                    自動作成：ユーザー名・メールは enka_（源氏名の名前のローマ字）@enka-salon.jp、パスワードは共通のものを使います。02の登録はブラウザ（02の登録ページ）で行ってください。
                   </p>
                 )}
               </div>
