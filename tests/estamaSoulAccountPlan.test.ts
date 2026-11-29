@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { planSoulAccount } from "../server/estama-soul-account.ts";
+import { planSoulAccount } from "../src/lib/soulAccountPlan.ts";
 
 type Row = Record<string, unknown>;
 
