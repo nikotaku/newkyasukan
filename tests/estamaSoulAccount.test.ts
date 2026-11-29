@@ -141,3 +141,17 @@ test("使われているユーザー名はメールの@より前で数える", (
   assert.equal(isEmailAddress("a@b.co"), true);
   assert.equal(isEmailAddress("enka_yuzu"), false);
 });
+
+// Vercel の関数は src/lib を .js に変換して配置するが、コード中の .ts 指定は変換しない。
+// server 配下で .ts 拡張子の相対 import を書くと、本番で ERR_MODULE_NOT_FOUND になる（2026-11-29 の障害）
+test("server の相対 import は拡張子 .js に統一する", async () => {
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const dir = new URL("../server/", import.meta.url);
+  const broken = [];
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith(".ts")) continue;
+    const source = readFileSync(new URL(file, dir), "utf8");
+    if (/from ["']\.{1,2}\/[^"']*\.ts["']/.test(source)) broken.push(file);
+  }
+  assert.deepEqual(broken, []);
+});
