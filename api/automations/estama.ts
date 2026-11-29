@@ -2,6 +2,7 @@ import {
   assertStoreManager,
   authenticateUser,
   enqueueCastJob,
+  enqueueSoulSetupJob,
   EstamaSubmissionUncertainError,
   getAdminClient,
   getConnection,
@@ -254,7 +255,7 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
       if (!castId) throw new Error("castId が必要です");
       const { data: cast } = await admin.from("casts").select("id,store_id").eq("id", castId).eq("store_id", storeId).eq("is_active", true).maybeSingle();
       if (!cast) throw new Error("対象セラピストが見つかりません");
-      const jobId = await enqueueCastJob(admin, storeId, castId);
+      const jobId = await enqueueCastJob(admin, storeId, castId, "manual_run", { withSoul: source.withSoul === true });
       if (source.background === true) {
         // 画面を閉じても・通信が切れても最後まで処理する（レスポンス後も関数を maxDuration まで生かす）
         waitUntil(processAvailableJobs(admin, { jobId, limit: 1 }).then((results) => {
@@ -267,6 +268,39 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
       }
       const results = await processAvailableJobs(admin, { jobId, limit: 1 });
       res.status(200).json({ results });
+      return;
+    }
+    if (action === "soul-setup") {
+      // 魂セラピストの初回登録だけを行う（ボタン1つ）。ログイン情報はサーバー側で用意し、保存済みの値は変えない
+      const castId = stringValue(source.castId);
+      if (!castId) throw new Error("castId が必要です");
+      const [{ data: cast }, { data: profile }] = await Promise.all([
+        admin.from("casts").select("id").eq("id", castId).eq("store_id", storeId).eq("is_active", true).maybeSingle(),
+        admin.from("external_cast_profiles").select("soul_status").eq("cast_id", castId).eq("store_id", storeId).eq("provider", "estama").maybeSingle(),
+      ]);
+      if (!cast) throw new Error("対象セラピストが見つかりません");
+      if (!profile) throw new Error("先にエステ魂へ登録してください");
+      if (profile.soul_status === "configured") {
+        res.status(200).json({ ok: true, alreadyConfigured: true, results: [] });
+        return;
+      }
+      // 同じ人の登録・初回登録が動いている間にブラウザを2つ開かない
+      const { data: activeJob } = await admin.from("automation_jobs")
+        .select("id,status")
+        .eq("store_id", storeId).eq("provider", "estama").eq("job_type", "estama_register_cast").eq("cast_id", castId)
+        .in("status", ["queued", "running", "waiting_for_login"]).limit(1).maybeSingle();
+      if (activeJob) {
+        res.status(202).json({ queued: false, skipped: true, reason: "already_running", results: [] });
+        return;
+      }
+      const jobId = await enqueueSoulSetupJob(admin, storeId, castId);
+      if (source.background === true) {
+        runInBackground("estama_soul_setup_background", processAvailableJobs(admin, { jobId, limit: 1 }));
+        res.status(202).json({ jobId, queued: true, results: [] });
+        return;
+      }
+      const results = await processAvailableJobs(admin, { jobId, limit: 1 });
+      res.status(200).json({ jobId, results });
       return;
     }
     if (action === "run-profile-sync") {

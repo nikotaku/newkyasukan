@@ -13,6 +13,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { isValidEmail } from "@/lib/email";
 import { hasSavedXId, normalizeXId } from "@/lib/sns-connection-status";
 import { O2AutoCreateButton, O2ControlPanel } from "@/components/sns/O2ControlPanel";
+import { getEstamaJobStatus, startSoulSetup } from "@/lib/estamaAutomation";
 
 type O2Row = {
   cast_id: string;
@@ -252,6 +253,9 @@ export default function O2Management({ castId, onSaved }: { castId?: string; onS
   const [openingCastId, setOpeningCastId] = useState<string | null>(null);
   // マイページへの「XとO2の準備ができました」のお知らせ（セラピストごとに最新の1件）
   const [notices, setNotices] = useState<Map<string, SnsNotice>>(new Map());
+  // 魂セラピストの初回登録（ボタン1つ）の状態。エステ魂の連携情報（external_cast_profiles）から読む
+  const [soulProfile, setSoulProfile] = useState<{ soul_status: string; last_error: string | null } | null>(null);
+  const [soulBusy, setSoulBusy] = useState(false);
   const [notifyingCastId, setNotifyingCastId] = useState<string | null>(null);
   const [refreshingSettings, setRefreshingSettings] = useState(false);
   const [loadingPassword, setLoadingPassword] = useState<CredentialSite | null>(null);
@@ -291,6 +295,74 @@ export default function O2Management({ castId, onSaved }: { castId?: string; onS
   }, [storeId, storeLoading, user, castId]);
 
   useEffect(() => { void load(); }, [load]);
+
+  const loadSoulProfile = useCallback(async () => {
+    if (!castId || !storeId) {
+      setSoulProfile(null);
+      return null;
+    }
+    const { data, error } = await supabase.from("external_cast_profiles")
+      .select("soul_status,last_error")
+      .eq("store_id", storeId)
+      .eq("cast_id", castId)
+      .eq("provider", "estama")
+      .maybeSingle();
+    if (error) return null;
+    const profile = (data as { soul_status: string; last_error: string | null } | null) ?? null;
+    setSoulProfile(profile);
+    return profile;
+  }, [castId, storeId]);
+
+  useEffect(() => { void loadSoulProfile(); }, [loadSoulProfile]);
+
+  // 魂セラピストの初回登録だけをサーバー側で行う（ログイン情報はサーバーで用意し、保存済みの値は変えない）
+  const setupSoul = async () => {
+    if (!castId || !storeId || soulBusy) return;
+    if (!window.confirm("魂セラピストを発行して、初回ログイン（メールアドレス・パスワード）まで自動で設定します。\n保存済みのID・パスワードは変えません。")) return;
+    setSoulBusy(true);
+    try {
+      const started = await startSoulSetup({ storeId, castId });
+      if (started.alreadyConfigured) {
+        toast.success("魂セラピストの初回登録は設定済みです");
+        await loadSoulProfile();
+        return;
+      }
+      if (started.busy) {
+        toast("エスたまの登録・反映が動いています", { description: "終わってから、もう一度押してください" });
+        return;
+      }
+      const jobId = started.jobId!;
+      const deadline = Date.now() + 4 * 60 * 1000;
+      while (Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        const job = await getEstamaJobStatus(storeId, jobId).catch(() => null);
+        if (!job || !["completed", "failed", "waiting_for_login"].includes(job.status)) continue;
+        const fresh = await loadSoulProfile();
+        if (job.status === "completed" && fresh?.soul_status === "configured") {
+          toast.success("魂セラピストの初回登録を設定しました");
+        } else if (job.status === "completed" && fresh?.soul_status === "issued") {
+          toast("魂セラピストは発行済みで、初回ログインの有効化待ちです", {
+            description: fresh.last_error || "「初回登録をやり直す」で再確認できます",
+            duration: 20000,
+          });
+        } else {
+          toast.error("魂セラピストの初回登録を完了できませんでした", {
+            description: job.error_message || fresh?.last_error || "エステ魂の画面を確認してください",
+            duration: 20000,
+          });
+        }
+        return;
+      }
+      await loadSoulProfile();
+      toast("魂セラピストの初回登録はバックグラウンドで続いています", {
+        description: "数分後にこの画面を開き直して状態を確認してください",
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "魂セラピストの初回登録を開始できませんでした");
+    } finally {
+      setSoulBusy(false);
+    }
+  };
 
   const summary = useMemo(() => ({
     total: rows.length,
@@ -628,7 +700,7 @@ export default function O2Management({ castId, onSaved }: { castId?: string; onS
           </div>
 
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-            魂セラピストの初回設定は手動で完了してください。同時投稿では、ここに保存した魂セラピスト専用のID・パスワードで固定ログイン画面から投稿します。
+            魂セラピストの初回登録は、セラピストごとの「02・X・魂セラピスト」タブからボタン1つで自動作成できます。同時投稿では、ここに保存した魂セラピスト専用のID・パスワードで固定ログイン画面から投稿します。
           </div>
 
           <O2ControlPanel casts={rows} />
@@ -841,9 +913,30 @@ export default function O2Management({ castId, onSaved }: { castId?: string; onS
                   </p>
                 )}
               </div>
-              <div className="rounded-lg bg-muted/60 p-3 text-sm">
-                <p className="font-medium">初回設定は手動で行います</p>
-                <p className="mt-1 text-xs text-muted-foreground">初回設定後、同時投稿では毎回ログイン画面からID・パスワードを入力して投稿します。</p>
+              <div className="rounded-lg bg-muted/60 p-3 text-sm space-y-2">
+                <p className="font-medium">
+                  {soulProfile?.soul_status === "configured"
+                    ? "初回登録は完了しています"
+                    : soulProfile?.soul_status === "issued"
+                      ? "初回ログインの有効化待ちです"
+                      : "ボタン1つで初回登録まで設定できます"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  サーバー側でエステ魂の管理画面から魂セラピストを発行し、初回ログイン（メールアドレス・パスワード）まで設定します。ログイン情報はO2と同じ enka_〇〇@enka-salon.jp と店舗共通のパスワードで、O2のアカウントがあればその値を、無ければ自動で作ります。保存済みのID・パスワードは変えません。
+                </p>
+                {soulProfile && soulProfile.soul_status !== "configured" && (
+                  <Button size="sm" variant="outline" className="w-full" onClick={() => void setupSoul()} disabled={soulBusy}>
+                    {soulBusy ? <Loader2 size={13} className="mr-1 animate-spin" /> : null}
+                    {soulProfile.soul_status === "issued" ? "初回登録をやり直す" : "魂セラピストの初回登録を自動作成"}
+                  </Button>
+                )}
+                {!soulProfile && (
+                  <p className="text-xs text-muted-foreground">先にエステ魂へ登録すると、ここから自動作成できます。</p>
+                )}
+                {soulProfile?.last_error && (
+                  <p className="text-xs text-destructive break-words">{soulProfile.last_error}</p>
+                )}
+                <p className="text-xs text-muted-foreground">初回設定後、同時投稿では毎回ログイン画面からID・パスワードを入力して投稿します。</p>
                 <a href="https://estama.jp/tamathera/login/" target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center text-xs text-primary">魂セラピストのログイン画面を開く<ExternalLink size={12} className="ml-1" /></a>
               </div>
             </section>
