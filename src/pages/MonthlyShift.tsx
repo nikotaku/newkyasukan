@@ -108,7 +108,10 @@ export default function MonthlyShift() {
   const [dummyShifts, setDummyShifts] = useState<DummyShift[]>([]);
   const [casts, setCasts] = useState<Cast[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedMonth, setSelectedMonth] = useState(new Date());
+  const [selectedMonth, setSelectedMonth] = useState(() => {
+    const month = new URLSearchParams(location.search).get("month");
+    return month && /^20\d{2}-(0[1-9]|1[0-2])$/.test(month) ? new Date(month + "-01T12:00:00") : new Date();
+  });
   const [viewMode, setViewMode] = useState<"calendar" | "dummy" | "kpi">("calendar");
   const [showDialog, setShowDialog] = useState(false);
   const [showDummyCastDialog, setShowDummyCastDialog] = useState(false);
@@ -283,7 +286,7 @@ export default function MonthlyShift() {
   };
 
   useEffect(() => {
-    if (!authLoading && !user) navigate("/login");
+    if (!authLoading && !user) navigate("/login?returnTo="+encodeURIComponent(location.pathname+location.search), {replace:true});
   }, [user, authLoading, navigate]);
 
   useEffect(() => {

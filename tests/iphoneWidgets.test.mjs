@@ -1,0 +1,45 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+
+const script=await readFile(new URL("../public/widgets/enka.js",import.meta.url),"utf8");
+async function render(mode, instant, fails=false, files=new Map()){
+  const labels=[], paths=[];
+  class Widget{
+    addStack(){return new Widget();}
+    layoutVertically(){} addSpacer(){} setPadding(){}
+    addText(value){labels.push(value);return {};}
+  }
+  class Clock extends Date{static now(){return Date.parse(instant);}}
+  class Request{
+    constructor(url){paths.push(url);}
+    async loadJSON(){
+      if(fails)throw Error();
+      this.response={statusCode:200};
+      const date=paths[0].split("month=")[1]||"2027-01";
+      const days=Array.from({length:31},(_,i)=>({date:date+"-"+String(i+1).padStart(2,"0"),shifts:[{name:"テスト",start:"11:00",end:"15:00"}]}));
+      return {updatedAt:instant,days,openings:[],path:"/schedule"};
+    }
+  }
+  const fm={documentsDirectory:()=>"/cache",joinPath:(d,p)=>d+"/"+p,fileExists:p=>files.has(p),readString:p=>files.get(p),writeString:(p,v)=>files.set(p,v)};
+  const globals={args:{widgetParameter:mode},config:{runsInWidget:true},ListWidget:Widget,Color:class{},Size:class{},Date:Clock,Request,FileManager:{local:()=>fm},Font:{systemFont:()=>0,boldSystemFont:()=>0},Script:{setWidget(){},complete(){}}};
+  await vm.runInNewContext("(async()=>{"+script+"})()",globals);
+  return {labels,paths,files};
+}
+test("日本時間の年越しと翌月",async()=>{
+  const before=await render("monthly","2026-12-31T14:59:00Z");
+  assert.match(before.paths[0],/month=2026-12$/);
+  const after=await render("monthly","2026-12-31T15:00:00Z");
+  assert.match(after.paths[0],/month=2027-01$/);
+  assert.ok(after.labels.includes("31"));
+  assert.match((await render("next","2026-12-31T14:59:00Z")).paths[0],/month=2027-01$/);
+});
+test("取得失敗時は種類別の前回値と更新未完了を表示",async()=>{
+  const {files}=await render("count","2026-12-01T02:00:00Z");
+  const fallback=await render("count","2026-12-01T05:00:00Z",true,files);
+  assert.ok(fallback.labels.includes("テスト　31日"));
+  assert.ok(fallback.labels.some(v=>v.includes("更新未完了")));
+  const empty=await render("today","2026-12-01T05:00:00Z",true,files);
+  assert.ok(empty.labels.includes("公開情報を取得できませんでした"));
+});

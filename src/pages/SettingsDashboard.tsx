@@ -1,9 +1,10 @@
+import IPhoneWidgets from "./IPhoneWidgets";
 import { StorePostChannels } from "@/components/sns/StorePostChannels";
 import { O2StoreAvailabilitySettings } from "@/components/O2StoreAvailabilitySettings";
 import StoreInfo from "./StoreInfo";
 import StoreContactMaster from "./StoreContactMaster";
 import HpSnsLinks from "./HpSnsLinks";
-import type { ComponentType } from "react";
+import type { LucideIcon } from "lucide-react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { Bell, BookOpen, Flag, Coins, CreditCard, FileText, Gift, Layers, Megaphone, MinusCircle, Phone, PlusCircle, Sparkles, UserCheck } from "lucide-react";
 import { AdminPageShell } from "@/components/AdminPageShell";
@@ -23,13 +24,14 @@ import PhoneSettings from "./PhoneSettings";
 type TabDef = {
   value: string;
   label: string;
-  icon: ComponentType<{ size?: number; className?: string }>;
+  icon: LucideIcon;
   render: () => JSX.Element;
 };
 
 const rate = (section: RateSection) => () => <SystemRateMaster embedded section={section} />;
 
 const TABS: TabDef[] = [
+  { value: "widgets", label: "iPhoneウィジェット", icon: Phone, render: () => <IPhoneWidgets /> },
   { value: "contact", label: "連絡先・SNS（正本）", icon: Phone, render: () => <StoreContactMaster /> },
   { value: "store", label: "店舗情報", icon: BookOpen, render: () => <StoreInfo embedded /> },
   // 店舗としてのSNSアカウント（店舗の投稿先・Xのキー・O2の店舗アカウント）と、HPに出すSNSリンク。以前は教育画面の「SNS連携」タブにあった（2026-11-28）
