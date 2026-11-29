@@ -134,7 +134,7 @@ export function O2AutoCreateButton({ castId, onDone }: { castId: string; onDone?
         O2アカウントを自動作成
       </Button>
       <p className="text-[11px] text-muted-foreground">
-        ユーザー名・メールは enka_（源氏名の名前のローマ字）@enka-salon.jp、パスワードは共通のもの。02の登録画面はブラウザ（Chromium）で入力・送信し、認証コードのメール入力から先は自動で進みます。進み具合は教育の「媒体登録状況」とエスたま自動化履歴に出ます
+        ユーザー名・メールは enka_（源氏名の名前のローマ字）@enka-salon.jp、パスワードは共通のもの。進み具合は教育の「媒体登録状況」とエスたま自動化履歴に出ます
       </p>
     </div>
   );
@@ -270,7 +270,7 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
           </Button>
         </div>
         <p className="text-xs text-muted-foreground">
-          登録メール・ユーザー名・パスワードは下のSNS設定を使います。登録の送信はブラウザ（Chromium）で行うため、押してから数分かかります。メール認証と02運営の審査は別々に表示します。
+          登録メール・ユーザー名・パスワードは下のSNS設定を使います。メール認証と02運営の審査は別々に表示します。
         </p>
         <div className="max-h-96 overflow-y-auto divide-y">
           {casts.map((c) => {
@@ -359,7 +359,7 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
                 )}
                 {!c.credential_configured && !c.o2_created && (
                   <p className="text-xs text-muted-foreground">
-                    自動作成：ユーザー名・メールは enka_（源氏名の名前のローマ字）@enka-salon.jp、パスワードは共通のものを使います。02の人間確認（Turnstile）はブラウザで通します。
+                    自動作成：ユーザー名・メールは enka_（源氏名の名前のローマ字）@enka-salon.jp、パスワードは共通のものを使います。
                   </p>
                 )}
               </div>
