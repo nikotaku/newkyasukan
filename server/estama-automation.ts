@@ -8,6 +8,7 @@ import { assertFormPhotoCount, assertUploadedPhotoCount, fetchEstamaPhoto, uploa
 import { assertEstamaDiaryPhotoReady, completeEstamaDiaryPhotoCrop } from "./estama-diary-photo.js";
 import { assertEstamaDiarySlotPhotoReady, attachEstamaDiarySlotPhoto, hasEstamaDiaryPhotoSlots } from "./estama-diary-photo-slots.js";
 import { describeError } from "./estama-error.js";
+import { isEmailAddress, planSoulAccount, type SoulLogin } from "./estama-soul-account.js";
 import { castToEstama, ESTAMA_FEATURE_MAP, type EstamaCastRecord as CastRecord } from "./estama-profile-data.js";
 import {
   estamaAdminCastLinks,
@@ -982,7 +983,6 @@ async function registerCast(
   page: Page,
   job: AutomationJob,
   connection: Connection | null,
-  soul?: SoulCredentials,
 ) {
   if (!job.cast_id) throw new Error("登録対象のセラピストがありません");
   const { data: cast, error: castError } = await admin.from("casts")
@@ -1012,14 +1012,44 @@ async function registerCast(
     || estamaCastIdFromUrl(castRecord.estama_profile_url)
     || null;
   const knownEditUrl = externalId ? estamaCastEditUrlCandidates(externalId, current?.admin_edit_url)[0] : ESTAMA_CAST_EDIT_URL;
-
-  if (
-    !soul
-    && syncFields === "all"
+  const profileUnchanged = syncFields === "all"
     && current?.sync_status === "synced"
     && current?.last_profile_hash === profileHash
-    && current?.last_photo_hash === photoHash
-  ) {
+    && current?.last_photo_hash === photoHash;
+
+  // 魂セラピストの初回登録：登録ボタン（payload.with_soul）のとき、ログイン情報をサーバー側で用意して初回設定まで通す。
+  // 保存済みのID・パスワードは書き換えない。初回設定が終わっている人（soul_status = configured）は何もしない
+  const soulPlan = job.payload?.with_soul === true && current?.soul_status !== "configured"
+    ? await planSoulAccount(admin, job.store_id, job.cast_id)
+    : null;
+  const soulLogin: SoulCredentials | null = soulPlan?.login ? toSoulCredentials(soulPlan.login) : null;
+  const soulProblem = soulPlan && !soulLogin
+    ? soulPlan.reason || "魂セラピストのログイン情報を用意できませんでした"
+    : null;
+
+  if (profileUnchanged) {
+    if (soulPlan && soulLogin) {
+      // プロフィールは送らず、魂セラピストの初回登録だけ行う
+      const outcome = await applySoulSetup(admin, page, job.cast_id, data.name, {
+        externalId, remoteName: current?.remote_name,
+      }, soulPlan, current);
+      return {
+        externalId: current.external_cast_id || null,
+        publicUrl: current.public_profile_url || null,
+        unchanged: true,
+        soul: outcome.soul,
+        soulAccountCreated: outcome.created || undefined,
+      };
+    }
+    if (soulProblem) {
+      await recordSoulProblem(admin, job.cast_id, soulProblem);
+      return {
+        externalId: current.external_cast_id || null,
+        publicUrl: current.public_profile_url || null,
+        unchanged: true,
+        soul: { status: "error", error: soulProblem },
+      };
+    }
     // 変更なし。履歴のスクリーンショットに今の登録内容が写るよう、編集画面だけ開いておく
     await page.goto(knownEditUrl, { waitUntil: "domcontentloaded" }).catch(() => null);
     return { externalId: current.external_cast_id || null, publicUrl: current.public_profile_url || null, unchanged: true };
@@ -1160,20 +1190,24 @@ async function registerCast(
   const snsMismatch = !externalId || missingSnsFields.length > 0
     || savedSns.blog !== data.blog || savedSns.twitter !== data.twitter || savedSns.instagram !== data.instagram;
   let soulResult: Json = {};
-  if (soul) {
-    try { soulResult = await setupSoulTherapist(page, data.name, soul); }
+  if (soulLogin) {
+    try { soulResult = await setupSoulTherapist(page, data.name, soulLogin, { externalId, remoteName: current?.remote_name }); }
     catch (error) {
       soulResult = {
         status: error instanceof SoulActivationRequiredError ? "issued" : "error",
         error: error instanceof Error ? error.message : String(error),
       };
     }
+  } else if (soulProblem) {
+    soulResult = { status: "error", error: soulProblem };
   }
+  const soulErrorMessage = soulLogin || soulProblem ? String(soulResult.error || "").slice(0, 180) : "";
 
   const saveTrace = `保存後の画面: ${new URL(afterSaveUrl).pathname}${validationNote ? `／画面の表示: ${validationNote}` : ""}${saveResponses.length ? `／送信: ${saveResponses.filter((line) => !line.startsWith("/g/")).join(" ｜ ").slice(0, 600)}` : "／送信の記録なし（保存ボタンが押せていない可能性）"}`;
   const lastError = snsMismatch
     ? `エステ魂のブログ・SNS欄が保存後に変わっていませんでした（${saveTrace}）`
-    : photoRemovalPending ? "エステ魂の削除対象写真を自動判別できませんでした" : null;
+    : photoRemovalPending ? "エステ魂の削除対象写真を自動判別できませんでした"
+      : soulErrorMessage ? `魂セラピスト: ${soulErrorMessage}` : null;
   const profilePatch = {
     store_id: job.store_id, cast_id: job.cast_id, provider: "estama",
     external_cast_id: externalId, admin_edit_url: savedEditUrl, public_profile_url: publicUrl,
@@ -1187,10 +1221,10 @@ async function registerCast(
     last_photo_hash: photoRemovalPending || syncFields === "sns" ? current?.last_photo_hash || null : photoHash,
     last_photo_count: photoRemovalPending || syncFields === "sns" ? previousPhotoCount : data.photos.length,
     last_error: lastError,
-    ...(soul ? {
+    ...(soulLogin || soulProblem ? {
       soul_status: soulResult.status === "configured" ? "configured" : soulResult.status === "issued" ? "issued" : "error",
-      soul_login_url: soulResult.loginUrl || null,
-      soul_account_email: soul.email || current?.soul_account_email || null,
+      soul_login_url: soulResult.loginUrl || current?.soul_login_url || null,
+      soul_account_email: soulLogin?.email || current?.soul_account_email || null,
     } : {}),
   };
   const { error: profileError } = await admin.from("external_cast_profiles").upsert(profilePatch, { onConflict: "cast_id,provider" });
@@ -1218,6 +1252,76 @@ async function registerCast(
       missing: missingSnsFields,
     },
   };
+}
+
+const toSoulCredentials = (login: SoulLogin): SoulCredentials => ({
+  loginId: login.loginId,
+  password: login.password,
+  ...(login.email || isEmailAddress(login.loginId) ? { email: login.email || login.loginId } : {}),
+});
+
+async function recordSoulProblem(admin: AdminClient, castId: string, message: string) {
+  await admin.from("external_cast_profiles").update({
+    soul_status: "error",
+    last_error: `魂セラピスト: ${message.slice(0, 180)}`,
+  }).eq("cast_id", castId).eq("provider", "estama");
+}
+
+// 魂セラピストの初回登録だけを行い、結果を連携情報に残す（プロフィールは送らない）
+async function applySoulSetup(
+  admin: AdminClient,
+  page: Page,
+  castId: string,
+  castName: string,
+  identity: SoulCastIdentity,
+  plan: { login: SoulLogin | null; created: boolean },
+  current: { soul_account_email?: string | null; soul_login_url?: string | null } | null,
+): Promise<{ soul: Json; created: boolean }> {
+  if (!plan.login) throw new Error("魂セラピストのログイン情報がありません");
+  const credentials = toSoulCredentials(plan.login);
+  let soul: Json;
+  try {
+    soul = await setupSoulTherapist(page, castName, credentials, identity) as Json;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    soul = { status: error instanceof SoulActivationRequiredError ? "issued" : "error", error: message };
+  }
+  const status = soul.status === "configured" ? "configured" : soul.status === "issued" ? "issued" : "error";
+  await admin.from("external_cast_profiles").update({
+    soul_status: status,
+    soul_login_url: (typeof soul.loginUrl === "string" ? soul.loginUrl : null) || current?.soul_login_url || null,
+    soul_account_email: credentials.email || current?.soul_account_email || null,
+    ...(status === "error" ? { last_error: `魂セラピスト: ${String(soul.error || "").slice(0, 180)}` } : {}),
+  }).eq("cast_id", castId).eq("provider", "estama");
+  return { soul, created: plan.created };
+}
+
+// 魂セラピストの初回登録だけの作業（管理画面のボタン）。エステ魂へのプロフィール送信はしない
+async function setupSoulForCast(admin: AdminClient, page: Page, job: AutomationJob): Promise<Json> {
+  if (!job.cast_id) throw new Error("対象のセラピストがいません");
+  const [{ data: cast }, { data: current }] = await Promise.all([
+    admin.from("casts").select("id,name").eq("id", job.cast_id).eq("store_id", job.store_id).maybeSingle(),
+    admin.from("external_cast_profiles").select("soul_status,soul_account_email,soul_login_url,external_cast_id,remote_name")
+      .eq("cast_id", job.cast_id).eq("provider", "estama").maybeSingle(),
+  ]);
+  if (!cast) throw new Error("セラピストが見つかりません");
+  if (!current) throw new Error("先にエステ魂へ登録してください");
+  if (current.soul_status === "configured") return { soul: { status: "configured", skipped: true } };
+  const plan = await planSoulAccount(admin, job.store_id, job.cast_id);
+  if (!plan.login) {
+    const reason = plan.reason || "魂セラピストのログイン情報を用意できませんでした";
+    await recordSoulProblem(admin, job.cast_id, reason);
+    throw new Error(reason);
+  }
+  const outcome = await applySoulSetup(admin, page, job.cast_id, cast.name, {
+    externalId: current.external_cast_id,
+    remoteName: current.remote_name,
+  }, plan, current);
+  const soul = outcome.soul as Json;
+  if (soul.status === "error") {
+    throw new Error(String(soul.error || "魂セラピストの初回設定を完了できませんでした"));
+  }
+  return { soul, soulAccountCreated: outcome.created || undefined };
 }
 
 async function configureSoulLogin(page: Page, credentials: SoulCredentials, mode: "setup" | "login" = "setup") {
@@ -1627,16 +1731,20 @@ async function resetPendingSoulTherapist(page: Page, row: Locator, castName: str
   return await visibleSoulAction(refreshedRow, /魂セラピストを始める/).count() > 0;
 }
 
+type SoulCastIdentity = { externalId?: string | null; remoteName?: string | null };
+
 async function setupSoulTherapist(
   page: Page,
   castName: string,
   credentials: SoulCredentials,
-  allowPendingReset = false,
+  options: SoulCastIdentity & { allowPendingReset?: boolean } = {},
 ) {
+  const { allowPendingReset = false, externalId, remoteName } = options;
+  const findRow = () => findEstamaCastRow(page, { externalId, remoteName, localName: castName });
   const setupDiagnostics: string[] = [];
   await page.goto(ESTAMA_SOUL_URL, { waitUntil: "domcontentloaded" });
   await ensureAdminLogin(page);
-  let row = await findEstamaCastRow(page, { localName: castName });
+  let row = await findRow();
   const start = visibleSoulAction(row, /魂セラピストを始める/);
   if (await start.count()) {
     await clickSoulAction(start);
@@ -1655,7 +1763,7 @@ async function setupSoulTherapist(
     await page.waitForTimeout(800);
     await page.goto(ESTAMA_SOUL_URL, { waitUntil: "domcontentloaded" });
     await ensureAdminLogin(page);
-    row = await findEstamaCastRow(page, { localName: castName });
+    row = await findRow();
   }
   let login = visibleSoulAction(row, /本人の代わりにログイン/);
   if (!await login.count()) return { status: "issued" };
@@ -1757,7 +1865,7 @@ async function setupSoulTherapist(
       await page.waitForTimeout(800);
       await page.goto(ESTAMA_SOUL_URL, { waitUntil: "domcontentloaded" });
       await ensureAdminLogin(page);
-      row = await findEstamaCastRow(page, { localName: castName });
+      row = await findRow();
       login = visibleSoulAction(row, /本人の代わりにログイン/);
       if (!await login.count()) return { status: "issued" };
       loginClass = await login.getAttribute("class") || "";
@@ -1769,7 +1877,7 @@ async function setupSoulTherapist(
     const actions = [...new Set((await row.locator("a, button, .btn, [role=button]").allTextContents())
       .map((value) => value.replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 8);
     if (allowPendingReset && await resetPendingSoulTherapist(page, row, castName)) {
-      return setupSoulTherapist(page, castName, credentials, false);
+      return setupSoulTherapist(page, castName, credentials, { externalId, remoteName });
     }
     throw new SoulActivationRequiredError(
       `魂セラピストの初回ログイン画面がまだ有効化されていません（利用可能な操作: ${actions.join(" / ") || "なし"}、初回設定: ${setupDiagnostics.join(" / ") || "確認できず"}）`,
@@ -2465,6 +2573,8 @@ async function failJob(admin: AdminClient, job: AutomationJob, error: unknown) {
     const loginRequired = error instanceof LoginRequiredError;
     const isProfileUpdate = job.job_type === "estama_register_cast"
       && job.payload?.source === "profile_update";
+    // 魂セラピストだけの作業はエステ魂の連携状態（sync_status）を変えない（シフト同期が止まるため）
+    const isSoulOnlyJob = job.job_type === "estama_register_cast" && job.payload?.action === "soul";
     await Promise.all([
       admin.from("automation_jobs").update({ status: "waiting_for_login", error_message: message }).eq("id", job.id),
       ...(loginRequired
@@ -2475,7 +2585,7 @@ async function failJob(admin: AdminClient, job: AutomationJob, error: unknown) {
         ? [admin.from("external_cast_profiles").update({ soul_status: "issued", last_error: message })
           .eq("cast_id", job.cast_id).eq("provider", "estama")]
         : []),
-      ...(job.cast_id && job.job_type === "estama_register_cast"
+      ...(job.cast_id && job.job_type === "estama_register_cast" && !isSoulOnlyJob
         ? [admin.from("external_cast_profiles").update({
           sync_status: isProfileUpdate ? "synced" : "error",
           last_error: message,
@@ -2518,11 +2628,12 @@ async function failJob(admin: AdminClient, job: AutomationJob, error: unknown) {
   if (job.cast_id) {
     const isProfileUpdate = job.job_type === "estama_register_cast"
       && job.payload?.source === "profile_update";
+    const isSoulOnlyJob = job.job_type === "estama_register_cast" && job.payload?.action === "soul";
     await admin.from("external_cast_profiles").update({
-      ...(job.job_type === "estama_register_cast"
+      ...(job.job_type === "estama_register_cast" && !isSoulOnlyJob
         ? { sync_status: isProfileUpdate ? "synced" : "error" }
         : {}),
-      last_error: message,
+      last_error: isSoulOnlyJob ? `魂セラピスト: ${message.slice(0, 180)}` : message,
     }).eq("cast_id", job.cast_id).eq("provider", "estama");
   }
 }
@@ -4271,7 +4382,6 @@ export async function processAvailableJobs(
     jobId?: string;
     jobType?: AutomationJob["job_type"];
     limit?: number;
-    soulCredentials?: SoulCredentials;
     /** この時刻（ms）を過ぎたら次の作業を取らない。Vercel の時間切れで作業の途中で切られないように */
     deadline?: number;
   } = {},
@@ -4357,7 +4467,8 @@ export async function processAvailableJobs(
         let result: Json;
         if (isHideJob) result = await hideCastJob(admin, page, job);
         else if (job.job_type === "estama_register_cast" && job.payload?.action === "show") result = await showCastJob(admin, page, job);
-        else if (job.job_type === "estama_register_cast") result = await registerCast(admin, page, job, connection, options.soulCredentials);
+        else if (job.job_type === "estama_register_cast" && job.payload?.action === "soul") result = await setupSoulForCast(admin, page, job);
+        else if (job.job_type === "estama_register_cast") result = await registerCast(admin, page, job, connection);
         else if (job.job_type === "estama_sync_shift") result = await syncShift(admin, page, job, connection);
         else if (job.job_type === "estama_post_diary") result = await postEstamaDiary(admin, page, job);
         else result = await reconcileShifts(admin, page, job, connection);
@@ -4380,10 +4491,22 @@ export async function processAvailableJobs(
   return results;
 }
 
-export async function enqueueCastJob(admin: AdminClient, storeId: string, castId: string, source = "manual_run") {
+export async function enqueueCastJob(admin: AdminClient, storeId: string, castId: string, source = "manual_run", options: { withSoul?: boolean } = {}) {
   const { data, error } = await admin.rpc("enqueue_estama_job", {
     p_store_id: storeId, p_job_type: "estama_register_cast", p_cast_id: castId, p_shift_id: null,
-    p_dedupe_key: `estama:cast:${castId}`, p_payload: { source },
+    p_dedupe_key: `estama:cast:${castId}`,
+    p_payload: { source, ...(options.withSoul ? { with_soul: true } : {}) },
+  });
+  if (error) throw error;
+  return data as string;
+}
+
+/** 魂セラピストの初回登録だけを頼む作業（プロフィールは送らない） */
+export async function enqueueSoulSetupJob(admin: AdminClient, storeId: string, castId: string) {
+  const { data, error } = await admin.rpc("enqueue_estama_job", {
+    p_store_id: storeId, p_job_type: "estama_register_cast", p_cast_id: castId, p_shift_id: null,
+    p_dedupe_key: `estama:soul:${castId}`,
+    p_payload: { source: "soul_setup", action: "soul" },
   });
   if (error) throw error;
   return data as string;
