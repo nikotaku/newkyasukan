@@ -3,7 +3,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { auditPreparedEstamaDiaryOnPage, runEstamaAvailabilityOnPage, runPreparedEstamaDiaryOnPage, runShiftJobOnPage, type PreparedEstamaDiary } from '../server/estama-automation.js';
 import { assertUploadedPhotoCount } from '../server/estama-photo-upload.js';
 import { loginEstamaAdmin, scrubSecrets } from '../server/estama-relogin.js';
-import { probeO2Turnstile } from '../server/o2-register-browser.js';
+import { diagnoseO2Turnstile } from '../server/o2-turnstile-probe.js';
 
 const endpoint='https://enka-salon.jp/api/automations/estama-direct-runner';
 const mode=process.env.ESTAMA_RUN_MODE==='relogin'?'relogin':process.env.ESTAMA_RUN_MODE==='pr'?'pr':process.env.ESTAMA_RUN_MODE==='work'?'work':process.env.ESTAMA_RUN_MODE==='availability'?'availability':'audit';
@@ -37,14 +37,8 @@ async function request(body: Record<string,unknown>) {
 // push で起動した回だけ行う（本番の作業や手動の audit には影響させない）。フォームは送信しない＝登録は作らない。
 try {
   if (process.env.GITHUB_EVENT_NAME === 'push') {
-    const probeBrowser = await chromium.launch({ headless: true, args: ['--disable-blink-features=AutomationControlled'] });
-    const probeContext = await openContext(probeBrowser);
-    const probePage = await probeContext.newPage();
-    probePage.setDefaultTimeout(15000);
-    const result = await probeO2Turnstile(probePage);
-    console.log(JSON.stringify({ event: 'o2_turnstile_probe', ...result }));
-    await probeContext.close().catch(() => {});
-    await probeBrowser.close().catch(() => {});
+    for (const result of await diagnoseO2Turnstile())
+      console.log(JSON.stringify({ event: 'o2_turnstile_probe', ...result }));
   }
 } catch (error) {
   console.log(JSON.stringify({ event: 'o2_turnstile_probe', error: error instanceof Error ? error.message.split('\n')[0] : 'unknown' }));
