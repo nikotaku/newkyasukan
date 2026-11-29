@@ -9,17 +9,26 @@ export type EstamaConfirmation = {
   last_error: string | null;
 };
 
-// SNSの登録（媒体登録状況の手でチェックする項目と同じ）。全部そろって初めて100%にする（2026-11-29〜）
-export const SNS_COMPLETION_ITEMS = [
-  { field: "o2_created", label: "O2作成" },
-  { field: "o2_linkage_requested", label: "O2店舗連携" },
-  { field: "x_created", label: "X作成" },
-  { field: "x_list_added", label: "Xリスト入り" },
-  { field: "x_ff_completed", label: "X相互フォロー" },
-  { field: "self_intro_tweeted", label: "X自己紹介ツイート" },
-] as const;
+// SNSの登録。全部そろって初めて100%にする（2026-11-29〜）。
+// O2作成は「チェック」か入力欄（O2のURL・O2のログイン用メール）のどれかが埋まっていれば済み
+type SnsSource = {
+  o2_created?: boolean | null;
+  o2_url?: string | null;
+  o2_login_email?: string | null;
+  o2_linkage_requested?: boolean | null;
+  x_list_added?: boolean | null;
+  x_ff_completed?: boolean | null;
+};
+const filled = (value: string | null | undefined) => Boolean(value && value.trim());
 
-export type SnsCompletionFields = Partial<Record<(typeof SNS_COMPLETION_ITEMS)[number]["field"], boolean | null>>;
+export const SNS_COMPLETION_ITEMS: Array<{ label: string; done: (cast: SnsSource) => boolean }> = [
+  { label: "O2作成", done: (cast) => Boolean(cast.o2_created) || filled(cast.o2_url) || filled(cast.o2_login_email) },
+  { label: "O2店舗連携", done: (cast) => Boolean(cast.o2_linkage_requested) },
+  { label: "Xリスト入り", done: (cast) => Boolean(cast.x_list_added) },
+  { label: "X相互フォロー", done: (cast) => Boolean(cast.x_ff_completed) },
+];
+
+export type SnsCompletionFields = SnsSource;
 
 export type EstamaFingerprint = { signature: string; profileHash: string; photoHash: string };
 
@@ -52,7 +61,7 @@ export function estamaProfileCompletion(
     && confirmation.last_photo_hash === fingerprint?.photoHash,
   );
   const input = castProfileCompletion(cast);
-  const snsMissing = SNS_COMPLETION_ITEMS.filter((item) => !cast[item.field]).map((item) => item.label);
+  const snsMissing = SNS_COMPLETION_ITEMS.filter((item) => !item.done(cast)).map((item) => item.label);
   // 最新の掲載内容との一致は、入力項目とは別の1項目として数える。SNSの登録も1つずつ数える
   const total = input.total + 1 + SNS_COMPLETION_ITEMS.length;
   const done = input.done + Number(confirmed) + (SNS_COMPLETION_ITEMS.length - snsMissing.length);

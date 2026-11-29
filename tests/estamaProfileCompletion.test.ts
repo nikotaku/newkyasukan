@@ -11,7 +11,7 @@ const cast = {
   favorite_techniques: "リンパ", favorite_food: "和食", ideal_type: "優しい人",
   celebrity_lookalike: "特になし", day_off_activities: "読書", hobbies: "料理",
   therapist_comment: "よろしくお願いします", shop_comment: "おすすめです",
-  o2_created: true, o2_linkage_requested: true, x_created: true, x_list_added: true, x_ff_completed: true, self_intro_tweeted: true,
+  o2_created: true, o2_linkage_requested: true, x_list_added: true, x_ff_completed: true,
 };
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const confirmationFor = async (value = cast) => {
@@ -92,4 +92,13 @@ test("SNSの登録が全部終わるまで100%にしない", async () => {
   const done = estamaProfileCompletion(cast, await confirmationFor(), await estamaFingerprint(cast));
   assert.equal(done.percent, 100);
   assert.deepEqual(done.snsMissing, []);
+});
+
+test("O2作成は入力欄（O2のURL・ログイン用メール）が埋まっていれば済み。X作成・自己紹介ツイートは数えない", async () => {
+  const value = { ...cast, o2_created: false, o2_url: "https://m-sns.net/profile/@enka_test", x_created: false, self_intro_tweeted: false };
+  const result = estamaProfileCompletion(value, await confirmationFor(value), await estamaFingerprint(value));
+  assert.deepEqual(result.snsMissing, []);
+  assert.equal(result.percent, 100);
+  const empty = { ...cast, o2_created: false, o2_url: "", o2_login_email: " " };
+  assert.deepEqual(estamaProfileCompletion(empty, await confirmationFor(empty), await estamaFingerprint(empty)).snsMissing, ["O2作成"]);
 });
