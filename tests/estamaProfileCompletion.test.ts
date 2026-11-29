@@ -11,6 +11,7 @@ const cast = {
   favorite_techniques: "リンパ", favorite_food: "和食", ideal_type: "優しい人",
   celebrity_lookalike: "特になし", day_off_activities: "読書", hobbies: "料理",
   therapist_comment: "よろしくお願いします", shop_comment: "おすすめです",
+  o2_created: true, o2_linkage_requested: true, x_created: true, x_list_added: true, x_ff_completed: true, self_intro_tweeted: true,
 };
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const confirmationFor = async (value = cast) => {
@@ -80,4 +81,15 @@ test("最新の反映確認済みでも、未入力項目に応じて登録率�
   }
   assert.deepEqual(results.map(result => result.missingCount), [0, 1, 2]);
   assert.ok(results[0].percent > results[1].percent && results[1].percent > results[2].percent);
+});
+
+test("SNSの登録が全部終わるまで100%にしない", async () => {
+  const value = { ...cast, o2_created: false, x_ff_completed: null };
+  const result = estamaProfileCompletion(value, await confirmationFor(value), await estamaFingerprint(value));
+  assert.equal(result.confirmed, true);
+  assert.ok(result.percent < 100);
+  assert.deepEqual(result.snsMissing, ["O2作成", "X相互フォロー"]);
+  const done = estamaProfileCompletion(cast, await confirmationFor(), await estamaFingerprint(cast));
+  assert.equal(done.percent, 100);
+  assert.deepEqual(done.snsMissing, []);
 });
