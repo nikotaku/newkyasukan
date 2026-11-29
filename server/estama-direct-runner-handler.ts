@@ -5,8 +5,6 @@ import type { EstamaAvailabilityRefreshResult } from './estama-automation.js';
 import { verifyActionsIdentity } from './github-actions-identity.js';
 import { summarizeAutomation } from './automation-runner-summary.js';
 import { isValidO2SessionUrl, o2JobStatus, sanitizeO2Cookies } from './o2-registration-session.js';
-import { probeO2Turnstile } from './o2-register-browser.js';
-import { connectSession, createBrowserSession, disconnect, releaseSession } from './estama-automation.js';
 
 const STORE_ID = '404499ab-5350-490f-9608-5814faffda6f';
 // 02の登録は、人間確認（Cloudflare Turnstile）があるためブラウザで入力する（エステ魂と同じランナー）。
@@ -54,27 +52,6 @@ async function logO2Account(admin: ReturnType<typeof getAdminClient>, castId: st
     fatal_error: status === 'error' ? summary.slice(0, 1000) : null,
   });
   if (result.error) console.error('o2_account log failed', result.error.message);
-}
-
-// 02の登録画面の人間確認（Turnstile）が、店舗のブラウザ（Browserbase）で通るかを調べる診断。送信はしない
-async function probeO2InBrowserbase() {
-  try {
-    const { bb, session } = await createBrowserSession(null, false, { action: 'o2-turnstile-probe', storeId: STORE_ID }, {
-      solveCaptchas: false,
-      allowedDomains: ['m-sns.net', 'challenges.cloudflare.com'],
-      integration: 'newkyasukan-o2',
-    });
-    const { browser, page } = await connectSession(session.connectUrl);
-    try {
-      const outcome = await probeO2Turnstile(page);
-      return { ok: true, sessionId: session.id, outcome };
-    } finally {
-      await disconnect(browser);
-      await releaseSession(bb, session.id);
-    }
-  } catch (error) {
-    return { ok: false, error: (error instanceof Error ? error.message.split('\n')[0] : 'unknown').slice(0, 200) };
-  }
 }
 
 // 02の登録ジョブ（queued）を1つ受け取る。ブラウザでの入力に必要な値はここでDBから組み立てる
@@ -282,10 +259,6 @@ export default async function handler(req: Request, res: Response) {
       }
       // エステ魂の作業が無いときは、02の登録（ブラウザで入力する）を渡す
       res.status(200).json({ work: await claimO2Registration(admin) }); return;
-    }
-    if (action === 'o2_probe') {
-      if (!['audit', 'work'].includes(run.mode)) throw new Error('invalid_mode');
-      res.status(200).json(await probeO2InBrowserbase()); return;
     }
     if (action === 'o2_finish') {
       if (run.mode!=='work') throw new Error('invalid_mode');

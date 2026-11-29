@@ -3,7 +3,6 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { auditPreparedEstamaDiaryOnPage, runEstamaAvailabilityOnPage, runPreparedEstamaDiaryOnPage, runShiftJobOnPage, type PreparedEstamaDiary } from '../server/estama-automation.js';
 import { assertUploadedPhotoCount } from '../server/estama-photo-upload.js';
 import { loginEstamaAdmin, scrubSecrets } from '../server/estama-relogin.js';
-import { diagnoseO2Turnstile } from '../server/o2-turnstile-probe.js';
 import { submitO2Registration } from '../server/o2-register-browser.js';
 
 const endpoint='https://enka-salon.jp/api/automations/estama-direct-runner';
@@ -34,17 +33,6 @@ async function request(body: Record<string,unknown>, timeoutMs=30000) {
   return response.json();
 }
 
-// 02の登録画面（/cast-register/）の人間確認（Turnstile）が、この環境の Chromium で通るかを診断する。
-// push で起動した回だけ行う（本番の作業や手動の audit には影響させない）。フォームは送信しない＝登録は作らない。
-try {
-  if (process.env.GITHUB_EVENT_NAME === 'push') {
-    for (const result of await diagnoseO2Turnstile())
-      console.log(JSON.stringify({ event: 'o2_turnstile_probe', ...result }));
-  }
-} catch (error) {
-  console.log(JSON.stringify({ event: 'o2_turnstile_probe', error: error instanceof Error ? error.message.split('\n')[0] : 'unknown' }));
-}
-
 try {
   // Production deployment may follow the main push. No browser or credentials while waiting.
   let ready=false;
@@ -70,9 +58,6 @@ try {
     } catch { ok=false; adminLogin='failed'; }
     finally { await context.close(); }
   } else if(mode==='audit') {
-    // 02の登録画面の人間確認が、店舗のブラウザ（Browserbase）で通るかの診断（送信はしない）
-    try { console.log(JSON.stringify({event:'o2_turnstile_probe_browserbase',...(await request({action:'o2_probe'},150000))})); }
-    catch(error) { console.log(JSON.stringify({event:'o2_turnstile_probe_browserbase',error:error instanceof Error?error.message.split('\n')[0]:'unknown'})); }
     const {work,adminLogin:adminCredentials}=await request({action:'audit'});
     browser=await chromium.launch({headless:true,args:['--disable-blink-features=AutomationControlled']});
     for(const item of work as PreparedEstamaDiary[]) {
