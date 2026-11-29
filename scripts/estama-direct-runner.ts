@@ -23,13 +23,13 @@ function openContext(target: Browser) {
   return target.newContext({locale:'ja-JP',timezoneId:'Asia/Tokyo',viewport:{width:1440,height:1000},userAgent});
 }
 
-async function request(body: Record<string,unknown>) {
+async function request(body: Record<string,unknown>, timeoutMs=30000) {
   const url=new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL!);
   url.searchParams.set('audience','https://enka-salon.jp/estama-direct-runner');
   const identity=await fetch(url,{headers:{Authorization:`Bearer ${process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}`},signal:AbortSignal.timeout(15000)});
   if(!identity.ok) throw new Error('identity_unavailable');
   const {value}=await identity.json();
-  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:`Bearer ${value}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
+  const response=await fetch(endpoint,{method:'POST',headers:{Authorization:`Bearer ${value}`,'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(timeoutMs)});
   if(!response.ok) throw new Error(`runner_http_${response.status}`);
   return response.json();
 }
@@ -71,7 +71,7 @@ try {
     finally { await context.close(); }
   } else if(mode==='audit') {
     // 02の登録画面の人間確認が、店舗のブラウザ（Browserbase）で通るかの診断（送信はしない）
-    try { console.log(JSON.stringify({event:'o2_turnstile_probe_browserbase',...(await request({action:'o2_probe'}))})); }
+    try { console.log(JSON.stringify({event:'o2_turnstile_probe_browserbase',...(await request({action:'o2_probe'},150000))})); }
     catch(error) { console.log(JSON.stringify({event:'o2_turnstile_probe_browserbase',error:error instanceof Error?error.message.split('\n')[0]:'unknown'})); }
     const {work,adminLogin:adminCredentials}=await request({action:'audit'});
     browser=await chromium.launch({headless:true,args:['--disable-blink-features=AutomationControlled']});
