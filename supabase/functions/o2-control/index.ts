@@ -530,20 +530,6 @@ async function syncCastProfile(
 const message = (e: unknown) =>
   e instanceof Error ? e.message : "処理を完了できませんでした";
 
-// 02の登録（ブラウザで入力する）を、GitHub Actions の Chromium ランナーに渡す。
-// ランナーは登録ジョブが queued のときだけ働く（受け渡しは o2_account_jobs の status で行う）。
-// 起動できなくてもジョブは残るので、次回の確認（5分ごと）でもう一度起きる
-async function dispatchRegistrationRunner(storeId: string, jobId?: string) {
-  try {
-    await admin.rpc("dispatch_o2_registration", {
-      p_store_id: storeId,
-      p_job_id: jobId ?? null,
-    });
-  } catch (e) {
-    console.error("o2 registration dispatch failed", message(e));
-  }
-}
-
 // 「エスたま自動化履歴」（estama_sync_reports）に残す。results の kind = o2_account
 async function logAccount(
   storeId: string,
@@ -809,10 +795,35 @@ async function processJob(job: Record<string, any>) {
       return;
     }
     if (job.kind === "register") {
-      // 02の登録画面には人間確認（Cloudflare Turnstile）があるため、fetch では送れない。
-      // 登録はブラウザ（GitHub Actions の Chromium ランナー）が画面を開いて入力・送信し、
-      // 送れたら o2_control_secrets に Cookie を置く。ここではジョブを queued のまま残し、ランナーを起こす
-      await dispatchRegistrationRunner(job.store_id, job.id);
+      // 02の登録画面には人間確認（Cloudflare Turnstile）があり、こちら（クラウド）のブラウザでは通らない。
+      // 人がブラウザで02に登録したかどうかを、保存済みのログイン情報で確かめる。登録できていれば
+      // 「02運営の審査待ち」へ進め、ここから先（プロフィールの反映・店舗連携）は今まで通り自動で行う。
+      // まだ登録されていないだけのときは、失敗にせず次の確認でまた確かめる
+      try {
+        const session = new O2Session();
+        await session.login("cast", credentials.login_id, credentials.password);
+        checked(
+          await admin
+            .from("o2_account_jobs")
+            .update({ status: "awaiting_review", error: null, updated_at: now() })
+            .eq("id", job.id),
+        );
+        checked(
+          await admin
+            .from("casts")
+            .update({ o2_created: true })
+            .eq("id", cast.id)
+            .eq("store_id", job.store_id),
+        );
+        await logAccount(job.store_id, cast.name, "success", "registered",
+          `02のアカウント（${credentials.login_id}）でログインできました。02の審査待ちとして、プロフィールの反映・店舗連携へ自動で進みます`,
+          { username: credentials.login_id });
+      } catch {
+        if (Date.now() - new Date(job.created_at).getTime() > 7 * 24 * 60 * 60 * 1000)
+          fail(
+            "02への登録がまだ確認できません。ブラウザで02の登録ページ（https://m-sns.net/cast-register/）から登録してください。登録できたら「状態を確認」で進みます",
+          );
+      }
       return;
     }
     const claim = checked(
@@ -1123,17 +1134,6 @@ async function runStore(storeId: string) {
             }),
         );
     }
-    const waitingRegistration = checked(
-      await admin
-        .from("o2_account_jobs")
-        .select("id")
-        .eq("store_id", storeId)
-        .eq("kind", "register")
-        .eq("status", "queued")
-        .limit(1)
-        .maybeSingle(),
-    );
-    if (waitingRegistration) await dispatchRegistrationRunner(storeId);
     const jobs =
       checked(
         await admin
@@ -1311,12 +1311,7 @@ Deno.serve(async (req) => {
           { error: "処理中の登録・認証があります。重複して開始しません" },
           409,
         );
-      checked(
-        await admin.rpc("wake_o2_control", { p_store_id: storeId }),
-      );
-      // 登録はブラウザのランナーが行うので、受け付けたらすぐに起こす
-      if (kind === "register")
-        await dispatchRegistrationRunner(storeId, inserted.data.id);
+      checked(await admin.rpc("wake_o2_control", { p_store_id: storeId }));
       return json({ queued: true, jobId: inserted.data.id, username: d.credentials.login_id, email: d.cast.o2_login_email });
     }
     return json({ error: "未対応の操作です" }, 400);

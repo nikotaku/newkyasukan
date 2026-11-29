@@ -117,7 +117,7 @@ export function O2AutoCreateButton({ castId, onDone }: { castId: string; onDone?
       const result = await callO2Control(storeId, "auto-register", { castId });
       toast.success(
         result.username
-          ? `O2アカウント（${result.username} / ${result.email}）の作成を始めました。認証メールを受け取ると自動で進みます`
+          ? `O2の登録用の値（${result.username} / ${result.email}）を用意しました。02の登録ページ（m-sns.net/cast-register/）でブラウザから登録すると、認証と審査から先は自動で進みます`
           : "O2アカウントの作成を始めました",
       );
       onDone?.();
@@ -158,7 +158,7 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
         );
       else if (action === "auto-register" && result.username)
         toast.success(
-          `O2アカウント（${result.username} / ${result.email}）の作成を始めました。認証メールを受け取ると自動で進みます`,
+          `O2の登録用の値（${result.username} / ${result.email}）を用意しました。02の登録ページ（m-sns.net/cast-register/）でブラウザから登録すると、認証と審査から先は自動で進みます`,
         );
       else
         toast.success(
@@ -285,7 +285,9 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
                     <p className="text-sm font-medium">{c.cast_name}</p>
                     <p className="text-xs text-muted-foreground">
                       {job
-                        ? O2_JOB_LABELS[job.status] || job.status
+                        ? job.kind === "register" && job.status === "queued"
+                          ? "02の登録待ち（ブラウザで登録）"
+                          : O2_JOB_LABELS[job.status] || job.status
                         : c.o2_created
                           ? "02作成済み"
                           : "未確認"}
