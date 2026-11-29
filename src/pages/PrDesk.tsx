@@ -32,6 +32,7 @@ export default function PrDesk() {
     const r=await db.from("discounts").select("id,name").eq("store_id",storeId).eq("is_active",true).eq("public_booking_enabled",true);if(r.error) throw r.error;return r.data;
   }});
   return <div className="space-y-5"><h2 className="text-xl font-bold">AI広報部</h2>
+    <a className="inline-block rounded-lg border px-4 py-2" href="/hp/dashboard?tab=editor">AI EDITORで投稿を作成</a>
     <section className="rounded-lg border p-4"><h3 className="font-bold">本日の配信予定</h3>
     <p>次のご案内　{preview.data?.next || "案内枠なし"}</p><p>出勤情報の更新時刻　{preview.data?.slots?.join(" ／ ") || "予定なし"}</p></section>
     {storeId && <PrNewsTypes storeId={storeId} />}

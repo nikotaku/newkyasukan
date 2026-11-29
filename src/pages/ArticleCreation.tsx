@@ -1,3 +1,4 @@
+import { editorDb, type EditorRow } from "@/lib/aiEditor";
 import { useCallback, useState, useEffect } from "react";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -139,6 +140,22 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
   const [newsCastIds, setNewsCastIds] = useState<string[]>([]);
   const [autoCastIds, setAutoCastIds] = useState<string[]>([]);
 
+  const [editorSource, setEditorSource] = useState<EditorRow | null>(null);
+  useEffect(() => {
+    let active = true;
+    const editorId = new URLSearchParams(location.search).get("editor");
+    if (!editorId || !user || storeLoading) return;
+    void editorDb.from("ai_editor_posts").select("id,document,revision").eq("store_id",storeId)
+      .eq("id",editorId).single().then(({data,error}) => {
+        if (!active) return;
+        if (error || !data?.document?.body) { toast.error("原稿を取得できませんでした"); return; }
+        setEditorSource(data);
+        setFormData(prev=>({...prev,title:data.document.theme,content:data.document.body,category:"news",
+          slug:"editor-"+data.id,is_published:true,post_to_o2:false,post_to_estama:data.document.destination==="HP＋エステ魂"}));
+        setIsAdding(true);
+      });
+    return () => {active=false;};
+  },[storeId,storeLoading,user?.id]);
   useEffect(() => {
     let active = true;
     setCasts([]);
@@ -397,6 +414,7 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
   };
 
   const resetForm = () => {
+    setEditorSource(null);
     setNewsCastIds([]);
     setFormData({ title: "", slug: "", content: "", category: "news", is_published: false, is_featured: false, action_url: "", image_urls: [], post_to_estama: true, post_to_o2: true });
     setNewImageUrl("");
@@ -415,8 +433,18 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
     const slug = formData.slug || formData.title.toLowerCase().replace(/\s+/g, "-");
 
     try {
+      const images = [...formData.image_urls];
+      if (editorSource?.document.image) {
+        const file = await supabase.storage.from("ai-editor-images").download(editorSource.document.image);
+        if (file.error) throw file.error;
+        const path = crypto.randomUUID()+"."+file.data.type.split("/")[1];
+        const uploaded=await supabase.storage.from("article-images").upload(path,file.data);
+        if(uploaded.error) throw uploaded.error;
+        images.push(supabase.storage.from("article-images").getPublicUrl(path).data.publicUrl);
+      }
       const { data: insertedArticle, error } = await supabase.from("hp_articles").insert([
         {
+          ...(editorSource ? {id:editorSource.id} : {}),
           store_id: storeId,
           news_cast_ids: newsCastIds,
           title: formData.title,
@@ -424,7 +452,7 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
           content: formData.content,
           category: formData.category,
           is_published: formData.is_published,
-          image_urls: formData.image_urls,
+          image_urls: images,
           is_featured: formData.is_featured,
           action_url: formData.action_url.trim() || null,
           post_to_estama: formData.post_to_estama,
@@ -436,7 +464,18 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
 
       if (error) throw error;
       toast.success("記事を作成しました");
-      if (formData.is_published) await publishToSites(insertedArticle.id);
+      if (formData.is_published && editorSource) {
+        const delivered = !formData.post_to_estama || await publishToEstama(insertedArticle.id);
+        if (formData.post_to_o2) await publishToO2(insertedArticle.id);
+        const previous = editorSource.document;
+        const next = {...previous,theme:formData.title,body:formData.content,
+          edits:formData.content === previous.body ? previous.edits : [...previous.edits,formData.content],
+          destination:formData.post_to_estama ? "HP＋エステ魂" : "HP",
+          status:delivered ? "投稿済み" : "投稿準備完了",postedAt:delivered ? new Date().toISOString() : ""};
+        const result=await editorDb.from("ai_editor_posts").update({document:next,revision:editorSource.revision+1,updated_at:new Date().toISOString()})
+          .eq("id",editorSource.id).eq("revision",editorSource.revision).select("id").single();
+        if(result.error) toast.warning("HPには公開済みです。AI EDITORで履歴を確認してください");
+      } else if (formData.is_published) await publishToSites(insertedArticle.id);
       resetForm();
       setIsAdding(false);
       fetchArticles();
@@ -780,6 +819,7 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
               {/* 画像 */}
               <div>
                 <Label>画像</Label>
+                {editorSource?.document.image && <p>AI EDITORで選んだ画像を添付します。</p>}
                 <div className="mt-2 space-y-2">
                   <div className="flex flex-wrap gap-2">
                     <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-md border border-dashed cursor-pointer text-sm hover:bg-accent transition-colors">

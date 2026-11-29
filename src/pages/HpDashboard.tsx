@@ -1,3 +1,4 @@
+import AiEditor from "./AiEditor";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -11,6 +12,7 @@ import { BannerManagement } from "@/components/BannerManagement";
 const TABS = [
   { value: "news", label: "ニュース" },
   { value: "realtime", label: "AI広報部" },
+  { value: "editor", label: "AI EDITOR" },
   { value: "banners", label: "バナー" },
   { value: "blog", label: "店長ブログ" },
   { value: "links", label: "リンク" },
@@ -31,6 +33,7 @@ export default function HpDashboard() {
           </TabsList>
           <TabsContent value="news"><ArticleCreation embedded /></TabsContent>
           <TabsContent value="realtime"><PrDesk /></TabsContent>
+          <TabsContent value="editor"><AiEditor /></TabsContent>
           <TabsContent value="banners"><HpTopBanners embedded /><BannerManagement /></TabsContent>
           <TabsContent value="blog"><HpBlogManagement embedded /></TabsContent>
           <TabsContent value="links"><HpLinkBanners embedded /></TabsContent>

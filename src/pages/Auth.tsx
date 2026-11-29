@@ -10,6 +10,9 @@ export default function Auth() {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const { toast } = useToast();
+  const next = new URLSearchParams(location.search).get("returnTo") || "";
+  const destination = ["/hp/dashboard?tab=editor", "/system/dashboard?tab=widgets"].includes(next) ||
+    /^\/schedule\/monthly-shift(?:\?month=20\d{2}-(?:0[1-9]|1[0-2]))?$/.test(next) ? next : "/dashboard";
 
   useEffect(() => {
     document.title = "管理ログイン";
@@ -17,13 +20,13 @@ export default function Auth() {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) navigate("/dashboard");
+      if (session) navigate(destination);
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (session && event === "SIGNED_IN") navigate("/dashboard");
+      if (session && event === "SIGNED_IN") navigate(destination);
     });
     return () => subscription.unsubscribe();
-  }, [navigate]);
+  }, [navigate,destination]);
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -1,3 +1,4 @@
+import IPhoneWidgets from "./IPhoneWidgets";
 import { StorePostChannels } from "@/components/sns/StorePostChannels";
 import { O2StoreAvailabilitySettings } from "@/components/O2StoreAvailabilitySettings";
 import StoreInfo from "./StoreInfo";
@@ -30,6 +31,7 @@ type TabDef = {
 const rate = (section: RateSection) => () => <SystemRateMaster embedded section={section} />;
 
 const TABS: TabDef[] = [
+  { value: "widgets", label: "iPhoneウィジェット", icon: Phone, render: () => <IPhoneWidgets /> },
   { value: "contact", label: "連絡先・SNS（正本）", icon: Phone, render: () => <StoreContactMaster /> },
   { value: "store", label: "店舗情報", icon: BookOpen, render: () => <StoreInfo embedded /> },
   // 店舗としてのSNSアカウント（店舗の投稿先・Xのキー・O2の店舗アカウント）と、HPに出すSNSリンク。以前は教育画面の「SNS連携」タブにあった（2026-11-28）

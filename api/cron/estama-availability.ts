@@ -1,3 +1,4 @@
+import { handleWidget } from "../../server/iphone-widgets.js";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
   LoginRequiredError,
@@ -122,6 +123,7 @@ async function handleO2StoreAvailability(req: RequestLike, res: ResponseLike) {
 }
 
 export default async function handler(req: RequestLike, res: ResponseLike) {
+  if (req.query?.widget !== undefined) return handleWidget(req, res);
   res.setHeader("Cache-Control", "private, no-store");
   if (req.method !== "POST") {
     res.status(405).json({ error: "Method not allowed" });
