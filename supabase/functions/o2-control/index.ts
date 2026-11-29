@@ -8,7 +8,6 @@ import {
   safeUrl,
   assertPage,
   parseVerificationMail,
-  registerErrorHint,
   relationRequests,
   relationShopId,
   memberIds,
@@ -531,6 +530,20 @@ async function syncCastProfile(
 const message = (e: unknown) =>
   e instanceof Error ? e.message : "処理を完了できませんでした";
 
+// 02の登録（ブラウザで入力する）を、GitHub Actions の Chromium ランナーに渡す。
+// ランナーは登録ジョブが queued のときだけ働く（受け渡しは o2_account_jobs の status で行う）。
+// 起動できなくてもジョブは残るので、次回の確認（5分ごと）でもう一度起きる
+async function dispatchRegistrationRunner(storeId: string, jobId?: string) {
+  try {
+    await admin.rpc("dispatch_o2_registration", {
+      p_store_id: storeId,
+      p_job_id: jobId ?? null,
+    });
+  } catch (e) {
+    console.error("o2 registration dispatch failed", message(e));
+  }
+}
+
 // 「エスたま自動化履歴」（estama_sync_reports）に残す。results の kind = o2_account
 async function logAccount(
   storeId: string,
@@ -795,6 +808,13 @@ async function processJob(job: Record<string, any>) {
         { username: credentials.login_id });
       return;
     }
+    if (job.kind === "register") {
+      // 02の登録画面には人間確認（Cloudflare Turnstile）があるため、fetch では送れない。
+      // 登録はブラウザ（GitHub Actions の Chromium ランナー）が画面を開いて入力・送信し、
+      // 送れたら o2_control_secrets に Cookie を置く。ここではジョブを queued のまま残し、ランナーを起こす
+      await dispatchRegistrationRunner(job.store_id, job.id);
+      return;
+    }
     const claim = checked(
       await admin
         .from("o2_account_jobs")
@@ -889,129 +909,6 @@ async function processJob(job: Record<string, any>) {
         );
       return;
     }
-    if (cast.o2_created)
-      fail("既に02作成済みです。「状態を確認」を使用してください");
-    // 02の登録画面には人間確認（Cloudflare Turnstile）がある。02の運営側で「合言葉の付いた登録は人間確認を省く」
-    // ようにしてあり、合言葉（Vault の o2_registration_key）を X-ZR-Registration-Key で送る。無ければ送っても
-    // 受け付けられない（認証コードのメールも来ない）ので、送る前に止める
-    const registrationKey = checked(await admin.rpc("get_o2_registration_key")) as string | null;
-    if (!registrationKey)
-      fail("02の登録用の合言葉が未設定です。02の登録・連携管理の「登録用の合言葉」を設定してください");
-    const page = await session.request(`${BASE}/cast-register/`);
-    const candidates = forms(page.html, page.url).filter(
-      (f) =>
-        f.inputs.some((i) => i.type === "password") &&
-        f.inputs.some((i) => /email|mail/.test(i.name || "")),
-    );
-    if (candidates.length !== 1)
-      fail("02の登録画面が複数段階のため、自動登録の入力項目を確認できません");
-    const f = candidates[0],
-      fields: Record<string, string> = {};
-    const store = checked(
-      await admin
-        .from("stores")
-        .select("name,custom_domain")
-        .eq("id", job.store_id)
-        .single(),
-    );
-    if (!cast.is_visible || !cast.photo || !cast.age || Number(cast.age) < 18)
-      fail(
-        "HPで公開中・写真あり・18歳以上のプロフィールを先に用意してください",
-      );
-    if (store.name !== "艶華" || store.custom_domain !== "enka-salon.jp")
-      fail("この店舗の02登録エリアをまだ設定していません");
-    const expected = [
-      "csrf_token",
-      "username",
-      "email",
-      "password",
-      "password_confirm",
-      "area_id",
-      "shop_name_verify",
-      "stage_name_verify",
-      "profile_url",
-      "agree_rules",
-    ];
-    if (f.inputs.some((i) => i.name && !expected.includes(i.name)))
-      fail("02登録の入力項目が変更されています。確認が必要です");
-    const region = /<option\b([^>]*)>\s*宮城\s*<\/option>/i.exec(f.html);
-    if (!region || !attrs(region[1]).value)
-      fail("02の宮城エリアを確認できません");
-    const publicUrl = `https://enka-salon.jp/casts/${cast.id}`;
-    const publicPage = await fetch(publicUrl, {
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!publicPage.ok) fail("HPの公開プロフィールを取得できません");
-    // User-authorized registration uses the verified live fields, not guessed names.
-    Object.assign(fields, {
-      username: credentials.login_id,
-      email: cast.o2_login_email!,
-      password: credentials.password,
-      password_confirm: credentials.password,
-      area_id: attrs(region![1]).value,
-      shop_name_verify: store.name,
-      stage_name_verify: cast.name,
-      profile_url: publicUrl,
-      agree_rules: f.inputs.find((i) => i.name === "agree_rules")?.value || "1",
-    });
-    submitted = true;
-    const keyHeader = { "X-ZR-Registration-Key": registrationKey! };
-    let result = await session.submit(f, fields, keyHeader);
-    const confirmation = forms(result.html, result.url).filter(
-      (form) =>
-        /登録内容.{0,10}確認|確認内容/.test(text(result.html)) &&
-        /登録する|登録申請/.test(form.label) &&
-        form.inputs.every(
-          (i) =>
-            !i.name || ["hidden", "submit", "button"].includes(i.type || ""),
-        ),
-    );
-    if (confirmation.length === 1)
-      result = await session.submit(confirmation[0], {}, keyHeader);
-    const verify = forms(result.html, result.url).filter((f) =>
-      f.inputs.some((i) =>
-        /^(code|verification_code|verify_code|auth_code|otp)$/.test(
-          i.name || "",
-        ),
-      ),
-    );
-    if (verify.length !== 1) {
-      // 02が登録を受け付けなかったとき（同じ入力画面に戻された）は、画面のエラー文を残して「送り直せる」失敗にする
-      const backToForm = forms(result.html, result.url).some(
-        (form) =>
-          form.inputs.some((i) => i.name === "password_confirm") &&
-          form.inputs.some((i) => i.name === "stage_name_verify"),
-      );
-      const reason = registerErrorHint(result.html, [
-        fields.password,
-        fields.email,
-      ]);
-      if (backToForm) {
-        submitted = false;
-        fail(`02が登録を受け付けませんでした${reason ? `（02の表示：${reason}）` : ""}`);
-      }
-      fail(
-        `02へ登録を送信しましたが、認証待ちの結果を確認できません。重複登録を防ぐため停止しました${reason ? `（02の表示：${reason}）` : ""}`,
-      );
-    }
-    checked(
-      await admin
-        .from("o2_control_secrets")
-        .upsert({
-          job_id: job.id,
-          session: session.state,
-          expires_at: new Date(Date.now() + 10 * 60000).toISOString(),
-        }),
-    );
-    checked(
-      await admin
-        .from("o2_account_jobs")
-        .update({ status: "awaiting_email", error: null, updated_at: now() })
-        .eq("id", job.id),
-    );
-    await logAccount(job.store_id, cast.name, "success", "submitted",
-      `O2へアカウント（${credentials.login_id}）の登録を送りました。認証メールを待っています`,
-      { username: credentials.login_id });
   } catch (e) {
     checked(
       await admin
@@ -1023,12 +920,6 @@ async function processJob(job: Record<string, any>) {
         })
         .eq("id", job.id),
     );
-    if (job.kind === "register") {
-      const castRow = await admin.from("casts").select("name").eq("id", job.cast_id).maybeSingle();
-      await logAccount(job.store_id, castRow.data?.name || "", submitted ? "warning" : "error", "failed",
-        `O2のアカウント作成が${submitted ? "途中で止まりました（二重登録を防ぐため送り直していません）" : "できませんでした"}：${message(e)}`,
-        { username: job.username });
-    }
     checked(
       await admin.from("o2_control_secrets").delete().eq("job_id", job.id),
     );
@@ -1232,6 +1123,17 @@ async function runStore(storeId: string) {
             }),
         );
     }
+    const waitingRegistration = checked(
+      await admin
+        .from("o2_account_jobs")
+        .select("id")
+        .eq("store_id", storeId)
+        .eq("kind", "register")
+        .eq("status", "queued")
+        .limit(1)
+        .maybeSingle(),
+    );
+    if (waitingRegistration) await dispatchRegistrationRunner(storeId);
     const jobs =
       checked(
         await admin
@@ -1409,7 +1311,12 @@ Deno.serve(async (req) => {
           { error: "処理中の登録・認証があります。重複して開始しません" },
           409,
         );
-      checked(await admin.rpc("wake_o2_control", { p_store_id: storeId }));
+      checked(
+        await admin.rpc("wake_o2_control", { p_store_id: storeId }),
+      );
+      // 登録はブラウザのランナーが行うので、受け付けたらすぐに起こす
+      if (kind === "register")
+        await dispatchRegistrationRunner(storeId, inserted.data.id);
       return json({ queued: true, jobId: inserted.data.id, username: d.credentials.login_id, email: d.cast.o2_login_email });
     }
     return json({ error: "未対応の操作です" }, 400);

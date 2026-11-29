@@ -4,6 +4,7 @@ import { auditPreparedEstamaDiaryOnPage, runEstamaAvailabilityOnPage, runPrepare
 import { assertUploadedPhotoCount } from '../server/estama-photo-upload.js';
 import { loginEstamaAdmin, scrubSecrets } from '../server/estama-relogin.js';
 import { diagnoseO2Turnstile } from '../server/o2-turnstile-probe.js';
+import { submitO2Registration } from '../server/o2-register-browser.js';
 
 const endpoint='https://enka-salon.jp/api/automations/estama-direct-runner';
 const mode=process.env.ESTAMA_RUN_MODE==='relogin'?'relogin':process.env.ESTAMA_RUN_MODE==='pr'?'pr':process.env.ESTAMA_RUN_MODE==='work'?'work':process.env.ESTAMA_RUN_MODE==='availability'?'availability':'audit';
@@ -69,6 +70,9 @@ try {
     } catch { ok=false; adminLogin='failed'; }
     finally { await context.close(); }
   } else if(mode==='audit') {
+    // 02の登録画面の人間確認が、店舗のブラウザ（Browserbase）で通るかの診断（送信はしない）
+    try { console.log(JSON.stringify({event:'o2_turnstile_probe_browserbase',...(await request({action:'o2_probe'}))})); }
+    catch(error) { console.log(JSON.stringify({event:'o2_turnstile_probe_browserbase',error:error instanceof Error?error.message.split('\n')[0]:'unknown'})); }
     const {work,adminLogin:adminCredentials}=await request({action:'audit'});
     browser=await chromium.launch({headless:true,args:['--disable-blink-features=AutomationControlled']});
     for(const item of work as PreparedEstamaDiary[]) {
@@ -193,6 +197,26 @@ try {
     while(processed<80 && Date.now()-started<12*60000 && !leaseLost) {
       const {work}=await request({action:'claim'});
       if(!work) break;
+      if(work.type==='o2') {
+        // 02の登録：画面を開いて入力・送信し、認証コードの入力に使う Cookie を受け口へ渡す（コードはメールで入る）
+        const secrets=[work.form?.password, work.form?.email];
+        browser ||= await chromium.launch({headless:true,args:['--disable-blink-features=AutomationControlled']});
+        const o2Context=await openContext(browser);
+        const o2Page=await o2Context.newPage(); o2Page.setDefaultTimeout(20000); o2Page.setDefaultNavigationTimeout(45000);
+        try {
+          const outcome=await submitO2Registration(o2Context,o2Page,work.form);
+          const safe = outcome.kind==='awaiting_email' ? outcome
+            : {...outcome, reason: scrubSecrets(String(outcome.reason),secrets).slice(0,300)};
+          await request({action:'o2_finish',jobId:work.jobId,outcome:safe});
+          if(outcome.kind!=='awaiting_email') ok=false;
+        } catch(error) {
+          ok=false;
+          const reason=scrubSecrets(error instanceof Error?error.message.split('\n')[0]:String(error),secrets).slice(0,300);
+          await request({action:'o2_finish',jobId:work.jobId,outcome:{kind:'unknown',reason:`ブラウザの操作を完了できませんでした：${reason}`,screen:''}}).catch(()=>{leaseLost=true;});
+        } finally { await o2Context.close().catch(()=>{}); }
+        processed++;
+        continue;
+      }
       current={jobId:work.jobId,lease:work.lease};
       if(work.type==='shift') {
         const secrets=[work.adminLogin?.mail,work.adminLogin?.password];
