@@ -187,7 +187,7 @@
 - 設定はトップバナー管理（`HpTopBanners`）の「エステ魂のカバー画像（自動）」（`src/components/EstamaCoverBannersCard.tsx`）→ `stores.settings.estama_cover_banners = { enabled, slots }`（既定の枠は2・3。1枠目はお店の固定のカバー）
 - 流れ：pg_cron `estama-cover-banners`（5分ごと）→ `private.dispatch_estama_cover_banners()`（朝10時以降に1日1回、毎時25〜44分は動かさない、失敗は30分あけて3回まで、「今日の分を今すぐ反映」は RPC `request_estama_cover_rotation`）→ `private.estama_scout_call(store, 'cover-banners')` → Vercel `estama-scout`（mode `cover-banners`、本体 `server/estama-cover-banners.ts`）
 - 画像はHPの `/banner-render?store=&date=&cast=`（`src/pages/public/CastBannerRender.tsx`、1000×500、「最短◯時〜」なし）を Browserbase で撮る。このセッションだけ HP・Supabase・Google Fonts のドメインも許可している
-- 結果は `estama_cover_rotations`（1日1行、RPC `start_estama_cover_rotation` / `finish_estama_cover_rotation`）。出た人は露出ノルマの「エスたまトップバナー」（`promotion_exposures`）に自動で記録。バナーが枠より少ない日は余った枠をそのままにする（`server/estama-cover-slots.ts`、テスト `npm run test:estama`）
+- 結果は `estama_cover_rotations`（1日1行、RPC `start_estama_cover_rotation` / `finish_estama_cover_rotation`）。出た人は露出ノルマの「エスたまトップバナー」（`promotion_exposures`）に自動で記録。セラピストのバナーで埋まらない枠にはHPの画像バナー（`stores.settings.hero_banners`、1000×500に収めて撮る）を入れ、それでも余った枠はそのままにする（2026-11-29〜。それまでは素材のある人が出勤しない日はスキップでHPのバナーが送られていなかった）（`server/estama-cover-slots.ts`、テスト `npm run test:estama`）
 - エステ魂の管理画面の作りを確かめるときは `inspect-urls` に `selectors`（要素のHTML）・`scriptKeywords`（スクリプト）を付けられる（読むだけ）
 
 ## 連絡先・SNS（正本）（設定ダッシュボードの `?tab=contact`）
@@ -429,6 +429,7 @@
 - **既存の人の更新で空の欄は送らない**：HPで空の年齢・身長・サイズ・血液型・経験は送らずエステ魂の値を残し、HPで特徴を1つも選んでいない人は特徴に触らない。空で送ると必須の欄が空になり、エステ魂は保存せずに同じ編集画面を返す（2026-11-19 まで北乃みか・りりか&ももかが反映されなかった）。保存が効かなかったときは、送ったフォームの項目・返ってきた画面のエラー文を `last_error` に残す
 - **写真の削除**：HPより写真が少ないときは、編集画面の枠ごとの「削除する」（`a.tmp_photo__cancel[data-delete_col="photoN"]`）を押して余りを消す（`markRemovedPhotoSlots`）。ワーカーは1回の起動で120秒を過ぎたら次のプロフィール同期を取らない（Vercel の300秒で途中で切られないように）
 - **退店したらエステ魂でも非表示**：キャスカンで在籍（`casts.is_active`）をオフにすると、DBトリガー `trg_enqueue_estama_cast_hide` が `estama_register_cast`（`payload.action = 'hide'`、dedupe `estama:cast-hide:<id>`）を積み、プロフィール同期と同じワーカーがエステ魂のセラピスト一覧（`/admin/cast/`）の行の「非表示」（`a[data-post="cast_disabled"]`、ブラウザの確認でOK）を押して、公開の在籍一覧から消えたか確かめる（`hideEstamaCast`。「非表示のセラピストを除外する」がオンだと非表示の人は管理画面の一覧からも消えるので、管理画面だけでは確かめない）。削除はしない（写真・口コミは残り、戻ってきたら表示に戻せる）。一覧に行が無い人（エステ魂で削除済み）は何もしない（`20261118150000_estama_hide_retired_cast.sql`）
+- **在籍に戻したらエステ魂でも表示に戻す**：在籍をオンに戻すと同じトリガーが `payload.action = 'show'`（dedupe `estama:cast-show:<id>`、待っている非表示は取り消す）を積み、ワーカーが一覧の非表示の行の「表示する」（`a[data-post="cast_enable"]`、確認でOK。「除外する」がオンだと行は隠れているので要素を直接クリック）を押して、行と公開の在籍一覧で確かめる（`showEstamaCast`）。続けてプロフィール同期を積む（`20261129100000_estama_show_returning_cast.sql`）。**非表示の人の編集画面は `/admin/cast_edit/<ID>/?disabled=true`**（2026-11-26〜29 に三上りりかの名前が反映されなかった原因。今は候補のURLに入っている）
 - **紐付け（`external_cast_profiles.sync_status = 'synced'`）がシフト同期・写メ日記の条件**。プロフィール同期の確認（SNS欄・写真の削除）が失敗しても、エステ魂のIDが分かっていれば `synced` のまま `last_error` に理由を残す（2026-11-01〜18 は `error` にしていたため、りりか&ももか・櫻井ななのシフトが2週間以上エステ魂に送られていなかった）。在籍中で紐付け済みの人は「エスたま自動登録」もオン（2026-11-18 に北乃みか・如月ゆずを公開の在籍一覧のIDで紐付け）
 - プロフィールの「ブログ・SNS」欄：**X(旧Twitter)＝SNS運用管理のXのプロフィールURL**（`casts.x_account` を `https://x.com/ID` に直して送る）、**外部ブログ＝O2のプロフィールURL**（`casts.o2_url`、O2が無い人だけ `blog_url`）。変換は `server/estama-sns-links.ts`。`o2_url` の変更でも同期が積まれる（トリガー `trg_enqueue_estama_cast_update`）
 

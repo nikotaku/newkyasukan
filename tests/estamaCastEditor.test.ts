@@ -23,6 +23,8 @@ test("既存のセラピストは新規登録の画面（/admin/cast_edit/）で
   // 別の人のURLは使わない
   assert.ok(!estamaCastEditUrlCandidates("928853", "https://estama.jp/admin/cast_edit/?cast_id=111111")
     .some((url) => url.includes("111111")));
+  // 非表示のセラピストの編集画面も試す
+  assert.ok(estamaCastEditUrlCandidates("928853").includes("https://estama.jp/admin/cast_edit/928853/?disabled=true"));
   assert.deepEqual(estamaCastEditUrlCandidates(null), []);
   assert.deepEqual(estamaCastEditUrlCandidates(""), []);
 });
