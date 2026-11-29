@@ -308,10 +308,28 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
                     // 値がそろっている人は、ブラウザで登録してもらったあと「状態を確認」から進める
                     if (!recheck && !auto)
                       return (
-                        <p className="text-[11px] text-muted-foreground text-right max-w-[17rem]">
-                          02の登録はブラウザで（{c.o2_login_email}
-                          ）。登録できたら「状態を確認」
-                        </p>
+                        <div className="flex flex-col items-end gap-1 max-w-[17rem]">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!!busy || !!active}
+                            onClick={() =>
+                              void perform("check", { castId: c.cast_id })
+                            }
+                          >
+                            {busy === c.cast_id ? (
+                              <Loader2
+                                size={13}
+                                className="mr-1 animate-spin"
+                              />
+                            ) : null}
+                            状態を確認
+                          </Button>
+                          <p className="text-[11px] text-muted-foreground text-right">
+                            02の登録はブラウザで（{c.o2_login_email}
+                            ）。登録できたら「状態を確認」で続きへ
+                          </p>
+                        </div>
                       );
                     const action = recheck ? "check" : "auto-register";
                     return (
