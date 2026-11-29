@@ -1746,7 +1746,9 @@ async function setupSoulTherapist(
   await ensureAdminLogin(page);
   let row = await findRow();
   const start = visibleSoulAction(row, /魂セラピストを始める/);
+  let startFound = false;
   if (await start.count()) {
+    startFound = true;
     await clickSoulAction(start);
     await page.waitForTimeout(300);
     const dialog = page.locator('[role="dialog"]:visible, .modal:visible, .dialog:visible, #createAccountModal:visible, .p-tamathera-confirm-modal:visible').last();
@@ -1766,7 +1768,14 @@ async function setupSoulTherapist(
     row = await findRow();
   }
   let login = visibleSoulAction(row, /本人の代わりにログイン/);
-  if (!await login.count()) return { status: "issued" };
+  if (!await login.count()) {
+    // 開始の操作もログインの操作も無いときは、その人がエステ魂の一覧に見つかっていない可能性が高い。
+    // 何もできていないのに「issued（発行済み）」にしない
+    if (!startFound) {
+      throw new Error("エステ魂のセラピスト一覧に「魂セラピストを始める」も「本人の代わりにログイン」も見つかりません。先にエステ魂へ登録し、在籍一覧に名前が出ているか確認してください");
+    }
+    return { status: "issued" };
+  }
   let loginClass = await login.getAttribute("class") || "";
   if (loginClass.includes("disabled") || !await login.isEnabled() || await isDisabledSoulAction(login)) {
     const directSetup = await trySoulCredentialSetup(page, login, credentials).catch(() => null);
