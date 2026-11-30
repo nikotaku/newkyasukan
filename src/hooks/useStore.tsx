@@ -70,12 +70,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const host = window.location.hostname;
       if (!data && !isGenericHost(host)) {
         const bare = host.replace(/^www\./, "");
-        const { data: byDomain } = await supabase
+        const { data: byDomain, error: domainError } = await supabase
           .from("stores" as any)
           .select("*")
           .eq("custom_domain", bare)
           .eq("is_active", true)
           .maybeSingle();
+        if (domainError && bare === "enka-salon.jp") {
+          setLoading(false);
+          return;
+        }
         data = byDomain as unknown as Store | null;
       }
 
