@@ -1,3 +1,4 @@
+import { canonicalRoomName } from "@/lib/storeRooms";
 import { useState, useEffect, useMemo } from "react";
 import { ReservationCashReturns } from "@/components/ReservationCashReturns";
 import { format, addDays, subDays, addMonths, subMonths, parse, addMinutes, startOfMonth, endOfMonth, startOfWeek, eachDayOfInterval } from "date-fns";
@@ -134,6 +135,16 @@ function forStore<T extends { store_id: string }>(items: T[], storeId: string): 
   return items.filter((item) => item.store_id === storeId);
 }
 
+const ROOM_COLORS: Record<string, string> = {
+  華月: "bg-rose-100 border-rose-600 text-rose-950",
+  艶月: "bg-sky-100 border-sky-700 text-sky-950",
+  朧月: "bg-amber-100 border-amber-700 text-amber-950",
+};
+
+function roomColors(room?: string | null) {
+  return ROOM_COLORS[canonicalRoomName(room) ?? ""] ?? "bg-slate-100 border-slate-500 text-slate-900";
+}
+
 function RoomBadges({ rooms, compact = false }: { rooms: string[]; compact?: boolean }) {
   if (rooms.length === 0) return null;
 
@@ -143,11 +154,11 @@ function RoomBadges({ rooms, compact = false }: { rooms: string[]; compact?: boo
         <span
           key={room}
           className={cn(
-            "inline-flex items-center rounded-full border border-rose-200 bg-rose-50 font-semibold text-rose-700",
+            "inline-flex items-center rounded-full border font-semibold", roomColors(room),
             compact ? "px-1.5 py-0 text-[9px]" : "px-2 py-0.5 text-[10px]",
           )}
         >
-          {room}
+          {canonicalRoomName(room)}
         </span>
       ))}
     </span>
@@ -179,13 +190,6 @@ const STATUS_LABELS: Record<string, string> = {
 const isWebBooking = (reservation: Pick<Reservation, "booking_origin">) =>
   reservation.booking_origin === "web_form" || reservation.booking_origin === "cast_form";
 
-const TIMELINE_LEGEND = [
-  { status: "pending", label: "確定前WEB予約" },
-  { status: "confirmed", label: "確定予約" },
-  { status: "hold", label: STATUS_LABELS.hold },
-  { status: "completed", label: STATUS_LABELS.completed },
-  { status: "cancelled", label: STATUS_LABELS.cancelled },
-] as const;
 
 const TOTAL_HEIGHT = (TIME_END - TIME_START) * HOUR_HEIGHT;
 
@@ -1412,7 +1416,7 @@ export default function Schedule() {
                               {/* Shift background */}
                               {shift && (
                                 <div
-                                  className="absolute left-1 right-1 bg-primary/5 border border-primary/20 rounded"
+                                  className={cn("absolute left-1 right-1 border-l-4 rounded opacity-50", roomColors(shift.room))}
                                   style={{ top: shiftTop, height: shiftH }}
                                 />
                               )}
@@ -1442,7 +1446,7 @@ export default function Schedule() {
                                 const freeMin = res.free_service_minutes ?? 0;
                                 const effDuration = res.duration + extMin + freeMin;
                                 const resH = Math.max((effDuration / 60) * HOUR_HEIGHT, 28);
-                                const statusClass = STATUS_COLORS[res.status] || STATUS_COLORS.confirmed;
+                                const room = canonicalRoomName(res.room) ?? roomFromShifts(shifts, cast.id);
                                 const endMinutes = resStartMin + effDuration;
                                 const endTime = `${Math.floor(endMinutes / 60)}:${String(endMinutes % 60).padStart(2, "0")}`;
                                 // 延長系オプションと通常オプションを分離
@@ -1458,7 +1462,7 @@ export default function Schedule() {
                                     key={res.id}
                                     className={cn(
                                       "absolute left-1 right-1 rounded border-t-4 px-1.5 py-0.5 overflow-hidden cursor-pointer hover:shadow-md transition-shadow active:scale-[0.98] z-10",
-                                      statusClass
+                                      roomColors(room)
                                     )}
                                     style={{ top: resTop + 2, height: resH - 4 }}
                                     onClick={(e) => {
@@ -1470,7 +1474,8 @@ export default function Schedule() {
                                       "text-[10px] font-bold leading-tight",
                                       settlementIndicator === "submitted" ? "pr-20" : "pr-9",
                                     )}>
-                                      {toExtTime(res.start_time)}~{endTime}
+                                      {room ?? "ルーム未定"} · {toExtTime(res.start_time)}~{endTime}
+                                      <span className={cn("ml-1 rounded px-1", STATUS_COLORS[res.status])}>{STATUS_LABELS[res.status] ?? "確定前"}</span>
                                       {/* お客様が案内ページで予約内容を確認したか（確認後にルームが変わったら要再確認） */}
                                       {(() => {
                                         const confirmation = guideConfirmation(res.guide_confirmed_at, res.guide_confirmed_room, res.room);
@@ -1562,10 +1567,10 @@ export default function Schedule() {
 
               {/* Legend */}
               <div className="flex gap-3 mt-2 flex-wrap text-xs">
-                {TIMELINE_LEGEND.map(({ status, label }) => (
-                  <div key={status} className="flex items-center gap-1">
-                    <div className={cn("w-3 h-3 rounded border-t-2", STATUS_COLORS[status])} />
-                    <span className="text-muted-foreground">{label}</span>
+                {Object.keys(ROOM_COLORS).map((room) => (
+                  <div key={room} className="flex items-center gap-1">
+                    <div className={cn("w-3 h-3 rounded border-t-2", roomColors(room))} />
+                    <span className="text-muted-foreground">{room}</span>
                   </div>
                 ))}
               </div>
