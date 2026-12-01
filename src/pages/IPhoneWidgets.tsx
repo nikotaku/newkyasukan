@@ -7,10 +7,13 @@ import script from "../../public/widgets/enka.js?raw";
 
 import newsScript from "../../public/widgets/hp-news.js?raw";
 import paymentScript from "../../public/widgets/payments.js?raw";
+import promotionScript from "../../public/widgets/promotion.js?raw";
 import { supabase } from "@/integrations/supabase/client";
+import type { PromotionWidgetData } from "@/lib/promotionWidget";
 
 const modes = {
   payments: "支払い日カレンダー",
+  promotion: "今日の宣伝投稿",
   news: "HPニュース投稿",
   today: "本日の出勤",
   availability: "本日の空き状況",
@@ -28,7 +31,10 @@ export default function IPhoneWidgets() {
   const [preview, setPreview] = useState("");
   const [token, setToken] = useState("");
   const [preparing, setPreparing] = useState(false);
-  const code = mode === "news" ? newsScript : mode === "payments" ? paymentScript.replace("__PAYMENT_TOKEN__", token) : script.replace(
+  // 支払い日カレンダー・今日の宣伝投稿は店長・オーナー専用のデータなので、専用コード（1年有効・共通）を入れる
+  const private_ = mode === "payments" || mode === "promotion";
+  const code = mode === "news" ? newsScript : mode === "payments" ? paymentScript.replace("__PAYMENT_TOKEN__", token)
+    : mode === "promotion" ? promotionScript.replace("__WIDGET_TOKEN__", token) : script.replace(
     'const defaultMode = "today"',
     'const defaultMode = "' + mode + '"',
   );
@@ -68,10 +74,20 @@ export default function IPhoneWidgets() {
       const path = ["monthly", "next", "count"].includes(mode)
         ? "monthly?month=" + jp.toISOString().slice(0, 7)
         : mode;
-      const response = await fetch("/api/widgets/" + path, mode === "payments" ? { headers: { Authorization: "Bearer " + token } } : {});
+      const response = await fetch("/api/widgets/" + path, private_ ? { headers: { Authorization: "Bearer " + token } } : {});
       if (!response.ok) throw Error();
       const data = await response.json();
-      if (mode === "payments") {
+      if (mode === "promotion") {
+        const promotion = data as PromotionWidgetData;
+        setPreview([
+          promotion.today + "　" + promotion.done + "/" + promotion.total + "件 済み",
+          ...promotion.items.map((item) =>
+            (item.done ? "✓ " : "○ ") + (item.label.includes(item.who) ? "" : item.who + "　") + item.label +
+            (item.owner === "therapist" ? "　本人" + (item.participants ? ` ${item.reported}/${item.participants}` : "") : "")),
+          ...(promotion.items.length ? [] : ["今日の投稿予定はありません"]),
+          ...(promotion.overdue ? [`前日までの未完了 ${promotion.overdue}件`] : []),
+        ].join("\n"));
+      } else if (mode === "payments") {
         setPreview(data.entries.map((e: {day: number; title: string; label: string; amount: number}) =>
           e.day + "日　" + e.title + "　" + e.label + (e.amount ? "　" + e.amount.toLocaleString() + "円" : "")
         ).join("\n") || "今月の支払い予定はありません");
@@ -126,14 +142,15 @@ export default function IPhoneWidgets() {
         サイズ　
         {["weekly", "monthly", "next"].includes(mode)
           ? "大"
-          : ["publish", "payments"].includes(mode)
+          : ["publish", "payments", "promotion"].includes(mode)
             ? "中・大"
             : "中"}
       </p>}
       <div className="flex flex-wrap gap-2">
         {mode === "availability" && <p className="w-full text-sm">ウィジェットを押すと予約表の新規予約が開きます。セラピストの行を押すと、その人と空いている時間が入った状態で開きます。</p>}
         {mode === "payments" && <p className="w-full text-sm">大サイズは月間カレンダー、中サイズは直近の予定を表示します。専用コードは本人用です。有効期間は1年です。</p>}
-        {mode === "payments" && !token ? <Button disabled={preparing} onClick={prepare}>{preparing ? "発行中…" : "専用コードを発行"}</Button> : <>
+        {mode === "promotion" && <p className="w-full text-sm">有効な企画の、投稿日が今日（朝6時切り替え）の投稿タスクを、まだのもの → 済みの順に出します。本人の投稿は対象者の報告数（例：本人 1/2）も出します。行を押すとその企画、ほかの所を押すと企画スケジュールが開きます。専用コードは支払い日カレンダーと共通で、本人用・有効期間は1年です。</p>}
+        {private_ && !token ? <Button disabled={preparing} onClick={prepare}>{preparing ? "発行中…" : "専用コードを発行"}</Button> : <>
         <Button
           onClick={() =>
             navigator.clipboard.writeText(code).then(

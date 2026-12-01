@@ -1,4 +1,5 @@
 import { handlePaymentWidget } from "./payment-widget.js";
+import { handlePromotionWidget } from "./promotion-widget.js";
 import {
   findNextAvailableStart,
   formatAvailabilityTime,
@@ -146,6 +147,7 @@ export async function widgetData(
 export async function handleWidget(req: any, res: any) {
   const { widget, month } = req.query;
   if (widget === "payments" || widget === "payment-setup") return handlePaymentWidget(req, res, widget);
+  if (widget === "promotion") return handlePromotionWidget(req, res);
   if (req.method !== "GET")
     return res.status(405).setHeader("Allow", "GET").end();
   if (

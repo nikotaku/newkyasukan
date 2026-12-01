@@ -61,7 +61,7 @@
     "test:store-info": "node --experimental-strip-types --test tests/storeInfoMobileSave.test.ts",
     "test:customer-phone": "node --experimental-strip-types --test tests/customerPhone.test.ts",
     "test:cast-goals": "node --experimental-strip-types --test tests/castGoals.test.ts",
-    "test:iphone-widgets": "node --experimental-strip-types --test tests/iphoneWidgets.test.mjs tests/newReservationLink.test.ts"
+    "test:iphone-widgets": "node --experimental-strip-types --test tests/iphoneWidgets.test.mjs tests/newReservationLink.test.ts tests/promotionWidget.test.ts"
   },
   "dependencies": {
     "@browserbasehq/sdk": "^2.16.0",
