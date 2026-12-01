@@ -1,8 +1,19 @@
 import { createHash } from "node:crypto";
 import type { Page, Locator } from "playwright-core";
 import { clickWithScopedConfirmation } from "./playwright-actions.js";
-import { isConfirmedEstamaAppeal, parseEstamaLastAppeal } from "./estama-appeal.js";
-import { ensureAdminLogin } from "./estama-automation.js";
+import { clickEstamaScheduleSave, ensureAdminLogin } from "./estama-automation.js";
+import {
+  ATTENDANCE_ROW_TITLE,
+  ESTAMA_GUEST_APPEAL_URL,
+  ESTAMA_JOB_APPEAL_URL,
+  GUEST_APPEAL_ROWS,
+  JOB_APPEAL_ROWS,
+  appealRowOutcome,
+  readAppealRow,
+  summarizeAppealRows,
+  type AppealRowOutcome,
+  type AppealRowSpec,
+} from "./estama-appeal-rows.js";
 import { postEstamaStoreNewsOnPage, type EstamaStoreNewsArticle } from "./estama-store-news.js";
 
 type Task = {kind:string;body:string;expires_at:string;article?:EstamaStoreNewsArticle;coupon?:{id:string;name:string}};
@@ -24,14 +35,6 @@ function submitAction(scope:Locator, pattern:RegExp) {
 async function one(scope:Locator) {
   if(await scope.count()!==1 || !await scope.isVisible()) throw new Error("対象の操作欄を特定できません");
   return scope;
-}
-function counters(text:string) {
-  return {remaining:Number(text.normalize("NFKC").match(/残り\s*(\d+)\s*回/)?.[1]??NaN),last:parseEstamaLastAppeal(text)};
-}
-async function appealCard(page:Page,label:RegExp) {
-  const title=await one(page.getByText(label,{exact:true}).filter({visible:true}));
-  // Smallest ancestor containing both the daily allowance and last appeal.
-  return one(title.locator("xpath=ancestor::*[contains(.,'最終アピール') and contains(.,'残り')][1]"));
 }
 export async function runPrTask(page:Page,task:Task,shopId:string,reserveInvite:(key:string,couponId:string)=>Promise<boolean>):Promise<Result> {
   checkTime(task.expires_at);
@@ -90,26 +93,73 @@ export async function runPrTask(page:Page,task:Task,shopId:string,reserveInvite:
     if(!await published.count()) return {status:"review",detail:{message:"保存後の本文を確認できません"}};
     return {status:"sent",detail:{message:"掲載本文を確認"}};
   }
-  const attendance=task.kind==="attendance";
-  if(!attendance && !["job_appeal","guest_appeal"].includes(task.kind)) throw new Error("配信対象を確認できません");
-  const menuLabel=task.kind==="job_appeal" ? /^求人ワンクリックアピール$/ : /^集客ワンクリックアピール$/;
-  await menu(page,menuLabel);
-  const title=attendance ? /^出勤情報$/ : task.kind==="job_appeal" ? /^求人(?:情報|アピール)$/ : /^店舗(?:情報|アピール)$/;
-  const card=await appealCard(page,title);
-  const before=counters(await card.innerText());
-  if(!Number.isFinite(before.remaining)) throw new Error("媒体の残回数を読み取れません");
-  if(before.remaining<1) return {status:"skipped",detail:{message:"残り0回"}};
-  const action=await one(submitAction(card,attendance ? /^編集する$/ : /^アピール(する)?$/));
-  checkTime(task.expires_at);
-  if(attendance){
-    await action.click();
-    await ensureAdminLogin(page);
-    const save=await one(submitAction(page.locator("form:visible"),/^(出勤情報を)?(保存|更新|登録)(する)?$/));
+  if(task.kind==="attendance") return attendanceAppeal(page,task);
+  if(task.kind!=="job_appeal" && task.kind!=="guest_appeal") throw new Error("配信対象を確認できません");
+  return rowAppeals(page,task,task.kind==="job_appeal"?ESTAMA_JOB_APPEAL_URL:ESTAMA_GUEST_APPEAL_URL,task.kind==="job_appeal"?JOB_APPEAL_ROWS:GUEST_APPEAL_ROWS);
+}
+
+// 表の行（th の a[title="…"] がある tr）。メニューにも同じ文字があるので、文字ではなく表の中で探す
+const appealRow=(page:Page,title:string)=>page.locator(".l-appeal_contents_box tr, table tr").filter({has:page.locator(`th a[title="${title}"]`)}).first();
+async function openAppealPage(page:Page,url:string) {
+  await page.goto(url,{waitUntil:"domcontentloaded"});
+  await ensureAdminLogin(page);
+}
+async function readRow(page:Page,title:string) {
+  const row=appealRow(page,title);
+  if(!await row.count()) return null;
+  return readAppealRow(await row.innerText());
+}
+
+// 「アピールする」（a[data-post="single_appeal_exec"]）を行ごとに1回ずつ押す。残りが1つ減ったかを開き直して確かめる
+async function rowAppeals(page:Page,task:Task,url:string,rows:AppealRowSpec[]):Promise<Result> {
+  const results:Array<{title:string;outcome:AppealRowOutcome;before?:unknown;after?:unknown}>=[];
+  for(const spec of rows){
     checkTime(task.expires_at);
-    await clickWithScopedConfirmation(page,save);
-  }else await clickWithScopedConfirmation(page,action);
-  await menu(page,menuLabel);
-  const after=counters(await (await appealCard(page,title)).innerText());
-  const confirmed=isConfirmedEstamaAppeal({beforeRemaining:before.remaining,afterRemaining:after.remaining,beforeLastAppeal:before.last,afterLastAppeal:after.last});
-  return {status:confirmed?"sent":"review",detail:{before,after,message:"残り "+before.remaining+" → "+after.remaining+" 回／最終 "+(after.last||"不明")}};
+    await openAppealPage(page,url);
+    const before=await readRow(page,spec.title);
+    if(!before){results.push({title:spec.title,outcome:"review"});break;}
+    if(before.remaining===null){results.push({title:spec.title,outcome:"review",before});break;}
+    if(before.remaining<1){results.push({title:spec.title,outcome:"skipped",before});continue;}
+    const button=appealRow(page,spec.title).locator(`a[data-post="single_appeal_exec"][data-row="${spec.dataRow}"]`);
+    if(await button.count()!==1){results.push({title:spec.title,outcome:"review",before});break;}
+    await clickWithScopedConfirmation(page,button);
+    await page.waitForTimeout(1500);
+    await openAppealPage(page,url);
+    const after=await readRow(page,spec.title) ?? {remaining:null,last:null};
+    const outcome=appealRowOutcome(before,after);
+    results.push({title:spec.title,outcome,before,after});
+    // 結果が分からないときは、二重に押さないよう残りの行も止める
+    if(outcome==="review") break;
+  }
+  const status=summarizeAppealRows(results);
+  const message=results.map((row)=>row.title+"："+({sent:"済み",skipped:"残り0回",review:"要確認"}[row.outcome])).join("／");
+  return {status,detail:{message,rows:results}};
+}
+
+// 出勤情報は「編集する」＝出勤表（/admin/schedule/）で出勤を保存し直すと上位になる。
+// 今日の出勤がある人の個別の出勤設定を、値を変えずにそのまま保存する（シフト同期と同じ保存処理）
+async function attendanceAppeal(page:Page,task:Task):Promise<Result> {
+  await openAppealPage(page,ESTAMA_GUEST_APPEAL_URL);
+  const before=await readRow(page,ATTENDANCE_ROW_TITLE);
+  if(!before || before.remaining===null) return {status:"review",detail:{message:"出勤情報の残り回数を読み取れません"}};
+  if(before.remaining<1) return {status:"skipped",detail:{message:"残り0回",before}};
+  await page.goto("https://estama.jp/admin/schedule/",{waitUntil:"domcontentloaded"});
+  await ensureAdminLogin(page);
+  const links=await page.locator('a[href*="/admin/schedule/"]').evaluateAll((elements)=>elements.map((element)=>{
+    const card=element.closest("li, tr, article, div");
+    return {href:(element as HTMLAnchorElement).href,text:(card?.textContent||"").replace(/\s+/g," ").trim()};
+  }));
+  const working=links.filter((link)=>/\/admin\/schedule\/\d+\/?$/.test(new URL(link.href).pathname) && /本日の出勤[:：]\s*\d/.test(link.text));
+  const target=working[0] ?? links.find((link)=>/\/admin\/schedule\/\d+\/?$/.test(new URL(link.href).pathname));
+  if(!target) return {status:"review",detail:{message:"出勤表にセラピストの出勤設定が見つかりません",before}};
+  checkTime(task.expires_at);
+  await page.goto(target.href,{waitUntil:"domcontentloaded"});
+  await ensureAdminLogin(page);
+  const field=page.locator('select[name$="[select][select_start]"]').first();
+  if(!await field.count()) return {status:"review",detail:{message:"出勤設定の画面を確認できません",before}};
+  await clickEstamaScheduleSave(page,field);
+  await openAppealPage(page,ESTAMA_GUEST_APPEAL_URL);
+  const after=await readRow(page,ATTENDANCE_ROW_TITLE) ?? {remaining:null,last:null};
+  const outcome=appealRowOutcome(before,after);
+  return {status:outcome,detail:{before,after,message:"出勤情報：残り "+before.remaining+" → "+(after.remaining??"不明")+" 回／最終 "+(after.last||"不明")}};
 }
