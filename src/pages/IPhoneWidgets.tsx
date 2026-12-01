@@ -5,11 +5,13 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import script from "../../public/widgets/enka.js?raw";
 
+import newsScript from "../../public/widgets/hp-news.js?raw";
 import paymentScript from "../../public/widgets/payments.js?raw";
 import { supabase } from "@/integrations/supabase/client";
 
 const modes = {
   payments: "支払い日カレンダー",
+  news: "HPニュース投稿",
   today: "本日の出勤",
   availability: "本日の空き状況",
   weekly: "今週のシフト",
@@ -19,11 +21,14 @@ const modes = {
   publish: "AI投稿アシスト",
 };
 export default function IPhoneWidgets() {
-  const [mode, setMode] = useState(new URLSearchParams(location.search).get("widget") === "payments" ? "payments" : "today");
+  const [mode, setMode] = useState(() => {
+    const requested = new URLSearchParams(location.search).get("widget") || "";
+    return Object.prototype.hasOwnProperty.call(modes, requested) ? requested : "today";
+  });
   const [preview, setPreview] = useState("");
   const [token, setToken] = useState("");
   const [preparing, setPreparing] = useState(false);
-  const code = mode === "payments" ? paymentScript.replace("__PAYMENT_TOKEN__", token) : script.replace(
+  const code = mode === "news" ? newsScript : mode === "payments" ? paymentScript.replace("__PAYMENT_TOKEN__", token) : script.replace(
     'const defaultMode = "today"',
     'const defaultMode = "' + mode + '"',
   );
@@ -33,7 +38,7 @@ export default function IPhoneWidgets() {
     return (
       <Navigate
         replace
-        to="/login?returnTo=%2Fsystem%2Fdashboard%3Ftab%3Dwidgets"
+        to={"/login?returnTo=" + encodeURIComponent("/system/dashboard?tab=widgets" + (mode === "news" ? "&widget=news" : ""))}
       />
     );
   if (!isAdmin) return <p>店舗管理権限が必要です。</p>;
@@ -117,14 +122,14 @@ export default function IPhoneWidgets() {
           </option>
         ))}
       </select>
-      <p>
+      {mode === "news" ? <p>画像は「ファイル」→「iCloud Drive」→「Scriptable」→「艶華」に保存してください。フォルダは初回起動時に作成します。既存のフォルダを使う場合は、ScriptableのFile Bookmarksに「艶華」の名前で登録してください。</p> : <p>
         サイズ　
         {["weekly", "monthly", "next"].includes(mode)
           ? "大"
           : ["publish", "payments"].includes(mode)
             ? "中・大"
             : "中"}
-      </p>
+      </p>}
       <div className="flex flex-wrap gap-2">
         {mode === "payments" && <p className="w-full text-sm">大サイズは月間カレンダー、中サイズは直近の予定を表示します。専用コードは本人用です。有効期間は1年です。</p>}
         {mode === "payments" && !token ? <Button disabled={preparing} onClick={prepare}>{preparing ? "発行中…" : "専用コードを発行"}</Button> : <>
@@ -147,9 +152,9 @@ export default function IPhoneWidgets() {
         >
           コードを取得
         </a>
-        <Button variant="outline" onClick={test}>
+        {mode !== "news" && <Button variant="outline" onClick={test}>
           データ取得テスト・プレビュー
-        </Button>
+        </Button>}
         </>}
       </div>
       {preview && (

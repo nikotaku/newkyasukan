@@ -11,7 +11,7 @@ export default function Auth() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const next = new URLSearchParams(location.search).get("returnTo") || "";
-  const destination = ["/hp/dashboard?tab=editor", "/system/dashboard?tab=widgets"].includes(next) ||
+  const destination = /^\/hp\/dashboard\?tab=news&compose=iphone(?:&attachments=1)?$/.test(next) || ["/hp/dashboard?tab=editor", "/system/dashboard?tab=widgets", "/system/dashboard?tab=widgets&widget=news"].includes(next) ||
     /^\/schedule\/monthly-shift(?:\?month=20\d{2}-(?:0[1-9]|1[0-2]))?$/.test(next) ? next : "/dashboard";
 
   useEffect(() => {

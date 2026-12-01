@@ -31,7 +31,7 @@ export default function HpDashboard() {
           <TabsList className="mb-4 flex h-auto w-full justify-start overflow-x-auto">
             {TABS.map(item => <TabsTrigger key={item.value} value={item.value}>{item.label}</TabsTrigger>)}
           </TabsList>
-          <TabsContent value="news"><ArticleCreation embedded /></TabsContent>
+          <TabsContent value="news"><ArticleCreation key={params.get("compose") || "standard"} embedded /></TabsContent>
           <TabsContent value="realtime"><PrDesk /></TabsContent>
           <TabsContent value="editor"><AiEditor /></TabsContent>
           <TabsContent value="banners"><HpTopBanners embedded /><BannerManagement /></TabsContent>
