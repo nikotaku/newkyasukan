@@ -2656,7 +2656,7 @@ async function setEstamaSchedulePeriods(
   }
 }
 
-async function clickEstamaScheduleSave(page: Page, scheduleField: Locator) {
+export async function clickEstamaScheduleSave(page: Page, scheduleField: Locator) {
   const form = scheduleField.locator("xpath=ancestor::form[1]");
   if (!await form.count()) throw new Error("エステ魂の出勤設定フォームが見つかりません");
 
