@@ -13,7 +13,7 @@ import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { format, startOfMonth, endOfMonth, subMonths, addMonths, isSameMonth } from "date-fns";
 import { ja } from "date-fns/locale";
-import { ChevronLeft, ChevronRight, Loader2, Download, MinusCircle, PlusCircle, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, Download, MinusCircle, Pencil, PlusCircle, Trash2 } from "lucide-react";
 import { downloadReferralReceipt } from "@/lib/referralReceipt";
 import {
   aggregateReferralFees,
@@ -49,6 +49,9 @@ export default function SalesReferralFees() {
   const [rewardOptions, setRewardOptions] = useState<ReferralRewardOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeRule, setActiveRule] = useState("すべて");
+  const [editingRate, setEditingRate] = useState<ReferralFeeRow | null>(null);
+  const [rateInput, setRateInput] = useState("");
+  const [savingRate, setSavingRate] = useState(false);
   const [adjustmentOpen, setAdjustmentOpen] = useState(false);
   const [adjustmentRewardId, setAdjustmentRewardId] = useState("");
   const [adjustmentReason, setAdjustmentReason] = useState("");
@@ -80,7 +83,7 @@ export default function SalesReferralFees() {
         ? [storeId, ZENRYOKU_STORE_ID]
         : [storeId];
 
-      const [castsRes, rewardsRes, resvRes, adjustmentsRes] = await Promise.all([
+      const [castsRes, rewardsRes, resvRes, adjustmentsRes, ratesRes] = await Promise.all([
         supabase.from("casts").select("id, name, real_name, store_id, referral_reward_id").in("store_id", reportStoreIds).not("referral_reward_id", "is", null),
         supabase.from("referral_rewards").select("id, name, amount, store_id").in("store_id", reportStoreIds),
         supabase
@@ -96,9 +99,11 @@ export default function SalesReferralFees() {
           .eq("store_id", storeId)
           .eq("month_date", monthStart)
           .order("created_at", { ascending: true }),
+        supabase.from("referral_fee_unit_rates").select("cast_id, unit_amount")
+          .eq("store_id", storeId).eq("month_date", monthStart),
       ]);
 
-      const requestError = castsRes.error || rewardsRes.error || resvRes.error || adjustmentsRes.error;
+      const requestError = castsRes.error || rewardsRes.error || resvRes.error || adjustmentsRes.error || ratesRes.error;
       if (requestError) throw requestError;
 
       const rewardMap = new Map<string, { name: string; amount: number }>();
@@ -123,6 +128,7 @@ export default function SalesReferralFees() {
         resvRes.data || [],
         {
           currentStoreId: storeId,
+          unitRates: new Map(ratesRes.data?.map((r) => [r.cast_id, r.unit_amount])),
           legacyStoreId: includesZenryokuAugust ? ZENRYOKU_STORE_ID : undefined,
           legacyRuleName: includesZenryokuAugust ? THIRD_SB_RULE_NAME : undefined,
         },
@@ -153,6 +159,30 @@ export default function SalesReferralFees() {
   const totalCount = displayedRows.reduce((s, r) => s + r.count, 0);
   const isCurrentMonth = isSameMonth(selectedMonth, new Date());
   const hasData = rows.length > 0 || adjustments.length > 0;
+
+  const saveUnitRate = async () => {
+    if (!editingRate || savingRate) return;
+    const amount = Number(rateInput);
+    if (!/^\d+$/.test(rateInput) || amount > 2147483647) {
+      toast.error("単価は0〜2,147,483,647円の整数で入力してください");
+      return;
+    }
+    setSavingRate(true);
+    try {
+      const { error } = await supabase.from("referral_fee_unit_rates").upsert({
+        store_id: storeId, month_date: selectedMonthStart,
+        cast_id: editingRate.castId, unit_amount: amount,
+      }, { onConflict: "store_id,month_date,cast_id" });
+      if (error) throw error;
+      await fetchData();
+      setEditingRate(null);
+      toast.success("1本単価を保存しました");
+    } catch {
+      toast.error("1本単価を保存できませんでした");
+    } finally {
+      setSavingRate(false);
+    }
+  };
 
   const handleReceipt = () => {
     if (displayedRows.length === 0 && displayedAdjustments.length === 0) {
@@ -352,7 +382,11 @@ export default function SalesReferralFees() {
                           <td className="px-4 py-2.5 font-medium">{r.castName}</td>
                           <td className="px-4 py-2.5 text-muted-foreground">{r.ruleName}</td>
                           <td className="px-4 py-2.5 text-right tabular-nums">{r.count}本</td>
-                          <td className="px-4 py-2.5 text-right tabular-nums">{yen(r.unitAmount)}</td>
+                          <td className="px-4 py-2.5 text-right tabular-nums"><Button variant="outline" size="sm"
+                            aria-label={`${r.castName}の1本単価を編集`}
+                            onClick={() => { setRateInput(String(r.unitAmount)); setEditingRate(r); }}>
+                            {yen(r.unitAmount)} <Pencil size={14} />
+                          </Button></td>
                           <td className="px-4 py-2.5 text-right tabular-nums">{yen(r.sales)}</td>
                           <td className="px-4 py-2.5 text-right tabular-nums font-bold text-primary">{yen(r.fee)}</td>
                           <td className="px-4 py-2.5 text-right text-muted-foreground">—</td>
@@ -410,6 +444,21 @@ export default function SalesReferralFees() {
           )}
         </div>
       </main>
+
+      <Dialog open={!!editingRate} onOpenChange={(open) => { if (!open && !savingRate) setEditingRate(null); }}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>1本単価を編集</DialogTitle>
+            <DialogDescription>{format(selectedMonth, "yyyy年M月")}の{editingRate?.castName}に適用します。</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); void saveUnitRate(); }}>
+            <Label htmlFor="referral-unit-rate">1本単価（円）</Label>
+            <Input id="referral-unit-rate" inputMode="numeric" value={rateInput} disabled={savingRate}
+              onChange={(event) => setRateInput(event.target.value.normalize("NFKC"))} />
+            <Button type="submit" disabled={savingRate} className="w-full">{savingRate ? "保存中…" : "保存"}</Button>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={adjustmentOpen} onOpenChange={setAdjustmentOpen}>
         <DialogContent className="max-w-md">
