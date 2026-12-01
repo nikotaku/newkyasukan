@@ -113,7 +113,7 @@ export default function MonthlyShift() {
     const month = new URLSearchParams(location.search).get("month");
     return month && /^20\d{2}-(0[1-9]|1[0-2])$/.test(month) ? new Date(month + "-01T12:00:00") : new Date();
   });
-  const [viewMode, setViewMode] = useState<"calendar" | "dummy" | "kpi" | "payments">("calendar");
+  const [viewMode, setViewMode] = useState<"calendar" | "dummy" | "kpi" | "payments">(() => new URLSearchParams(location.search).get("tab") === "payments" ? "payments" : "calendar");
   const [showDialog, setShowDialog] = useState(false);
   const [showDummyCastDialog, setShowDummyCastDialog] = useState(false);
   const [dummyCastSelection, setDummyCastSelection] = useState<string[]>([]);

@@ -5,7 +5,11 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import script from "../../public/widgets/enka.js?raw";
 
+import paymentScript from "../../public/widgets/payments.js?raw";
+import { supabase } from "@/integrations/supabase/client";
+
 const modes = {
+  payments: "支払い日カレンダー",
   today: "本日の出勤",
   availability: "本日の空き状況",
   weekly: "今週のシフト",
@@ -15,9 +19,11 @@ const modes = {
   publish: "AI投稿アシスト",
 };
 export default function IPhoneWidgets() {
-  const [mode, setMode] = useState("today");
+  const [mode, setMode] = useState(new URLSearchParams(location.search).get("widget") === "payments" ? "payments" : "today");
   const [preview, setPreview] = useState("");
-  const code = script.replace(
+  const [token, setToken] = useState("");
+  const [preparing, setPreparing] = useState(false);
+  const code = mode === "payments" ? paymentScript.replace("__PAYMENT_TOKEN__", token) : script.replace(
     'const defaultMode = "today"',
     'const defaultMode = "' + mode + '"',
   );
@@ -31,6 +37,21 @@ export default function IPhoneWidgets() {
       />
     );
   if (!isAdmin) return <p>店舗管理権限が必要です。</p>;
+  async function prepare() {
+    setPreparing(true);
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) throw Error();
+      const response = await fetch("/api/widgets/payment-setup", { method: "POST",
+        headers: { Authorization: "Bearer " + data.session.access_token } });
+      if (!response.ok) throw Error();
+      setToken((await response.json()).token);
+    } catch {
+      toast.error("専用コードを発行できませんでした。店舗の管理者でログインしてください。");
+    } finally {
+      setPreparing(false);
+    }
+  }
   async function test() {
     setPreview("取得中…");
     try {
@@ -42,10 +63,14 @@ export default function IPhoneWidgets() {
       const path = ["monthly", "next", "count"].includes(mode)
         ? "monthly?month=" + jp.toISOString().slice(0, 7)
         : mode;
-      const response = await fetch("/api/widgets/" + path);
+      const response = await fetch("/api/widgets/" + path, mode === "payments" ? { headers: { Authorization: "Bearer " + token } } : {});
       if (!response.ok) throw Error();
       const data = await response.json();
-      if (mode === "count") {
+      if (mode === "payments") {
+        setPreview(data.entries.map((e: {day: number; title: string; label: string; amount: number}) =>
+          e.day + "日　" + e.title + "　" + e.label + (e.amount ? "　" + e.amount.toLocaleString() + "円" : "")
+        ).join("\n") || "今月の支払い予定はありません");
+      } else if (mode === "count") {
         const counts = new Map<string, number>();
         for (const day of data.days)
           for (const s of day.shifts)
@@ -96,11 +121,13 @@ export default function IPhoneWidgets() {
         サイズ　
         {["weekly", "monthly", "next"].includes(mode)
           ? "大"
-          : mode === "publish"
+          : ["publish", "payments"].includes(mode)
             ? "中・大"
             : "中"}
       </p>
       <div className="flex flex-wrap gap-2">
+        {mode === "payments" && <p className="w-full text-sm">大サイズは月間カレンダー、中サイズは直近の予定を表示します。専用コードは本人用です。有効期間は1年です。</p>}
+        {mode === "payments" && !token ? <Button disabled={preparing} onClick={prepare}>{preparing ? "発行中…" : "専用コードを発行"}</Button> : <>
         <Button
           onClick={() =>
             navigator.clipboard.writeText(code).then(
@@ -123,6 +150,7 @@ export default function IPhoneWidgets() {
         <Button variant="outline" onClick={test}>
           データ取得テスト・プレビュー
         </Button>
+        </>}
       </div>
       {preview && (
         <pre
