@@ -1,5 +1,7 @@
+import { MobileNewsForm } from "@/components/MobileNewsForm";
+import { ENKA_STORE_ID } from "@/lib/storeSwitch";
 import { editorDb, type EditorRow } from "@/lib/aiEditor";
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState, useEffect, useRef } from "react";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -102,6 +104,15 @@ function NewsCastSelector({ casts, selected, onChange }: {
 }
 
 export default function ArticleCreation({ embedded = false }: { embedded?: boolean } = {}) {
+  const params = new URLSearchParams(location.search);
+  const mobile = params.get("compose") === "iphone";
+  const [waiting, setWaiting] = useState(params.get("attachments") === "1");
+  const [files, setFiles] = useState<File[]>([]);
+  const [sending, setSending] = useState(false);
+  const [posted, setPosted] = useState(false);
+  const sendingRef = useRef(false);
+  const [articleId] = useState(() => crypto.randomUUID());
+  const uploads = useRef(new Map<File, string>());
   const [articles, setArticles] = useState<Article[]>([]);
   const [loading, setLoading] = useState(true);
   const [isAdding, setIsAdding] = useState(false);
@@ -109,13 +120,13 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
     title: "",
     slug: "",
     content: "",
-    category: "coupon",
-    is_published: false,
+    category: mobile ? "news" : "coupon",
+    is_published: mobile,
     is_featured: false,
     action_url: "",
     image_urls: [] as string[],
-    post_to_estama: true,
-    post_to_o2: true,
+    post_to_estama: !mobile,
+    post_to_o2: !mobile,
   });
   const [uploadingImage, setUploadingImage] = useState(false);
   const [newImageUrl, setNewImageUrl] = useState("");
@@ -133,7 +144,7 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
   const [o2SyncingId, setO2SyncingId] = useState<string | null>(null);
   const [openDetail, setOpenDetail] = useState<string | null>(null);
 
-  const { user, loading: authLoading } = useAuth();
+  const { user, isAdmin, loading: authLoading } = useAuth();
   const { storeId, loading: storeLoading } = useAdminStore();
   const navigate = useNavigate();
   const [casts, setCasts] = useState<{ id: string; name: string }[]>([]);
@@ -144,7 +155,7 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
   useEffect(() => {
     let active = true;
     const editorId = new URLSearchParams(location.search).get("editor");
-    if (!editorId || !user || storeLoading) return;
+    if (mobile || !editorId || !user || storeLoading) return;
     void editorDb.from("ai_editor_posts").select("id,document,revision").eq("store_id",storeId)
       .eq("id",editorId).single().then(({data,error}) => {
         if (!active) return;
@@ -174,9 +185,9 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
 
   useEffect(() => {
     if (!authLoading && !user) {
-      navigate("/login");
+      navigate(mobile ? "/login?returnTo=" + encodeURIComponent(location.pathname + location.search) : "/login");
     }
-  }, [user, authLoading, navigate]);
+  }, [user, authLoading, navigate, mobile]);
 
   const fetchArticles = useCallback(async () => {
     setLoading(true);
@@ -421,6 +432,7 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
   };
 
   const handleAdd = async () => {
+    if (sendingRef.current) return;
     if (!formData.title.trim() || !formData.content.trim()) {
       toast.error("タイトルと内容を入力してください");
       return;
@@ -430,10 +442,27 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
       toast.error("リンクはHTTPS URLか / から始まるサイト内パスを設定してください");
       return;
     }
-    const slug = formData.slug || formData.title.toLowerCase().replace(/\s+/g, "-");
+    sendingRef.current = true;
+    setSending(true);
+    const slug = mobile ? "news-" + articleId : formData.slug || formData.title.toLowerCase().replace(/\s+/g, "-");
 
     try {
       const images = [...formData.image_urls];
+      if (mobile) {
+        for (const file of files) {
+          let url = uploads.current.get(file);
+          if (!url) {
+            const ext = file.name.match(/\.([a-z0-9]{1,8})$/i)?.[1] || "jpg";
+            const path = articleId + "/" + crypto.randomUUID() + "." + ext;
+            const bucket = supabase.storage.from("article-images");
+            const result = await bucket.upload(path, file);
+            if (result.error) throw result.error;
+            url = bucket.getPublicUrl(path).data.publicUrl;
+            uploads.current.set(file, url);
+          }
+          images.push(url);
+        }
+      }
       if (editorSource?.document.image) {
         const file = await supabase.storage.from("ai-editor-images").download(editorSource.document.image);
         if (file.error) throw file.error;
@@ -444,7 +473,7 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
       }
       const { data: insertedArticle, error } = await supabase.from("hp_articles").insert([
         {
-          ...(editorSource ? {id:editorSource.id} : {}),
+          ...(mobile ? {id: articleId} : editorSource ? {id:editorSource.id} : {}),
           store_id: storeId,
           news_cast_ids: newsCastIds,
           title: formData.title,
@@ -462,7 +491,14 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
         },
       ] as never).select("id").single();
 
-      if (error) throw error;
+      if (mobile && error?.code === "23505") {
+        const existing = await supabase.from("hp_articles").select("id").eq("id", articleId).eq("store_id", storeId).maybeSingle();
+        if (!existing.data) throw error;
+      } else if (error) throw error;
+      if (mobile) {
+        setPosted(true);
+        return;
+      }
       toast.success("記事を作成しました");
       if (formData.is_published && editorSource) {
         const delivered = !formData.post_to_estama || await publishToEstama(insertedArticle.id);
@@ -481,7 +517,10 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
       fetchArticles();
     } catch (error) {
       console.error("Error adding article:", error);
-      toast.error("作成に失敗しました");
+      toast.error(mobile ? "送信を確認できませんでした。内容を残したまま再送できます。" : "作成に失敗しました");
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
   };
 
@@ -550,6 +589,14 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
     }
   };
 
+  if (mobile) {
+    if (authLoading || !user || storeLoading) return <p>読み込み中…</p>;
+    if (!isAdmin || storeId !== ENKA_STORE_ID) return <p>艶華の管理者でログインしてください。</p>;
+    if (posted) return <div role="status" className="p-4"><h2 className="font-bold">HPニュースに公開しました</h2><p>{formData.title}</p></div>;
+    return <MobileNewsForm title={formData.title} body={formData.content}
+      onTitle={title => setFormData(prev => ({...prev, title}))} onBody={content => setFormData(prev => ({...prev, content}))}
+      files={files} onFiles={setFiles} waiting={waiting} onReady={() => setWaiting(false)} busy={sending} onSubmit={handleAdd} />;
+  }
   return (
     <AdminPageShell embedded={embedded} mainClassName="p-6">
       <div className="max-w-4xl mx-auto">
