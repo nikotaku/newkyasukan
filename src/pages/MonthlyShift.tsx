@@ -1,3 +1,4 @@
+import { PaymentCalendar } from "@/components/payments/PaymentCalendar";
 import { MonthlyShiftKpi } from "@/components/MonthlyShiftKpi";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { DashboardHeader } from "@/components/DashboardHeader";
@@ -112,7 +113,7 @@ export default function MonthlyShift() {
     const month = new URLSearchParams(location.search).get("month");
     return month && /^20\d{2}-(0[1-9]|1[0-2])$/.test(month) ? new Date(month + "-01T12:00:00") : new Date();
   });
-  const [viewMode, setViewMode] = useState<"calendar" | "dummy" | "kpi">("calendar");
+  const [viewMode, setViewMode] = useState<"calendar" | "dummy" | "kpi" | "payments">("calendar");
   const [showDialog, setShowDialog] = useState(false);
   const [showDummyCastDialog, setShowDummyCastDialog] = useState(false);
   const [dummyCastSelection, setDummyCastSelection] = useState<string[]>([]);
@@ -538,7 +539,7 @@ export default function MonthlyShift() {
         <div className="mb-4">
           {/* 1行目: タイトル + 月ナビ + シフト追加 */}
           <div className="flex flex-wrap items-center gap-2 mb-2">
-            <h1 className="text-lg font-bold mr-1">月別シフト</h1>
+            <h1 className="text-lg font-bold mr-1">カレンダー</h1>
             {/* 月ナビ（まとまったグループ） */}
             <div className={viewMode === "kpi" ? "hidden" : "flex items-center gap-1 shrink-0"}>
               <Button size="sm" variant="outline" onClick={prevMonth} className="h-8 w-8 p-0"><ChevronLeft size={16} /></Button>
@@ -547,18 +548,18 @@ export default function MonthlyShift() {
               </span>
               <Button size="sm" variant="outline" onClick={nextMonth} className="h-8 w-8 p-0"><ChevronRight size={16} /></Button>
             </div>
-            <Button onClick={() => openAdd()} size="sm" className={viewMode === "kpi" ? "hidden" : "ml-auto shrink-0"}>
+            <Button onClick={() => openAdd()} size="sm" className={viewMode === "kpi" || viewMode === "payments" ? "hidden" : "ml-auto shrink-0"}>
               <Plus size={14} className="mr-1" />{viewMode === "dummy" ? "ダミーシフト追加" : "シフト追加"}
             </Button>
           </div>
           {/* 2行目: ビュー切り替え + ルーム凡例 */}
           <div className="flex flex-wrap items-center gap-3">
-            <div className="flex rounded-md border overflow-hidden w-fit">
+            <div className="flex flex-wrap rounded-md border overflow-hidden w-fit">
               <button
                 onClick={() => setViewMode("calendar")}
                 className={cn("px-3 py-1.5 text-xs flex items-center gap-1", viewMode === "calendar" ? "bg-primary text-primary-foreground" : "hover:bg-muted")}
               >
-                <LayoutGrid size={13} />カレンダー
+                <LayoutGrid size={13} />シフト
               </button>
               <button
                 onClick={() => setViewMode("dummy")}
@@ -567,6 +568,10 @@ export default function MonthlyShift() {
                 <CalendarDays size={13} />ダミー用
               </button>
               {isAdmin && <button onClick={() => setViewMode("kpi")} className={cn("px-3 py-1.5 text-sm border-l", viewMode === "kpi" ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>重要KPI</button>}
+              {isAdmin && <button onClick={() => setViewMode("payments")}
+                className={cn("px-3 py-1.5 text-xs border-l", viewMode === "payments" ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>
+                支払い日カレンダー
+              </button>}
             </div>
             {viewMode === "calendar" && usedRooms.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
@@ -615,7 +620,7 @@ export default function MonthlyShift() {
         </div>
 
         {/* ===== 承認待ちのシフト申請 ===== */}
-        {viewMode !== "kpi" && pendingShifts.length > 0 && (
+        {(viewMode === "calendar" || viewMode === "dummy") && pendingShifts.length > 0 && (
           <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50/60 dark:bg-amber-950/10 overflow-hidden">
             <div className="px-3 py-2 bg-amber-100/70 dark:bg-amber-900/20 text-sm font-semibold text-amber-800 dark:text-amber-300">
               承認待ちのシフト申請（{pendingShifts.length}件）
@@ -655,7 +660,7 @@ export default function MonthlyShift() {
           </div>
         )}
 
-        {viewMode === "kpi" && isAdmin ? <MonthlyShiftKpi storeId={storeId} /> : loading ? (
+        {viewMode === "payments" && isAdmin ? <PaymentCalendar key={format(selectedMonth, "yyyy-MM") + storeId} month={selectedMonth} storeId={storeId} /> : viewMode === "kpi" && isAdmin ? <MonthlyShiftKpi storeId={storeId} /> : loading ? (
           <div className="text-center text-muted-foreground py-12">読み込み中...</div>
         ) : (
           <>
