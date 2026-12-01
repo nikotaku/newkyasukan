@@ -36,6 +36,7 @@ export interface ReferralFeeRow {
 
 interface AggregateReferralFeesOptions {
   currentStoreId: string;
+  unitRates?: ReadonlyMap<string, number>;
   legacyStoreId?: string;
   legacyRuleName?: string;
 }
@@ -144,14 +145,15 @@ export function aggregateReferralFees(
   for (const [castId, aggregate] of aggregates) {
     const info = rollupInfo.get(castId);
     if (!info || aggregate.count === 0) continue;
+    const unitAmount = options.unitRates?.get(castId) ?? info.unitAmount;
     rows.push({
       castId,
       castName: info.name,
       ruleName: info.ruleName,
-      unitAmount: info.unitAmount,
+      unitAmount,
       count: aggregate.count,
       sales: aggregate.sales,
-      fee: info.unitAmount * aggregate.count,
+      fee: unitAmount * aggregate.count,
     });
   }
 

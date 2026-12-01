@@ -4593,6 +4593,27 @@ export type Database = {
           },
         ]
       }
+      referral_fee_unit_rates: {
+        Row: {
+          cast_id: string
+          month_date: string
+          store_id: string
+          unit_amount: number
+        }
+        Insert: {
+          cast_id: string
+          month_date: string
+          store_id: string
+          unit_amount: number
+        }
+        Update: {
+          cast_id?: string
+          month_date?: string
+          store_id?: string
+          unit_amount?: number
+        }
+        Relationships: []
+      }
       referral_fee_adjustments: {
         Row: {
           amount: number

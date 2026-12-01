@@ -79,3 +79,19 @@ test("旧名の3rd SB予約を現行名へ合算し、他ルールは旧店舗�
     },
   ]);
 });
+
+test("同じ紹介元の中で指定した行だけ月別単価を使い、0円も反映する", () => {
+  const ids = ["cast-a", "cast-b"];
+  const casts = ids.map(id => ({ id, name: id, real_name: null, store_id: "enka", referral_reward_id: "sb" }));
+  const rewards = [{ id: "sb", name: "3rd SB", amount: 2000, store_id: "enka" }];
+  const reservations = ["cast-a", ...ids].map(cast_id => ({
+    cast_id, price: 30000, payment_fee: 0, status: "completed", store_id: "enka",
+  }));
+  for (const amount of [0, 2500]) {
+    const rows = aggregateReferralFees(casts, rewards, reservations, {
+      currentStoreId: "enka", unitRates: new Map([["cast-a", amount]]),
+    });
+    assert.equal(rows.find(row => row.castId === "cast-a")?.fee, 2 * amount);
+    assert.equal(rows.find(row => row.castId === "cast-b")?.fee, 2000);
+  }
+});
