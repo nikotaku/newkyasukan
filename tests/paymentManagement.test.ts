@@ -7,7 +7,7 @@ import {
 } from "../src/lib/paymentManagement.ts";
 
 test("月末より後の支払日はその月の最終日になる", () => {
-  assert.equal(scheduledPaymentDate(2026, 1, 31)?.toISOString().slice(0, 10), "2026-02-28");
+  assert.deepEqual(scheduledPaymentDate(2026, 1, 31), new Date(2026, 1, 28));
 });
 
 test("支払済み・未払い記録・期限超過・予定を判定する", () => {

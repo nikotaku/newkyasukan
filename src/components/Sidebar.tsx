@@ -62,7 +62,7 @@ const menuItems: MenuItem[] = [
       // 予約一覧（以前のWEB予約受付）・空き枠・エスたま自動化履歴はスケジュールダッシュボードのタブ
       { href: "/schedule-dashboard", label: "スケジュールダッシュボード" },
       { href: "/admin-schedule", label: "日別予約情報" },
-      { href: "/schedule/monthly-shift", label: "月別シフト" },
+      { href: "/schedule/monthly-shift", label: "カレンダー" },
     ],
   },
   {

@@ -14,7 +14,7 @@ import EstamaSyncHistory from "./EstamaSyncHistory";
 
 // スケジュールダッシュボード（/schedule-dashboard）：設定・HP・ナレッジのダッシュボードと同じ作り（?tab=）。
 // 予約一覧（以前のWEB予約受付を引き継ぎ、WEBフォーム／セラピストフォーム／スタッフ受付／えすたま仮予約の4タブ）・空き枠・エスたま自動化履歴をタブで入れる。
-// 日別予約情報（予約表）と月別シフトは画面いっぱいに使うので、今まで通り別のページ（概要とサイドバーから開く）。
+// 日別予約情報（予約表）とカレンダーは画面いっぱいに使うので、今まで通り別のページ（概要とサイドバーから開く）。
 const TABS = [
   { value: "overview", label: "概要" },
   { value: "reservations", label: "予約一覧" },
@@ -73,7 +73,7 @@ function Overview({ onOpen }: { onOpen: (tab: string, extra?: Record<string, str
 
   const pages = [
     { href: "/admin-schedule", label: "日別予約情報", sub: "予約表（タイムライン）で予約の入力・変更", icon: CalendarDays },
-    { href: "/schedule/monthly-shift", label: "月別シフト", sub: "月のシフトの入力・確認", icon: CalendarRange },
+    { href: "/schedule/monthly-shift", label: "カレンダー", sub: "シフトの入力・支払い日の確認", icon: CalendarRange },
   ];
   const tabs = [
     { tab: "reservations", label: "予約一覧", sub: "WEBフォーム・セラピストフォーム・スタッフ受付・えすたま仮予約", icon: Inbox },
