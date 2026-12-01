@@ -275,7 +275,7 @@
 
 ## SMS（Twilio）の残高
 
-- Twilioの認証情報は Vault の `twilio_account_sid` / `twilio_api_key_sid` / `twilio_api_key_secret` / `twilio_sms_from`（RPC `get_twilio_credentials()`、service_roleのみ）。Edge Functionでは `_shared/twilio.ts` の `loadTwilioCredentials()` で読み、Basic認証のユーザー名には API Key SID を使う。Vercel本番ビルド時に `scripts/syncTwilioSecrets.mjs` が同名の環境変数からVaultへ同期する。制限付きキーに番号一覧の権限を持たせなくても送れるよう、送信元番号は `twilio_sms_from` を正本にする。コードに直接書かないこと
+- Twilioの認証情報は Vault の `twilio_account_sid` / `twilio_api_key_sid` / `twilio_api_key_secret` / `twilio_sms_from`（RPC `get_twilio_credentials()`、service_roleのみ）。Edge Functionでは `_shared/twilio.ts` の `loadTwilioCredentials()` で読み、Basic認証のユーザー名には API Key SID を使う。Vercel本番ビルド時に `scripts/syncTwilioSecrets.mjs` が同名の環境変数からVaultへ同期する（Supabase がつながらない・タイムアウト・5xx のときは3回やり直して警告だけ出し、ビルドは続ける（Vault には前回の値が残る）。4xx（鍵・関数の設定の誤り）はビルドを止める。2026-12-02 の朝に Supabase の 522 で本番ビルドが続けて止まったため。テストは `npm run test:sms-billing`）。制限付きキーに番号一覧の権限を持たせなくても送れるよう、送信元番号は `twilio_sms_from` を正本にする。コードに直接書かないこと
 - Edge Function `sms-billing`: 管理画面（SMS画面・SMS自動送信画面）に残高と今月の使用額を出す。Twilioは送信したSMSの料金確定が遅れるので、未確定分を概算して引いた「実質残高」を表示する
 - pg_cron `sms-balance-check`（毎時23分）が実質残高を確認し、1,000円を切ったらLINEで知らせる（1日1回まで。メインの `operations` → 予約通知専用の `web_booking` の順）。履歴は `sms_balance_alerts`
 - 日本語のSMSは70文字（長文は67文字）ごとに1通分・約14円。テンプレート画面に通数の目安を出している（`src/lib/smsSegments.ts`）
