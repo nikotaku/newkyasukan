@@ -51,6 +51,7 @@ import { getCustomDomainBaseUrl } from "@/lib/bookingUrl";
 import { AUTO_CHECKABLE, promotionTaskKind } from "@/lib/promotionTaskDraft";
 import { promotionCreationErrorMessage } from "@/lib/promotionCreationError";
 import { promotionTaskOwner } from "@/lib/promotionTaskOwner";
+import { isPromotionPlanPath } from "@/lib/promotionWidget";
 import {
   buildStandardPromotionSchedule,
   type GeneratedPromotionSchedule as GeneratedSchedule,
@@ -221,7 +222,10 @@ export default function PromotionSchedule() {
   };
 
   useEffect(() => {
-    if (!authLoading && !user) navigate("/login");
+    if (authLoading || user) return;
+    // iPhoneウィジェット「今日の宣伝投稿」から開いた企画は、ログインした後にもう一度そのまま開く
+    const here = window.location.pathname + window.location.search;
+    navigate(isPromotionPlanPath(here) ? `/login?returnTo=${encodeURIComponent(here)}` : "/login");
   }, [authLoading, navigate, user]);
 
   const load = useCallback(async () => {

@@ -397,6 +397,8 @@
 
 - 設定ダッシュボードの「iPhoneウィジェット」（`src/pages/IPhoneWidgets.tsx`、Scriptable のコードは `public/widgets/enka.js`、データは `/api/widgets/availability` ＝ `server/iphone-widgets.ts`）。ウィジェット全体を押すと予約表の新規予約（`/admin-schedule?new=1`）、セラピストの行（中・大サイズ）を押すとその人・空いている時刻・出勤の日が入った新規予約（`&cast=<ID>&date=YYYY-MM-DD&time=25:20`、深夜は24時以降の書き方）が開く。全体の飛び先はサーバーの `path` なので貼り直さなくても変わるが、行ごとのリンクは新しいコードを貼り直した端末だけ
 - URLの作り方・読み方は `src/lib/newReservationLink.ts`（予約表の `newReservationFromSearch`、ログイン画面の戻り先の許可 `isNewReservationUrl`）。テスト `npm run test:iphone-widgets`
+- **今日の宣伝投稿**（同じ画面の「今日の宣伝投稿」、Scriptable のコードは `public/widgets/promotion.js`、データは `/api/widgets/promotion` ＝ `server/promotion-widget.ts`）：有効な企画の投稿タスク（`task_type = posting`）のうち投稿日が今日の営業日（朝6時切り替え）のものを、まだ → 済みの順に。店舗の投稿は `is_completed`、本人の投稿は対象者全員の投稿報告か自動チェックで済み（「本人 1/2」）。前日まで3日の未完了の数も出す。行を押すとその企画（`/promotion-schedule?tab=plans&plan=<id>`）、全体は企画スケジュール。計算は `src/lib/promotionWidget.ts`（店舗／本人の分け方 `promotionTaskOwner` は呼ぶ側から渡す。サーバーは `.js`、テストは `.ts` で読むため）
+- 企画のデータは公開していないので、支払い日カレンダーと同じ**専用コード**（店長・オーナー、1年有効、`server/payment-widget.ts` の `verifyWidgetToken`。どちらのウィジェットも同じコード）を Authorization に付けて読む
 
 ## 新しい版のお知らせ（ホーム画面のアプリ）
 
