@@ -131,6 +131,7 @@ export default function IPhoneWidgets() {
             : "中"}
       </p>}
       <div className="flex flex-wrap gap-2">
+        {mode === "availability" && <p className="w-full text-sm">ウィジェットを押すと予約表の新規予約が開きます。セラピストの行を押すと、その人と空いている時間が入った状態で開きます。</p>}
         {mode === "payments" && <p className="w-full text-sm">大サイズは月間カレンダー、中サイズは直近の予定を表示します。専用コードは本人用です。有効期間は1年です。</p>}
         {mode === "payments" && !token ? <Button disabled={preparing} onClick={prepare}>{preparing ? "発行中…" : "専用コードを発行"}</Button> : <>
         <Button

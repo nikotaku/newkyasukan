@@ -4,6 +4,7 @@ import {
   formatAvailabilityTime,
 } from "../src/lib/availability.js";
 import { shiftBreaks, shiftRange } from "../src/lib/shiftBreak.js";
+import { extendedClock, newReservationUrl } from "../src/lib/newReservationLink.js";
 
 const store = "404499ab-5350-490f-9608-5814faffda6f";
 const rest = "https://imrxzkivwrkqbhqfbbes.supabase.co/rest/v1/";
@@ -100,11 +101,23 @@ export async function widgetData(
         reservations,
         intervalMinutes: settings[0]?.reservation_interval_minutes ?? undefined,
       });
+      // 行を押すと、そのセラピスト・その時刻で予約表の新規予約を開く
       return next === null
         ? []
-        : [{ name: s.casts.name, time: formatAvailabilityTime(next) }];
+        : [
+            {
+              name: s.casts.name,
+              time: formatAvailabilityTime(next),
+              path: newReservationUrl({
+                castId: s.cast_id,
+                date: s.shift_date,
+                time: extendedClock(next),
+              }),
+            },
+          ];
     });
-    return { ...base, path: "/schedule", openings };
+    // ウィジェット全体を押すと、予約表の新規予約（今日の営業日）を開く
+    return { ...base, path: newReservationUrl(), openings };
   }
   const days = [];
   for (let d = new Date(start); d < finish; d.setUTCDate(d.getUTCDate() + 1)) {

@@ -53,9 +53,11 @@ w.url =
   (data?.path ||
     (mode === "publish"
       ? "/hp/dashboard?tab=editor"
-      : calendar
-        ? "/schedule/monthly-shift?month=" + period
-        : "/schedule"));
+      : mode === "availability"
+        ? "/admin-schedule?new=1"
+        : calendar
+          ? "/schedule/monthly-shift?month=" + period
+          : "/schedule"));
 function line(parent, value, size = 13, color = "#faf4ed", bold = false) {
   const t = parent.addText(String(value));
   t.font = bold ? Font.boldSystemFont(size) : Font.systemFont(size);
@@ -153,9 +155,13 @@ else if (["monthly", "next"].includes(mode)) {
     w.addSpacer(2);
   }
 } else {
-  let lines = [];
-  if (mode === "availability")
+  let lines = [],
+    links = [];
+  if (mode === "availability") {
     lines = data.openings.map((s) => s.name + "　" + s.time + "〜");
+    // 行を押すと、そのセラピスト・時刻で予約表の新規予約を開く（中・大サイズ）
+    links = data.openings.map((s) => s.path);
+  }
   if (mode === "today")
     lines = data.days[0].shifts.map(
       (s) => s.name + "　" + s.start + "–" + s.end,
@@ -171,7 +177,15 @@ else if (["monthly", "next"].includes(mode)) {
   if (!lines.length)
     line(w, mode === "availability" ? "ご案内可能枠なし" : "公開出勤なし");
   const visible = lines.length > 5 ? 4 : 5;
-  for (const value of lines.slice(0, visible)) line(w, value);
+  lines.slice(0, visible).forEach((value, i) => {
+    if (typeof links[i] !== "string" || links[i][0] !== "/")
+      return line(w, value);
+    const row = w.addStack();
+    row.url = host + links[i];
+    line(row, value);
+    row.addSpacer();
+    line(row, "予約 ›", 11, "#e6c79e");
+  });
   if (lines.length > visible)
     line(w, "ほか" + (lines.length - visible) + "件", 11);
 }

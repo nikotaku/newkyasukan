@@ -39,6 +39,7 @@ import { useAdminStore } from "@/hooks/useAdminStore";
 import { PaymentReminderPopup } from "@/components/PaymentReminderPopup";
 import { ENKA_STORE_ID } from "@/lib/storeSwitch";
 import { phoneFromCallParam } from "@/lib/incomingCall";
+import { isNewReservationUrl, newReservationFromSearch } from "@/lib/newReservationLink";
 import { catalogPrefill, prefillFromRequest, requestIdFromSearch, type EstamaReservationRequest, ESTAMA_REQUEST_COLUMNS } from "@/lib/estamaReservationRequests";
 import { guideConfirmation, missingRoomFills, roomFromShifts, roomIssue } from "@/lib/reservationRoom";
 import {
@@ -530,7 +531,10 @@ export default function Schedule() {
   }, [adminStore?.id]);
 
   useEffect(() => {
-    if (!authLoading && !user) navigate("/login");
+    if (authLoading || user) return;
+    // ウィジェットの「新規予約を開く」リンクは、ログインした後にもう一度そのまま開く
+    const here = window.location.pathname + window.location.search;
+    navigate(isNewReservationUrl(here) ? `/login?returnTo=${encodeURIComponent(here)}` : "/login");
   }, [user, authLoading]);
 
   // 新規予約フォームの初期コースが自店舗に存在しない場合、先頭のコースに合わせる
@@ -818,6 +822,26 @@ export default function Schedule() {
     setIsAddOpen(true);
     navigate("/admin-schedule", { replace: true });
   }, [location.search, isAdmin, navigate]);
+
+  // iPhoneの「本日の空き状況」ウィジェット：?new=1（＋セラピスト・日付・開始時刻）で新規予約を開く。
+  // 営業日の読み込み（?date= を見て表示日を決める）が終わってから開き、表示日も予約の日にそろえる
+  useEffect(() => {
+    const prefill = newReservationFromSearch(location.search);
+    if (!prefill || !isAdmin || !storeDayStartLoaded) return;
+    const [startHour, startMinute] = RESERVATION_DAY_START.split(":").map(Number);
+    const now = new Date();
+    const businessToday = now.getHours() * 60 + now.getMinutes() < startHour * 60 + startMinute ? addDays(now, -1) : now;
+    const date = prefill.date ? new Date(`${prefill.date}T12:00:00`) : businessToday;
+    setFormData((prev) => ({
+      ...prev,
+      ...(prefill.castId ? { cast_id: prefill.castId, room: "" } : {}),
+      ...(prefill.time ? { start_time: prefill.time } : {}),
+      reservation_date: date,
+    }));
+    setSelectedDate(date);
+    setIsAddOpen(true);
+    navigate("/admin-schedule", { replace: true });
+  }, [location.search, isAdmin, storeDayStartLoaded, navigate]);
 
   // WEB予約受付の「エステ魂の仮予約」→「予約表に登録」：仮予約の内容を入れて新規予約を開く。保存したら仮予約と結びつける
   const [estamaRequestId, setEstamaRequestId] = useState<string | null>(null);
