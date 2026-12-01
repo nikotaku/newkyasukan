@@ -393,6 +393,11 @@
 - 実行には環境変数 `TYPESAFE_API_KEY` / `TEXT_MODEL_API_KEY`（OpenRouter）が必要。クラウド環境の設定で入れる。リポジトリ・チャットに書かない
 - キャスカン本体の自動化（エステ魂など）は今まで通り Browserbase。jev はアップロード・iframe 非対応
 
+## iPhoneウィジェット「本日の空き状況」→ 予約登録
+
+- 設定ダッシュボードの「iPhoneウィジェット」（`src/pages/IPhoneWidgets.tsx`、Scriptable のコードは `public/widgets/enka.js`、データは `/api/widgets/availability` ＝ `server/iphone-widgets.ts`）。ウィジェット全体を押すと予約表の新規予約（`/admin-schedule?new=1`）、セラピストの行（中・大サイズ）を押すとその人・空いている時刻・出勤の日が入った新規予約（`&cast=<ID>&date=YYYY-MM-DD&time=25:20`、深夜は24時以降の書き方）が開く。全体の飛び先はサーバーの `path` なので貼り直さなくても変わるが、行ごとのリンクは新しいコードを貼り直した端末だけ
+- URLの作り方・読み方は `src/lib/newReservationLink.ts`（予約表の `newReservationFromSearch`、ログイン画面の戻り先の許可 `isNewReservationUrl`）。テスト `npm run test:iphone-widgets`
+
 ## 新しい版のお知らせ（ホーム画面のアプリ）
 
 - ホーム画面に追加した管理アプリ・セラピストのマイページ（iPhone）は、アプリを閉じきるまで古い画面のまま動き続ける（mainへマージしても出てこない）。`src/components/AppUpdateNotice.tsx` が画面に戻ったとき・5分ごとに公開中の `index.html` の本体のファイル名（`/assets/index-xxxx.js`）と読み込み済みのものを比べ、違えば上に「新しいバージョンがあります［更新する］」を出す。勝手には読み込み直さない（入力中の内容が消えるため）。置き場所は `DashboardHeader` と `TherapistPortal`。比べ方は `src/lib/appVersion.ts`（テスト `npm run test:app-version`）
