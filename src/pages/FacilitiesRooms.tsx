@@ -1,7 +1,6 @@
 import { RoomSupplyInventory } from "@/components/RoomSupplyInventory";
 import { useState, useEffect, useRef } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -59,8 +58,7 @@ interface CostumeItem {
   notes: string | null;
 }
 
-export default function FacilitiesRooms() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function FacilitiesRooms({ embedded = false }: { embedded?: boolean } = {}) {
   const [rooms, setRooms] = useState<Room[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -332,15 +330,12 @@ export default function FacilitiesRooms() {
   };
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <main className="pt-[60px] md:ml-[240px] px-4 md:px-6 pb-6">
+    <AdminPageShell embedded={embedded} mainClassName="px-4 md:px-6 pb-6">
         <div className="max-w-5xl mx-auto py-6">
-          <div className="mb-6">
+          {!embedded && <div className="mb-6">
             <h1 className="text-2xl font-bold">ルーム管理</h1>
             <p className="text-muted-foreground text-sm">住所・入室方法・鍵番号・設備DB・備品DBの管理</p>
-          </div>
+          </div>}
 
           {/* ルーム選択 */}
           <div className="flex flex-wrap gap-2 mb-6">
@@ -701,7 +696,6 @@ export default function FacilitiesRooms() {
             </div>
           )}
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }
