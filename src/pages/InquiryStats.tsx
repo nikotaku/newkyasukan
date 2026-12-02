@@ -129,7 +129,7 @@ export default function InquiryStats() {
           .select("date, page_views")
           .eq("store_id", storeId)
           .gte("date", fromDateKey),
-        supabase.from("estama_reservation_requests").select("received_at").eq("store_id", storeId).gte("received_at", fromIso).order("received_at").limit(5000),
+        supabase.from("estama_reservation_requests" as any).select("received_at").eq("store_id", storeId).gte("received_at", fromIso).order("received_at").limit(5000),
       ]);
 
       const queryErrors = [inqRes.error, webRes.error, reportRes.error, hpRes.error, requestRes.error].filter(Boolean);
@@ -145,7 +145,7 @@ export default function InquiryStats() {
         caller_number: row.caller_number,
       })));
       setWebDates((webRes.data ?? []).map((r) => r.created_at));
-      setEstamaDates((requestRes.data ?? []).map((r) => r.received_at));
+      setEstamaDates(((requestRes.data ?? []) as unknown as { received_at: string }[]).map((r) => r.received_at));
       setExternalReports(reportRes.data ?? []);
       setHpReports(hpRes.data ?? []);
     } catch (error) {
