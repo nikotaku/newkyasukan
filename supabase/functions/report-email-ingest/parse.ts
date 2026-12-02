@@ -149,6 +149,19 @@ export function parseEstamaDailyReport(email: ReportEmail): EstamaDailyReport | 
   const body = normalizeText(email.body || "");
   const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
 
+  // 現行の店舗デイリーレポート。ランキング欄の他店舗IDや広告の数字を拾わない。
+  const currentBlock = body.match(/★[^\n]+集計結果★([\s\S]*?)(?=━{3,}|$)/)?.[1];
+  const currentStore = body.match(/店舗番号\s*:\s*(\d+)/)?.[1] || null;
+  if (currentBlock && currentStore) {
+    const currentViews = currentBlock.match(/お店ページへのアクセス\s*:\s*(\d+)\s*件/)?.[1];
+    const currentNet = currentBlock.match(/ネット予約\s*:\s*(\d+)\s*件/)?.[1];
+    // 現行書式は0件の項目を省略する。電話欄も予約欄も読めない場合は推測しない。
+    const hasPhone = /電話\s*:\s*\d+\s*件/.test(currentBlock);
+    if (currentViews !== undefined && (currentNet !== undefined || hasPhone)) {
+      return { reportDate, pageViews: Number(currentViews), inquiryCount: Number(currentNet ?? 0), externalStoreId: currentStore };
+    }
+  }
+
   const pageViews = findLabeledNumber(lines, /(?:店舗|ショップ|お店).{0,12}?(?:アクセス|閲覧|PV|ページビュー)(?:数)?/)
     ?? findLabeledNumber(lines, /(?:アクセス|閲覧|PV|ページビュー)(?:数)?/, /セラピスト|写メ|日記|クーポン|ランキング/);
   const inquiryCount = findLabeledNumber(lines, /(?:お?問い?合わ?せ|お?問合せ)(?:数|件数)?/)
@@ -156,7 +169,7 @@ export function parseEstamaDailyReport(email: ReportEmail): EstamaDailyReport | 
   if (pageViews === null) return { error: "本文からアクセス数を読み取れません" };
   if (inquiryCount === null) return { error: "本文から問い合わせ数を読み取れません" };
 
-  const externalStoreId = body.match(/estama\.jp\/(?:admin\/)?shop\/(\d+)/)?.[1] || null;
+  const externalStoreId = currentStore || body.match(/estama\.jp\/admin\/shop\/(\d+)/)?.[1] || null;
   return { reportDate, pageViews, inquiryCount, externalStoreId };
 }
 
