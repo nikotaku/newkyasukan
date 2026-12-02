@@ -1,3 +1,4 @@
+import { ContractProperties, OptionalField, PropertyLayout, type ContractProperty } from "@/components/contracts/ContractProperties";
 import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { DashboardHeader } from "@/components/DashboardHeader";
@@ -39,6 +40,8 @@ function getActiveSections(tags: string[]): Set<SectionKey> {
 }
 
 interface Contract {
+  custom_properties: ContractProperty[];
+  hidden_properties: string[];
   id: string;
   tags: string[];
   name: string;
@@ -77,10 +80,7 @@ interface Contract {
 }
 
 const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <div>
-    <Label className="text-xs text-muted-foreground mb-1 block">{label}</Label>
-    {children}
-  </div>
+  label === "名称" ? <div><Label>{label}</Label>{children}</div> : <OptionalField label={label}><Label className="text-xs text-muted-foreground mb-1 block">{label}</Label>{children}</OptionalField>
 );
 
 const BoolToggle = ({
@@ -115,6 +115,7 @@ export default function FacilitiesContractDetail() {
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [editingLayout, setEditingLayout] = useState(false);
   const [showPw, setShowPw] = useState(false);
 
   const { user, loading: authLoading } = useAuth();
@@ -148,6 +149,7 @@ export default function FacilitiesContractDetail() {
 
   const handleSave = async () => {
     if (!form.name?.trim()) { toast.error("名称を入力してください"); return; }
+    if (form.custom_properties?.some(row => !row.label.trim())) { toast.error("項目名を入力してください"); return; }
     setSaving(true);
     const { error } = await supabase
       .from("facility_contracts")
@@ -162,6 +164,8 @@ export default function FacilitiesContractDetail() {
         notes: form.notes || null,
         address: form.address || null,
         mailbox_code: form.mailbox_code || null,
+        custom_properties: form.custom_properties || [],
+        hidden_properties: form.hidden_properties || [],
         parcel_locker_code: form.parcel_locker_code || null,
         internet_connection: form.internet_connection || null,
         contract_holder: form.contract_holder || null,
@@ -259,7 +263,11 @@ export default function FacilitiesContractDetail() {
           {loading ? (
             <div className="text-center text-muted-foreground py-12">読み込み中...</div>
           ) : (
+            <PropertyLayout.Provider value={{ editing: editingLayout, hidden: form.hidden_properties || [], hide: label => setForm(f => ({ ...f, hidden_properties: [...new Set([...(f.hidden_properties || []), label])] })) }}>
             <div className="space-y-6">
+              <ContractProperties rows={form.custom_properties || []} change={rows => set("custom_properties", rows)}
+                editing={editingLayout} setEditing={setEditingLayout} hidden={form.hidden_properties || []}
+                restore={label => set("hidden_properties", form.hidden_properties?.filter(key => key !== label))} />
 
               {/* 種類（1つだけ選ぶ。一覧のタブとタグに使う） */}
               <Card>
@@ -359,14 +367,12 @@ export default function FacilitiesContractDetail() {
                 <Card>
                   <CardHeader><CardTitle className="text-base">支払い項目</CardTitle></CardHeader>
                   <CardContent className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <Label htmlFor="monthly_rent">月額賃料（円）</Label>
+                    <Field label="月額賃料（円）">
                       <Input id="monthly_rent" type="number" min="0" step="1" value={form.monthly_rent ?? ""} onChange={(e) => set("monthly_rent", e.target.value === "" ? null : Number(e.target.value))} />
-                    </div>
-                    <div>
-                      <Label htmlFor="common_fee">管理費/共益費（円）</Label>
+                    </Field>
+                    <Field label="管理費/共益費（円）">
                       <Input id="common_fee" type="number" min="0" step="1" value={form.common_fee ?? ""} onChange={(e) => set("common_fee", e.target.value === "" ? null : Number(e.target.value))} />
-                    </div>
+                    </Field>
                   </CardContent>
                 </Card>
               )}
@@ -375,22 +381,18 @@ export default function FacilitiesContractDetail() {
                 <Card>
                   <CardHeader><CardTitle className="text-base">保証会社</CardTitle></CardHeader>
                   <CardContent className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <Label htmlFor="guarantor_name">保証会社名</Label>
+                    <Field label="保証会社名">
                       <Input id="guarantor_name" type="text" value={form.guarantor_name ?? ""} onChange={(e) => set("guarantor_name", e.target.value)} />
-                    </div>
-                    <div>
-                      <Label htmlFor="guarantee_period">保証期間</Label>
+                    </Field>
+                    <Field label="保証期間">
                       <Input id="guarantee_period" type="text" value={form.guarantee_period ?? ""} onChange={(e) => set("guarantee_period", e.target.value)} />
-                    </div>
-                    <div>
-                      <Label htmlFor="guarantee_renewal_fee">更新保証料（円）</Label>
+                    </Field>
+                    <Field label="更新保証料（円）">
                       <Input id="guarantee_renewal_fee" type="number" min="0" step="1" value={form.guarantee_renewal_fee ?? ""} onChange={(e) => set("guarantee_renewal_fee", e.target.value === "" ? null : Number(e.target.value))} />
-                    </div>
-                    <div>
-                      <Label htmlFor="resident_phone">入居者専用ダイヤル</Label>
+                    </Field>
+                    <Field label="入居者専用ダイヤル">
                       <Input id="resident_phone" type="tel" value={form.resident_phone ?? ""} onChange={(e) => set("resident_phone", e.target.value)} />
-                    </div>
+                    </Field>
                   </CardContent>
                 </Card>
               )}
@@ -399,14 +401,12 @@ export default function FacilitiesContractDetail() {
                 <Card>
                   <CardHeader><CardTitle className="text-base">管理会社</CardTitle></CardHeader>
                   <CardContent className="grid gap-4 sm:grid-cols-2">
-                    <div>
-                      <Label htmlFor="management_company">管理会社名</Label>
+                    <Field label="管理会社名">
                       <Input id="management_company" type="text" value={form.management_company ?? ""} onChange={(e) => set("management_company", e.target.value)} />
-                    </div>
-                    <div>
-                      <Label htmlFor="management_phone">管理会社電話番号</Label>
+                    </Field>
+                    <Field label="管理会社電話番号">
                       <Input id="management_phone" type="tel" value={form.management_phone ?? ""} onChange={(e) => set("management_phone", e.target.value)} />
-                    </div>
+                    </Field>
                   </CardContent>
                 </Card>
               )}
@@ -576,6 +576,7 @@ export default function FacilitiesContractDetail() {
                 <Trash2 size={14} className="mr-2" />{deleting ? "削除中..." : "この契約を削除"}
               </Button>
             </div>
+            </PropertyLayout.Provider>
           )}
         </div>
       </main>
