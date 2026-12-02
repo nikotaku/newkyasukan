@@ -1134,16 +1134,6 @@ export default function Schedule() {
     }
   };
 
-  const handleQuickStatusChange = async (id: string, newStatus: string) => {
-    // 楽観的更新
-    setReservations((prev) => prev.map((r) => (r.id === id ? { ...r, status: newStatus } : r)));
-    const { error } = await supabase.from("reservations").update({ status: newStatus }).eq("id", id);
-    if (error) {
-      toast({ title: "エラー", description: "ステータスの更新に失敗しました", variant: "destructive" });
-      fetchData();
-    }
-  };
-
   const handleRetryNotification = async (reservation: Reservation) => {
     if (retryingNotificationId) return;
     setRetryingNotificationId(reservation.id);
@@ -1483,12 +1473,14 @@ export default function Schedule() {
                                       openDetail(res);
                                     }}
                                   >
-                                    <div className={cn(
-                                      "text-[10px] font-bold leading-tight",
-                                      settlementIndicator === "submitted" ? "pr-20" : "pr-9",
-                                    )}>
+                                    <div className="text-[10px] font-bold leading-tight">
                                       {room ?? "ルーム未定"} · {toExtTime(res.start_time)}~{endTime}
                                       <span className={cn("ml-1 rounded px-1", STATUS_COLORS[res.status])}>{STATUS_LABELS[res.status] ?? "確定前"}</span>
+                                      {settlementIndicator === "submitted" && (
+                                        <span className="ml-1 inline-block whitespace-nowrap rounded bg-teal-600 px-1 text-[9px] font-bold text-white">
+                                          精算入力済み
+                                        </span>
+                                      )}
                                       {/* お客様が案内ページで予約内容を確認したか（確認後にルームが変わったら要再確認） */}
                                       {(() => {
                                         const confirmation = guideConfirmation(res.guide_confirmed_at, res.guide_confirmed_room, res.room);
@@ -1515,10 +1507,7 @@ export default function Schedule() {
                                         return null;
                                       })()}
                                     </div>
-                                    <div className={cn(
-                                      "text-xs font-semibold truncate leading-tight",
-                                      settlementIndicator === "submitted" ? "pr-20" : "pr-9",
-                                    )}>
+                                    <div className="text-xs font-semibold truncate leading-tight">
                                       {res.customer_name}
                                       {res.nomination_type && res.nomination_type !== "none" && (
                                         <span className="ml-1 text-[9px] font-normal opacity-70">{res.nomination_type}</span>
@@ -1532,29 +1521,6 @@ export default function Schedule() {
                                         )}
                                         <div className="font-semibold">¥{res.price.toLocaleString()}</div>
                                       </div>
-                                    )}
-                                    {/* 精算の進行状況 */}
-                                    {settlementIndicator === "action" && (
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          handleQuickStatusChange(res.id, "completed");
-                                        }}
-                                        className="absolute top-1 right-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-600 text-white shadow-sm hover:bg-emerald-700 active:scale-95 transition"
-                                        title="完了にする"
-                                      >
-                                        完了
-                                      </button>
-                                    )}
-                                    {settlementIndicator === "submitted" && (
-                                      <span className="absolute top-1 right-1 rounded bg-teal-600 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                                        精算入力済み
-                                      </span>
-                                    )}
-                                    {settlementIndicator === "completed" && (
-                                      <span className="absolute top-1 right-1 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm">
-                                        完了
-                                      </span>
                                     )}
                                   </div>
                                 );
