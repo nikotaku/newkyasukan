@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Plus, Search, Pencil, Trash2, GripVertical } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, GripVertical, ChevronRight } from "lucide-react";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Sidebar } from "@/components/Sidebar";
 import { Button } from "@/components/ui/button";
@@ -291,21 +291,21 @@ export default function BusinessFixedCosts({ embedded = false }: { embedded?: bo
       {!embedded && <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />}
 
       <main className={embedded ? "" : "pt-[60px] md:ml-[240px] p-6"}>
-        <div className="max-w-6xl mx-auto space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold">固定費管理</h1>
-              <p className="text-sm text-muted-foreground">毎月の固定費一覧（支払日順）</p>
+        <div className="max-w-6xl min-w-0 mx-auto space-y-3 sm:space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold">固定費管理</h1>
+              <p className="text-xs sm:text-sm text-muted-foreground">毎月の固定費一覧</p>
             </div>
-            <Button size="sm" onClick={openAdd}><Plus size={16} className="mr-1" />固定費を追加</Button>
+            <Button size="sm" className="shrink-0" onClick={openAdd}><Plus size={16} className="mr-1" /><span className="hidden sm:inline">固定費を</span>追加</Button>
           </div>
 
           <Card>
-            <CardContent className="p-4 space-y-3">
+            <CardContent className="p-3 sm:p-4 space-y-3">
               <div className="relative">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} />
                 <Input
-                  placeholder="項目名・ラベル・名義人・業者・支払方法で検索..."
+                  placeholder="項目名・ラベルなどで検索"
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="pl-9"
@@ -339,10 +339,61 @@ export default function BusinessFixedCosts({ embedded = false }: { embedded?: bo
             </CardContent>
           </Card>
 
-          <Card>
+          {/* Compact, touch-friendly list for phones and tablets. Keep the desktop table. */}
+          <div className="lg:hidden space-y-3">
+            <Card>
+              <CardContent className="p-3">
+                <div className="flex items-end justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs text-muted-foreground">月額合計（{filtered.length}件）</p>
+                    <p className="text-xl font-semibold tabular-nums text-primary">¥{monthlyTotal.toLocaleString()}</p>
+                    <p className="text-xs text-muted-foreground">年換算 ¥{yearlyTotal.toLocaleString()}</p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Select value={sort.sortKey ?? "__manual__"} onValueChange={(value) => value === "__manual__" ? sort.reset() : sort.toggle(value)}>
+                      <SelectTrigger className="h-9 w-[112px] text-xs" aria-label="並べ替え"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__manual__">登録順</SelectItem>
+                        <SelectItem value="payment_day">支払日</SelectItem>
+                        <SelectItem value="amount">金額</SelectItem>
+                        <SelectItem value="item_name">項目名</SelectItem>
+                        <SelectItem value="label">ラベル</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {sort.sortKey && <Button variant="outline" size="sm" className="h-9 px-2" aria-label="並べ替え方向を反転" onClick={() => sort.sortKey && sort.toggle(sort.sortKey)}>{sort.sortDir === "asc" ? "↑" : "↓"}</Button>}
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="p-0 divide-y">
+                {displayed.length === 0 ? (
+                  <p className="p-6 text-center text-sm text-muted-foreground">固定費が見つかりません</p>
+                ) : displayed.map((c) => (
+                  <div key={c.id} className="flex items-center gap-1 px-3 py-2">
+                    <button type="button" onClick={() => openEdit(c)} className="min-w-0 flex-1 text-left py-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                      <p className="text-xs text-muted-foreground">{c.payment_day ? `毎月${c.payment_day}日` : "支払日未設定"}</p>
+                      <div className="mt-0.5 flex items-baseline justify-between gap-2">
+                        <span className="min-w-0 break-words text-sm font-medium">{c.item_name}</span>
+                        <span className="shrink-0 whitespace-nowrap text-base font-semibold tabular-nums">¥{c.amount.toLocaleString()}</span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                        {c.label && <Badge variant="outline" className={`whitespace-nowrap text-[11px] ${labelColorClass(c.label_color)}`}>{c.label}</Badge>}
+                        {c.payment_method && <span className="break-words">{c.payment_method}</span>}
+                      </div>
+                    </button>
+                    <Button variant="ghost" size="icon" className="h-10 w-8 shrink-0 text-muted-foreground" aria-label={`${c.item_name}を編集`} onClick={() => openEdit(c)}><ChevronRight size={17} /></Button>
+                    <Button variant="ghost" size="icon" className="h-10 w-8 shrink-0 text-muted-foreground" aria-label={`${c.item_name}を削除`} onClick={() => { if (window.confirm(`${c.item_name}を削除しますか？`)) void handleDelete(c.id); }}><Trash2 size={14} /></Button>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          </div>
+
+          <Card className="hidden lg:block">
             <CardContent className="p-0">
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="w-full min-w-[1040px] whitespace-nowrap text-sm">
                   <thead>
                     <tr className="border-b bg-muted/30">
                       <th className="w-8 px-2 py-3"></th>
