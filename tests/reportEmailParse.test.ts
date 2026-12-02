@@ -170,3 +170,14 @@ test("エステ魂の仮予約の自動音声（0120-286-634）を見分ける",
   assert.equal(isEstamaReservationCall({ callerNumber: "0120-286-634", inquiredAt: "", callStatus: null, memo: null }), true);
   assert.equal(isEstamaReservationCall({ callerNumber: "09000000000", inquiredAt: "", callStatus: null, memo: null }), false);
 });
+
+test("現行のデイリーレポートではネット予約と店舗番号を正しく読む", () => {
+  const email = {
+    id: "mail-daily-20261201",
+    subject: "【エステ魂】デイリーレポート(12月1日集計分)",
+    date: "2026-12-02T04:41:08Z",
+    body: "【店舗番号：51445】艶華様\n★12月1日の集計結果★\n●お店ページへのアクセス：1,768件\n●電話：1件\n●ネット予約：1件\n━━━━━━━━━━\nhttps://estama.jp/shop/33307/",
+  };
+  assert.deepEqual(parseEstamaDailyReport(email), { reportDate: "2026-12-01", pageViews: 1768, inquiryCount: 1, externalStoreId: "51445" });
+  assert.deepEqual(parseEstamaDailyReport({...email, body: email.body.replace("●ネット予約：1件\n", "")}), { reportDate: "2026-12-01", pageViews: 1768, inquiryCount: 0, externalStoreId: "51445" });
+});
