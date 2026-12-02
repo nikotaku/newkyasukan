@@ -2997,6 +2997,8 @@ export type Database = {
           login_password: string | null
           mailbox_code: string | null
           parcel_locker_code: string | null
+          custom_properties: Json
+          hidden_properties: string[]
           monthly_rent: number | null
           common_fee: number | null
           guarantor_name: string | null
@@ -3034,6 +3036,8 @@ export type Database = {
           login_password?: string | null
           mailbox_code?: string | null
           parcel_locker_code?: string | null
+          custom_properties?: Json
+          hidden_properties?: string[]
           monthly_rent?: number | null
           common_fee?: number | null
           guarantor_name?: string | null
@@ -3071,6 +3075,8 @@ export type Database = {
           login_password?: string | null
           mailbox_code?: string | null
           parcel_locker_code?: string | null
+          custom_properties?: Json
+          hidden_properties?: string[]
           monthly_rent?: number | null
           common_fee?: number | null
           guarantor_name?: string | null
