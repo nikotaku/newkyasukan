@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { equipmentRoomId, equipmentProperties, equipmentFields } from "@/lib/facilityEquipment";
+import { RoomSupplyInventory } from "@/components/RoomSupplyInventory";
+import { sharedRooms, equipmentRoomId, equipmentProperties, equipmentFields } from "@/lib/facilityEquipment";
 import { useAdminStore } from "@/hooks/useAdminStore";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -36,7 +37,7 @@ const ITEM_TYPES = [
   { key: "furniture", label: "什器・家具家電" },
 ];
 
-const emptyForm = () => ({ room_id: "", name: "", quantity: 1, unit: "個", notes: "", customFields: [] as CustomField[], manualImages: [] as string[] });
+const emptyForm = () => ({ room_id: "", shared: [] as string[], name: "", quantity: 1, unit: "個", notes: "", customFields: [] as CustomField[], manualImages: [] as string[] });
 
 export default function FacilitiesEquipment() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -107,6 +108,7 @@ export default function FacilitiesEquipment() {
   const openEdit = (item: EquipmentItem) => {
     setEditingId(item.id);
     setFormData({
+      shared: sharedRooms(item),
       room_id: equipmentRoomId(item) || "",
       name: item.name,
       quantity: item.quantity,
@@ -154,7 +156,7 @@ export default function FacilitiesEquipment() {
       toast.error("ルームを選び直してください"); return;
     }
     setSaving(true);
-    const custom_fields = equipmentFields(formData.customFields, formData.room_id);
+    const custom_fields = equipmentFields(formData.customFields, formData.room_id, formData.shared);
     const payload = {
       item_type: itemType,
       store_id: storeId,
@@ -191,6 +193,9 @@ export default function FacilitiesEquipment() {
             {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
           </select>
         </label>
+        {!formData.room_id && <fieldset><legend className="text-sm">置いてあるルーム</legend><div className="flex flex-wrap gap-4 py-2">
+          {rooms.map(room => <label key={room.id} className="flex gap-2"><input type="checkbox" checked={formData.shared.includes(room.id)} onChange={e => setFormData({ ...formData, shared: e.target.checked ? [...formData.shared, room.id] : formData.shared.filter(id => id !== room.id) })} />{room.name}</label>)}
+        </div></fieldset>}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <Label>名称</Label>
@@ -289,6 +294,9 @@ export default function FacilitiesEquipment() {
               {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
             </select>
           </label>
+          {activeTab === "consumables" && <details className="mb-4 rounded-lg border p-3"><summary>接客・営業日ごとの消耗品の補充</summary>
+            {rooms.filter(room => roomFilter === "all" || roomFilter === room.id).map(room => <details key={room.id} className="mt-2"><summary>{room.name}</summary><RoomSupplyInventory roomId={room.id} /></details>)}
+          </details>}
           <Tabs value={activeTab} onValueChange={value => { closeForm(); setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("type", value); return next; }); }}>
             <TabsList className="mb-6">
               {ITEM_TYPES.map((t) => (
@@ -297,7 +305,7 @@ export default function FacilitiesEquipment() {
             </TabsList>
 
             {ITEM_TYPES.map(({ key, label }) => {
-              const typeItems = items.filter((i) => i.item_type === key && (roomFilter === "all" || (roomFilter === "unassigned" ? !equipmentRoomId(i) : equipmentRoomId(i) === roomFilter)));
+              const typeItems = items.filter((i) => i.item_type === key && (roomFilter === "all" || (roomFilter === "unassigned" ? !equipmentRoomId(i) : equipmentRoomId(i) === roomFilter || sharedRooms(i).includes(roomFilter))));
               const formOpen = formType === key;
               return (
                 <TabsContent key={key} value={key}>
@@ -325,7 +333,7 @@ export default function FacilitiesEquipment() {
                               <div className="min-w-0">
                                 <div>
                                   <span className="font-semibold text-sm">{item.name}</span>
-                                  <span className="ml-3 text-xs text-muted-foreground">{rooms.find(room => room.id === equipmentRoomId(item))?.name || "共通・未指定"}</span>
+                                  <span className="ml-3 text-xs text-muted-foreground">{rooms.find(room => room.id === equipmentRoomId(item))?.name || rooms.filter(room => sharedRooms(item).includes(room.id)).map(room => room.name).join("・") || "共通・未指定"}</span>
                                   <span className="ml-3 text-sm text-muted-foreground">{item.quantity}{item.unit}</span>
                                   {item.notes && <span className="ml-3 text-xs text-muted-foreground">{item.notes}</span>}
                                 </div>
