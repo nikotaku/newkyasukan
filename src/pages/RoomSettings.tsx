@@ -42,7 +42,6 @@ interface Room {
   access: string | null;
   map_address: string | null;
   map_url: string | null;
-  sms_text: string | null;
   email_text: string | null;
   cast_guide: string | null;
   internal_notes: string | null;
@@ -76,7 +75,6 @@ const RoomSettings = () => {
     access: string;
     map_address: string;
     map_url: string;
-    sms_text: string;
     email_text: string;
     cast_guide: string;
     internal_notes: string;
@@ -96,7 +94,6 @@ const RoomSettings = () => {
     access: "",
     map_address: "",
     map_url: "",
-    sms_text: "",
     email_text: "",
     cast_guide: "",
     internal_notes: "",
@@ -181,7 +178,6 @@ const RoomSettings = () => {
         access: room.access || "",
         map_address: room.map_address || "",
         map_url: room.map_url || "",
-        sms_text: room.sms_text || "",
         email_text: room.email_text || "",
         cast_guide: room.cast_guide || "",
         internal_notes: room.internal_notes || "",
@@ -204,7 +200,6 @@ const RoomSettings = () => {
         access: "",
         map_address: "",
         map_url: "",
-        sms_text: "",
         email_text: "",
         cast_guide: "",
         internal_notes: "",
@@ -244,7 +239,6 @@ const RoomSettings = () => {
       access: formData.access || null,
       map_address: formData.map_address || null,
       map_url: formData.map_url || null,
-      sms_text: formData.sms_text || null,
       email_text: formData.email_text || null,
       cast_guide: formData.cast_guide || null,
       internal_notes: formData.internal_notes || null,
@@ -596,18 +590,6 @@ const RoomSettings = () => {
                           setFormData({ ...formData, map_url: e.target.value })
                         }
                         placeholder="https://x.gd/..."
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="sms_text">SMSテキスト</Label>
-                      <Textarea
-                        id="sms_text"
-                        value={formData.sms_text}
-                        onChange={(e) =>
-                          setFormData({ ...formData, sms_text: e.target.value })
-                        }
-                        placeholder="SMS送信用の住所案内文"
-                        rows={5}
                       />
                     </div>
                     <div>
