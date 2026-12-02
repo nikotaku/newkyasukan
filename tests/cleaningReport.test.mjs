@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
-const source = readFileSync(new URL('../supabase/functions/submit-cleaning-report/index.ts', import.meta.url), 'utf8').replace(/^import .*;\n/, '');
+const source = readFileSync(new URL('../supabase/functions/submit-cleaning-report/index.ts', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '');
 function setup({ cast = true, existing = null, latest = null, lineStatus = 200 } = {}) {
   let handler;
   const calls = [];
@@ -17,6 +17,7 @@ function setup({ cast = true, existing = null, latest = null, lineStatus = 200 }
     storage: { from() { return { createSignedUrls: async () => ({ data: [{ signedUrl: 'https://example.com/a.jpg' }, { signedUrl: 'https://example.com/b.jpg' }] }) }; } },
   };
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText, {
+    loadLineBookingChannel: async () => ({ token: "test" }),
     createClient: () => admin, Deno: { env: { get: () => 'test' }, serve: (fn) => { handler = fn; } },
     Request, Response, FormData, File, Uint8Array, Intl, Date, console: { error() {} },
     fetch: async () => new Response('', { status: lineStatus }),
@@ -41,6 +42,12 @@ test('new report rejects missing drain confirmation', async () => {
   const response = await app.request({ token: 'valid', report_id: id, laundry_started: 'true', trash_taken_out: 'true' });
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /排水口/);
+});
+test('new report requires floor wiping before accepting photos', async () => {
+  const app = setup();
+  const response = await app.request({ token: 'valid', report_id: id, drain_cleaned: 'true', laundry_started: 'true', trash_taken_out: 'true' });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /クイックルワイパー/);
 });
 test('saved report retries notification without photographs or changing settlement', async () => {
   const app = setup({ existing: { id, cast_id: 'cast', store_id: 'store', date: '2026-10-27', notification_status: 'failed', room_photo_path: 'a', water_area_photo_path: 'b' } });
