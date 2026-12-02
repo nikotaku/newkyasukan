@@ -49,6 +49,7 @@ interface Contract {
   notes: string;
   address: string;
   mailbox_code: string;
+  parcel_locker_code: string | null;
   internet_connection: string;
   contract_holder: string;
   monthly_rent: number | null;
@@ -161,6 +162,7 @@ export default function FacilitiesContractDetail() {
         notes: form.notes || null,
         address: form.address || null,
         mailbox_code: form.mailbox_code || null,
+        parcel_locker_code: form.parcel_locker_code || null,
         internet_connection: form.internet_connection || null,
         contract_holder: form.contract_holder || null,
         monthly_rent: form.monthly_rent ?? null,
@@ -331,6 +333,9 @@ export default function FacilitiesContractDetail() {
                     </div>
                     <Field label="郵便ポスト暗証番号">
                       <Input value={form.mailbox_code || ""} onChange={(e) => set("mailbox_code", e.target.value)} placeholder="例: 右へ2回2、左は1回8" />
+                    </Field>
+                    <Field label="宅配BOXの暗証番号">
+                      <Input aria-label="宅配BOXの暗証番号" type="text" autoComplete="off" value={form.parcel_locker_code ?? ""} onChange={(e) => set("parcel_locker_code", e.target.value)} />
                     </Field>
                     <div className="flex gap-6">
                       <BoolToggle label="オートロック" field="auto_lock" value={!!form.auto_lock} onChange={(v) => set("auto_lock", v)} />

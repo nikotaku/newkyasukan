@@ -18,8 +18,7 @@ const TABS = [
   { value: "overview", label: "概要" },
   { value: "knowledge", label: "ナレッジ・テンプレート" },
   { value: "passwords", label: "ID・パスワード" },
-  { value: "contracts", label: "契約" },
-  { value: "money", label: "お金" },
+  { value: "contracts", label: "契約・お金" },
   { value: "rooms", label: "ルーム・備品" },
   { value: "orders", label: "発注" },
 ];
@@ -27,7 +26,10 @@ const TABS = [
 export default function KnowledgeDashboard() {
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
-  const tab = requested === "templates" ? "knowledge" : TABS.some((item) => item.value === requested) ? requested! : "overview";
+  const tab = requested === "money" ? "contracts" : requested === "templates" ? "knowledge" : TABS.some((item) => item.value === requested) ? requested! : "overview";
+
+  const section = params.has("account") || params.get("section") === "accounts" ? "accounts"
+    : requested === "money" || params.get("section") === "fixed" ? "fixed" : "contracts";
 
   const openTab = useCallback((next: string, extra?: Record<string, string>) => {
     setParams({ tab: next, ...(extra ?? {}) });
@@ -50,10 +52,17 @@ export default function KnowledgeDashboard() {
             </> : <Knowledge embedded initialArticleId={params.get("article")} />}
           </TabsContent>
           <TabsContent value="passwords">{tab === "passwords" && <PasswordDatabase embedded initialQuery={params.get("q") ?? ""} />}</TabsContent>
-          <TabsContent value="contracts"><FacilitiesContracts embedded /></TabsContent>
-          <TabsContent value="money" className="space-y-8">
-            <BusinessFixedCosts embedded />
-            <BusinessBankAccounts embedded />
+          <TabsContent value="contracts">
+            <Tabs value={section} onValueChange={section => setParams({ tab: "contracts", section })}>
+              <TabsList aria-label="契約・お金の分類">
+                <TabsTrigger value="contracts">契約</TabsTrigger>
+                <TabsTrigger value="fixed">固定費</TabsTrigger>
+                <TabsTrigger value="accounts">銀行口座</TabsTrigger>
+              </TabsList>
+              <TabsContent value="contracts"><FacilitiesContracts embedded /></TabsContent>
+              <TabsContent value="fixed"><BusinessFixedCosts embedded /></TabsContent>
+              <TabsContent value="accounts"><BusinessBankAccounts embedded /></TabsContent>
+            </Tabs>
           </TabsContent>
           <TabsContent value="rooms"><FacilitiesEquipment embedded /></TabsContent>
           <TabsContent value="orders"><PurchaseOrders embedded /></TabsContent>
