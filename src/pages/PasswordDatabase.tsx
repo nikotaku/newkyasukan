@@ -66,7 +66,7 @@ const FIELDS: Array<{ key: keyof FormState; label: string; secret?: boolean; lin
 ];
 
 // embedded = ナレッジダッシュボード（/knowledge/dashboard）のタブの中に出す（外枠なし）
-export default function PasswordDatabase({ embedded = false, initialQuery = "" }: { embedded?: boolean; initialQuery?: string } = {}) {
+export default function PasswordDatabase({ embedded = false, initialQuery = "", initialEntryId = "" }: { embedded?: boolean; initialQuery?: string; initialEntryId?: string } = {}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [entries, setEntries] = useState<PasswordEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -75,6 +75,7 @@ export default function PasswordDatabase({ embedded = false, initialQuery = "" }
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
   const [query, setQuery] = useState(initialQuery);
+  const [selectedEntryId, setSelectedEntryId] = useState(initialEntryId);
 
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
@@ -168,11 +169,12 @@ export default function PasswordDatabase({ embedded = false, initialQuery = "" }
   const categoryOptions = Array.from(new Set([...CATEGORIES, ...entries.map((e) => e.category)])).filter(Boolean);
 
   const filtered = useMemo(() => {
+    if (selectedEntryId) return entries.filter((e) => e.id === selectedEntryId);
     const q = query.trim().toLowerCase();
     if (!q) return entries;
     return entries.filter((e) =>
       [e.name, e.category, e.url, e.email, e.login_id, e.notes].some((v) => v?.toLowerCase().includes(q)));
-  }, [entries, query]);
+  }, [entries, query, selectedEntryId]);
 
   const grouped = useMemo(() => {
     const map = new Map<string, PasswordEntry[]>();
@@ -223,8 +225,10 @@ export default function PasswordDatabase({ embedded = false, initialQuery = "" }
 
           <div className="relative mb-4">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="サービス名・メールで探す" className="pl-8" />
+            <Input value={query} onChange={(e) => { setSelectedEntryId(""); setQuery(e.target.value); }} placeholder="サービス名・メールで探す" className="pl-8" />
           </div>
+
+          {selectedEntryId && <Button variant="outline" size="sm" className="mb-4" onClick={() => { setSelectedEntryId(""); setQuery(""); }}>すべてのログイン情報を表示</Button>}
 
           {editingId !== null && (
             <Card className="mb-6 border-primary/40">

@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { ArrowLeft, PlusCircle, Eye, EyeOff, X, Trash2 } from "lucide-react";
 import { ContractDocuments } from "@/components/contracts/ContractDocuments";
+import { ContractPasswordLinks } from "@/components/contracts/ContractPasswordLinks";
 import { deleteFacilityContract, normalizeContractDocuments, type ContractDocument } from "@/lib/facilityContracts";
 import { PREDEFINED_TAGS } from "./FacilitiesContracts";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -269,6 +270,8 @@ export default function FacilitiesContractDetail() {
                 editing={editingLayout} setEditing={setEditingLayout} hidden={form.hidden_properties || []}
                 restore={label => set("hidden_properties", form.hidden_properties?.filter(key => key !== label))} />
 
+              {id && <ContractPasswordLinks key={id} contractId={id} storeId={contract?.store_id ?? null} />}
+
               {/* 種類（1つだけ選ぶ。一覧のタブとタグに使う） */}
               <Card>
                 <CardHeader><CardTitle className="text-base">種類</CardTitle></CardHeader>
@@ -468,7 +471,7 @@ export default function FacilitiesContractDetail() {
               {/* ログイン情報 */}
               {activeSections.has("login") && (
                 <Card>
-                  <CardHeader><CardTitle className="text-base">管理画面ログイン</CardTitle></CardHeader>
+                  <CardHeader><CardTitle className="text-base">管理画面ログイン（従来の直接入力）</CardTitle></CardHeader>
                   <CardContent className="space-y-4">
                     <Field label="管理画面URL">
                       <div className="flex gap-2">

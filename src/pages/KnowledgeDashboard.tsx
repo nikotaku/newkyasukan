@@ -51,7 +51,7 @@ export default function KnowledgeDashboard() {
               <TextTemplates embedded />
             </> : <Knowledge embedded initialArticleId={params.get("article")} />}
           </TabsContent>
-          <TabsContent value="passwords">{tab === "passwords" && <PasswordDatabase embedded initialQuery={params.get("q") ?? ""} />}</TabsContent>
+          <TabsContent value="passwords">{tab === "passwords" && <PasswordDatabase key={params.get("entry") ?? ""} embedded initialQuery={params.get("q") ?? ""} initialEntryId={params.get("entry") ?? ""} />}</TabsContent>
           <TabsContent value="contracts">
             <Tabs value={section} onValueChange={section => setParams({ tab: "contracts", section })}>
               <TabsList aria-label="契約・お金の分類">
