@@ -73,12 +73,13 @@ const formatDateKeyShort = (dateKey: string) => {
 
 interface Counts { phone: number; estamaProvisional: number; line: number; other: number; web: number; estama: number; estamaViews: number; hpViews: number; }
 const emptyCounts = (): Counts => ({ phone: 0, estamaProvisional: 0, line: 0, other: 0, web: 0, estama: 0, estamaViews: 0, hpViews: 0 });
-const total = (c: Counts) => c.phone + c.estamaProvisional + c.line + c.other + c.web + c.estama;
+const total = (c: Counts) => c.phone + c.estamaProvisional + c.line + c.other + c.web;
 
 export default function InquiryStats() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [inquiries, setInquiries] = useState<InquiryRow[]>([]);
   const [webDates, setWebDates] = useState<string[]>([]);
+  const [estamaDates, setEstamaDates] = useState<string[]>([]);
   const [externalReports, setExternalReports] = useState<ExternalDailyReport[]>([]);
   const [hpReports, setHpReports] = useState<HpDailyReport[]>([]);
   const [loading, setLoading] = useState(true);
@@ -104,7 +105,7 @@ export default function InquiryStats() {
     const fromIso = new Date(`${fromDateKey}T00:00:00+09:00`).toISOString();
 
     try {
-      const [inqRes, webRes, reportRes, hpRes] = await Promise.all([
+      const [inqRes, webRes, reportRes, hpRes, requestRes] = await Promise.all([
         supabase
           .from("inquiries")
           .select("id, channel, memo, source, caller_number, inquired_at")
@@ -128,9 +129,10 @@ export default function InquiryStats() {
           .select("date, page_views")
           .eq("store_id", storeId)
           .gte("date", fromDateKey),
+        supabase.from("estama_reservation_requests").select("received_at").eq("store_id", storeId).gte("received_at", fromIso).order("received_at").limit(5000),
       ]);
 
-      const queryErrors = [inqRes.error, webRes.error, reportRes.error, hpRes.error].filter(Boolean);
+      const queryErrors = [inqRes.error, webRes.error, reportRes.error, hpRes.error, requestRes.error].filter(Boolean);
       if (queryErrors.length > 0) {
         console.error("問い合わせ集計データの取得に失敗しました", queryErrors);
         throw new Error("問い合わせ集計データの取得に失敗しました");
@@ -143,12 +145,14 @@ export default function InquiryStats() {
         caller_number: row.caller_number,
       })));
       setWebDates((webRes.data ?? []).map((r) => r.created_at));
+      setEstamaDates((requestRes.data ?? []).map((r) => r.received_at));
       setExternalReports(reportRes.data ?? []);
       setHpReports(hpRes.data ?? []);
     } catch (error) {
       console.error(error);
       setInquiries([]);
       setWebDates([]);
+      setEstamaDates([]);
       setExternalReports([]);
       setHpReports([]);
       toast.error("問い合わせ集計データの取得に失敗しました");
@@ -158,6 +162,24 @@ export default function InquiryStats() {
   }, [storeId]);
 
   useEffect(() => { if (user && !storeLoading) fetchData(); }, [user, storeLoading, fetchData]);
+
+  // 実際の受付を正本にする。旧来の自動音声は、受付記録がない旧日付のみ補完に使う。
+  const provisionalByDay = useMemo(() => {
+    const actual = new Map<string, number>();
+    const legacy = new Map<string, number>();
+    estamaDates.forEach((date) => {
+      const key = toJstDateKey(date);
+      actual.set(key, (actual.get(key) ?? 0) + 1);
+    });
+    inquiries.filter(isEstamaProvisionalReservation).forEach((i) => {
+      const key = toJstDateKey(i.inquired_at);
+      if (key < "2026-11-22") legacy.set(key, (legacy.get(key) ?? 0) + 1);
+    });
+    legacy.forEach((n, key) => { if (!actual.has(key)) actual.set(key, n); });
+    return actual;
+  }, [inquiries, estamaDates]);
+  const reportDays = useMemo(() => new Set(externalReports.map((r) => r.report_date)), [externalReports]);
+  const reportMonths = useMemo(() => new Set(externalReports.map((r) => r.report_date.slice(0, 7))), [externalReports]);
 
   // 月別集計（直近12ヶ月・降順）
   const monthly = useMemo(() => {
@@ -170,10 +192,8 @@ export default function InquiryStats() {
       if (!map.has(key)) map.set(key, emptyCounts());
       map.get(key)![ch] += amount;
     };
-    inquiries.forEach((i) => add(
-      toJstDateKey(i.inquired_at).slice(0, 7),
-      isEstamaProvisionalReservation(i) ? "estamaProvisional" : i.channel,
-    ));
+    inquiries.filter((i) => !isEstamaProvisionalReservation(i)).forEach((i) => add(toJstDateKey(i.inquired_at).slice(0, 7), i.channel));
+    provisionalByDay.forEach((n, key) => addAmount(key.slice(0, 7), "estamaProvisional", n));
     webDates.forEach((d) => add(toJstDateKey(d).slice(0, 7), "web"));
     externalReports.forEach((report) => {
       const key = report.report_date.slice(0, 7);
@@ -182,7 +202,7 @@ export default function InquiryStats() {
     });
     hpReports.forEach((report) => addAmount(report.date.slice(0, 7), "hpViews", report.page_views));
     return Array.from(map.entries()).sort((a, b) => b[0].localeCompare(a[0]));
-  }, [inquiries, webDates, externalReports, hpReports]);
+  }, [inquiries, webDates, externalReports, hpReports, provisionalByDay]);
 
   // 選択月の日別集計（昇順）
   const daily = useMemo(() => {
@@ -197,10 +217,8 @@ export default function InquiryStats() {
       if (!map.has(key)) map.set(key, emptyCounts());
       map.get(key)![ch] += amount;
     };
-    inquiries.forEach((i) => add(
-      toJstDateKey(i.inquired_at),
-      isEstamaProvisionalReservation(i) ? "estamaProvisional" : i.channel,
-    ));
+    inquiries.filter((i) => !isEstamaProvisionalReservation(i)).forEach((i) => add(toJstDateKey(i.inquired_at), i.channel));
+    provisionalByDay.forEach((n, key) => addAmount(key, "estamaProvisional", n));
     webDates.forEach((d) => add(toJstDateKey(d), "web"));
     externalReports.forEach((report) => {
       addAmount(report.report_date, "estama", report.inquiry_count);
@@ -208,7 +226,7 @@ export default function InquiryStats() {
     });
     hpReports.forEach((report) => addAmount(report.date, "hpViews", report.page_views));
     return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [inquiries, webDates, externalReports, hpReports, selectedMonth]);
+  }, [inquiries, webDates, externalReports, hpReports, selectedMonth, provisionalByDay]);
 
   // 選択月の記録一覧（手動・LINE入力分のみ。削除可能）
   const monthEntries = useMemo(
@@ -261,7 +279,7 @@ export default function InquiryStats() {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground mb-5">
-            電話・LINE・その他はLINE botまたは手動入力。IVRY着信のうちエステ魂の仮予約通知は「エステ魂仮予約」として電話から分離します。WEB予約は予約フォーム、エステ魂予約と媒体アクセスはGmailのデイリーレポート、HPアクセスは公開サイトから自動集計します。
+            電話・LINE・その他はLINE botまたは手動入力。エステ魂仮予約は実際の受付データ（旧日付は着信記録で補完）、WEB予約は予約フォーム、媒体アクセスとネット予約はデイリーレポートから集計。未取得は「—」。ネット予約は仮予約との重複を避けるため受付合計には加えません。
           </p>
 
           {loading ? (
@@ -272,7 +290,7 @@ export default function InquiryStats() {
               <div className="rounded-xl border bg-card overflow-hidden mb-6">
                 <div className="px-4 py-2.5 border-b text-sm font-semibold">月別（直近12ヶ月）</div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
+                  <table className="w-full min-w-[850px] whitespace-nowrap text-sm">
                     <thead>
                       <tr className="bg-muted/50 text-xs text-muted-foreground">
                         <th className="text-left px-4 py-2">月</th>
@@ -281,10 +299,10 @@ export default function InquiryStats() {
                         <th className="text-right px-3 py-2">LINE</th>
                         <th className="text-right px-3 py-2">その他</th>
                         <th className="text-right px-3 py-2">WEB予約</th>
-                        <th className="text-right px-3 py-2">エステ魂予約</th>
+                        <th className="text-right px-3 py-2">エステ魂ネット予約</th>
                         <th className="text-right px-3 py-2">媒体アクセス</th>
                         <th className="text-right px-3 py-2">HPアクセス</th>
-                        <th className="text-right px-4 py-2 font-bold">合計</th>
+                        <th className="text-right px-4 py-2 font-bold">受付合計</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -303,8 +321,8 @@ export default function InquiryStats() {
                           <td className="text-right px-3 py-2">{c.line}</td>
                           <td className="text-right px-3 py-2">{c.other}</td>
                           <td className="text-right px-3 py-2">{c.web}</td>
-                          <td className="text-right px-3 py-2">{c.estama}</td>
-                          <td className="text-right px-3 py-2 text-muted-foreground">{c.estamaViews.toLocaleString("ja-JP")}</td>
+                          <td className="text-right px-3 py-2">{reportMonths.has(m) ? c.estama : "—"}</td>
+                          <td className="text-right px-3 py-2 text-muted-foreground">{reportMonths.has(m) ? c.estamaViews.toLocaleString("ja-JP") : "—"}</td>
                           <td className="text-right px-3 py-2 text-muted-foreground">{c.hpViews.toLocaleString("ja-JP")}</td>
                           <td className="text-right px-4 py-2 font-bold">{total(c)}</td>
                         </tr>
@@ -320,7 +338,7 @@ export default function InquiryStats() {
                   {selectedMonth.replace("-", "年")}月の日別内訳
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
+                  <table className="w-full min-w-[850px] whitespace-nowrap text-sm">
                     <thead>
                       <tr className="bg-muted/50 text-xs text-muted-foreground">
                         <th className="text-left px-4 py-2">日付</th>
@@ -329,10 +347,10 @@ export default function InquiryStats() {
                         <th className="text-right px-3 py-2">LINE</th>
                         <th className="text-right px-3 py-2">その他</th>
                         <th className="text-right px-3 py-2">WEB予約</th>
-                        <th className="text-right px-3 py-2">エステ魂予約</th>
+                        <th className="text-right px-3 py-2">エステ魂ネット予約</th>
                         <th className="text-right px-3 py-2">媒体アクセス</th>
                         <th className="text-right px-3 py-2">HPアクセス</th>
-                        <th className="text-right px-4 py-2 font-bold">合計</th>
+                        <th className="text-right px-4 py-2 font-bold">受付合計</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -347,8 +365,8 @@ export default function InquiryStats() {
                           <td className="text-right px-3 py-2">{c.line}</td>
                           <td className="text-right px-3 py-2">{c.other}</td>
                           <td className="text-right px-3 py-2">{c.web}</td>
-                          <td className="text-right px-3 py-2">{c.estama}</td>
-                          <td className="text-right px-3 py-2 text-muted-foreground">{c.estamaViews.toLocaleString("ja-JP")}</td>
+                          <td className="text-right px-3 py-2">{reportDays.has(d) ? c.estama : "—"}</td>
+                          <td className="text-right px-3 py-2 text-muted-foreground">{reportDays.has(d) ? c.estamaViews.toLocaleString("ja-JP") : "—"}</td>
                           <td className="text-right px-3 py-2 text-muted-foreground">{c.hpViews.toLocaleString("ja-JP")}</td>
                           <td className="text-right px-4 py-2 font-bold">{total(c)}</td>
                         </tr>
