@@ -49,6 +49,7 @@ interface Contract {
   notes: string;
   address: string;
   mailbox_code: string;
+  parcel_locker_code: string | null;
   internet_connection: string;
   contract_holder: string;
   monthly_rent: number | null;
