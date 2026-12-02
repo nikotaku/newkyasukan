@@ -101,7 +101,7 @@ export function fitEstamaNewsText(value: string, max: number) {
   return `${chars.slice(0, max - 1).join("").trimEnd()}…`;
 }
 
-/** ニュース一覧の「本日の残り回数N回」を読む（1日10回まで・朝6時にリセット）。見つからなければ null */
+/** ニュース一覧の「本日の残り回数N回」を読む（今のプランは1日3回まで・朝6時にリセット）。見つからなければ null */
 export function parseEstamaNewsRemaining(bodyText: string) {
   const match = bodyText.normalize("NFKC").match(/本日の残り回数\s*(\d+)\s*回/);
   return match ? Number(match[1]) : null;

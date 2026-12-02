@@ -170,12 +170,12 @@ export async function postEstamaStoreNews(
 
 export async function postEstamaStoreNewsOnPage(page: Page, article: EstamaStoreNewsArticle, publicUrl: string) {
   const body = article.content?.trim() || "";
-  // 1日10回まで（朝6時にリセット）。エステ魂の「AI広報部」がオンだと自動の投稿で使い切ることがある
+  // 今のプランは1日3回まで（朝6時にリセット。エステ魂の有料の「AI広報部」を付けると10回）。キャスカンのAI広報部が3本使う
     await page.goto(ESTAMA_NEWS_LIST, { waitUntil: "domcontentloaded" });
     await ensureAdminLogin(page);
     const remaining = parseEstamaNewsRemaining(await page.locator("body").innerText().catch(() => ""));
     if (remaining === 0) {
-      throw new Error("エステ魂の今日のニュース投稿回数（1日10回）を使い切っています（エステ魂の「AI広報部」の自動投稿も回数に入ります）。朝6時を過ぎてから送り直してください。投稿は行っていません");
+      throw new Error("エステ魂の今日のニュース投稿回数を使い切っています（今のプランは1日3回。キャスカンのAI広報部の自動投稿も回数に入ります）。朝6時を過ぎてから送り直してください。投稿は行っていません");
     }
 
     await page.goto(ESTAMA_NEWS_EDIT, { waitUntil: "domcontentloaded" });
