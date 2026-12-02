@@ -1,3 +1,4 @@
+import { equipmentCategory } from "@/lib/equipmentCategory";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -44,7 +45,7 @@ function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: P
   </div>;
 }
 
-export function RoomSupplyInventory({ roomId }: { roomId: string }) {
+export function RoomSupplyInventory({ roomId, category }: { roomId: string; category?: string }) {
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -56,11 +57,11 @@ export function RoomSupplyInventory({ roomId }: { roomId: string }) {
     supabase.from("room_supplies").select("*").eq("room_id", roomId).order("created_at").then(({ data, error }) => {
       if (!active) return;
       if (error) { setFailed(true); toast.error("在庫を読み込めませんでした"); }
-      else setItems((data || []) as unknown as Item[]);
+      else setItems(((data || []) as unknown as Item[]).filter(item => !category || equipmentCategory(item.name) === category));
       setLoading(false);
     });
     return () => { active = false; };
-  }, [roomId]);
+  }, [roomId, category]);
   const save = async (item: Item, patch: Partial<Item>) => {
     setBusy(true);
     try {
@@ -88,6 +89,6 @@ export function RoomSupplyInventory({ roomId }: { roomId: string }) {
     <p className="text-sm">トイレ用品はトイレ、その他はキッチン周り。収納番号は全ルーム共通の分類です。箱の配置は現地の寸法に合わせて調整してください。</p>
     <p className="text-sm text-muted-foreground">K01：ゴミ袋 ／ K02：紙類 ／ K03：衛生用品 ／ K04：清掃用品 ／ K05：施術用品 ／ K06：水 ／ T01：トイレ用品。収納番号は配置案です。</p>
     <div className="flex flex-wrap gap-2"><Button variant={shoppingOnly ? "outline" : "default"} onClick={() => setShoppingOnly(false)}>すべて（{items.length}）</Button><Button variant={shoppingOnly ? "default" : "outline"} onClick={() => setShoppingOnly(true)}>買い足し（{shopping.length}）</Button></div>
-    {loading ? <p>在庫を読み込み中</p> : failed ? <p role="alert">読み込みに失敗しました。ページを再読み込みしてください。</p> : visible.length === 0 ? <p>{shoppingOnly ? "買い足しが必要な備品はありません" : "備品は未登録です。下の備品DBから追加できます。"}</p> : visible.map(item => <ItemEditor key={item.id} item={item} busy={busy} restock={amount => restock(item, amount)} save={patch => save(item, patch)} />)}
+    {loading ? <p>在庫を読み込み中</p> : failed ? <p role="alert">読み込みに失敗しました。ページを再読み込みしてください。</p> : visible.length === 0 ? <p>{shoppingOnly ? "買い足しが必要な備品はありません" : "この条件の備品は未登録です"}</p> : visible.map(item => <ItemEditor key={item.id} item={item} busy={busy} restock={amount => restock(item, amount)} save={patch => save(item, patch)} />)}
   </CardContent></Card>;
 }
