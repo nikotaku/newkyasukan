@@ -374,6 +374,20 @@ export default function TherapistPortal() {
     if (cast?.id && castStoreId) loadMenuReservations();
   }, [cast?.id, castStoreId, loadMenuReservations]);
 
+  // 専用予約フォームから戻った際に、登録した予約を再取得する。
+  useEffect(() => {
+    if (!cast?.id || !castStoreId) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void loadMenuReservations();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [cast?.id, castStoreId, loadMenuReservations]);
+
   useEffect(() => {
     if (view === "settlement" && cast) fetchSettlements();
     if (view === "transport" && cast) fetchExpenses();
@@ -746,7 +760,19 @@ export default function TherapistPortal() {
               {!menuTodayLoading && (
                 <span className="text-xs text-muted-foreground">（{menuTodayRes.length}件）</span>
               )}
+              {bookingBaseUrl && (
+                <Button size="sm" className="ml-auto shrink-0" asChild>
+                  <a href={getCastBookingUrl(bookingBaseUrl, cast.id)} target="_blank" rel="noopener noreferrer">
+                    <CalendarPlus size={15} className="mr-1" />予約登録
+                  </a>
+                </Button>
+              )}
             </div>
+            {bookingBaseUrl && (
+              <p className="px-4 py-2 text-xs text-muted-foreground border-b">
+                DMや直接受けた予約は「予約登録」からお客様に代わって入力できます。姫予約として店舗に共有されます。
+              </p>
+            )}
             {menuTodayLoading ? (
               <div className="py-5 text-center"><Loader2 size={16} className="animate-spin text-primary mx-auto" /></div>
             ) : menuTodayRes.length === 0 ? (
