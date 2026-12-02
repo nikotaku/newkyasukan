@@ -45,7 +45,7 @@ export default function FacilitiesEquipment() {
   const [formData, setFormData] = useState(emptyForm());
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get("type");
-  const activeTab = ITEM_TYPES.some(t => t.key === requestedTab) ? requestedTab! : requestedTab === "costumes" ? "other" : requestedTab === "consumables" ? "amenities" : "furnishings";
+  const activeTab = ITEM_TYPES.some(t => t.key === requestedTab) ? requestedTab! : requestedTab === "consumables" ? "amenities" : "furnishings";
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
   const [roomFilter, setRoomFilter] = useState(searchParams.get("room") || "all");
   const [loadError, setLoadError] = useState(false);
