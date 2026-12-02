@@ -4,7 +4,7 @@ import { ReservationCashReturns } from "@/components/ReservationCashReturns";
 import { format, addDays, subDays, addMonths, subMonths, parse, addMinutes, startOfMonth, endOfMonth, startOfWeek, eachDayOfInterval } from "date-fns";
 import { toExtTime, toStoredTime, RESERVATION_DAY_START } from "@/lib/timeFormat";
 import { ja } from "date-fns/locale";
-import { ChevronLeft, ChevronRight, Plus, TrendingUp, Calendar as CalendarIcon, X, Pencil, Heart, Zap, Trash2, Loader2, RefreshCw, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, TrendingUp, Calendar as CalendarIcon, X, Pencil, Heart, Zap, Trash2, Loader2, RefreshCw, AlertTriangle, CheckCircle2, MessageSquare } from "lucide-react";
 import paypayGuideUrl from "@/assets/paypay-guide.jpeg";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Sidebar } from "@/components/Sidebar";
@@ -26,12 +26,13 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ReservationForm, ReservationFormData } from "@/components/ReservationForm";
 import { useAuth } from "@/hooks/useAuth";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { PaymentDetail } from "@/lib/paymentFee";
 import { openSmsApp } from "@/lib/sms";
+import { toE164 } from "@/lib/smsLogs";
 import { SmsHistory } from "@/components/SmsHistory";
 import { ReservationResendDialog } from "@/components/ReservationResendDialog";
 import { therapistPortalUrl } from "@/lib/therapistNotifications";
@@ -281,7 +282,21 @@ function DailyReservationList({
               <div className="text-muted-foreground space-y-0.5">
                 <div>{toExtTime(res.start_time)}（{res.duration}分）</div>
                 <div>{castNameMap.get(res.cast_id) ?? "未設定"} / {res.course_name}</div>
-                <div>{res.customer_phone}</div>
+                <div>
+                  {toE164(res.customer_phone) ? (
+                    <Link
+                      to={{ pathname: "/sms", search: `?${new URLSearchParams({ to: res.customer_phone })}` }}
+                      className="inline-flex min-h-7 items-center gap-1.5 rounded text-blue-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                      aria-label={`${res.customer_name}様のSMS画面を開く`}
+                    >
+                      <span className="underline underline-offset-2">{res.customer_phone}</span>
+                      <MessageSquare size={13} aria-hidden="true" />
+                      <span className="text-[10px] font-medium">SMS</span>
+                    </Link>
+                  ) : (
+                    res.customer_phone
+                  )}
+                </div>
               </div>
               {isWebBooking(res) && (
                 <div className="mt-1.5 flex items-center gap-1 flex-wrap">
