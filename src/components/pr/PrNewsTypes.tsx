@@ -18,10 +18,10 @@ type NewsKey = "news_attendance" | "news_intro" | "news_coupon" | "news";
 type Settings = Record<NewsKey, boolean> & { news_images: Record<string, string> | null };
 
 const TYPES: Array<{ key: NewsKey; title: string; text: string; image: string; icon: typeof Clock }> = [
-  { key: "news_attendance", title: "本日の出勤", text: "出勤中のセラピストを1人ずつ記事にします（他の種類より優先。1人1日1回）", image: "その日のセラピストのパネル写真", icon: CalendarClock },
-  { key: "news_intro", title: "セラピスト紹介", text: "在籍のセラピストを、前に紹介してから長い順に1人ずつ紹介します（店長コメント・紹介文から）", image: "そのセラピストのパネル写真", icon: UserRound },
-  { key: "news_coupon", title: "クーポン紹介", text: "下で画像を登録したクーポンを紹介します（1つのクーポンは1日1回）", image: "登録したクーポンの画像", icon: Ticket },
-  { key: "news", title: "今すぐご案内", text: "いちばん早く案内できるセラピストの「今すぐ」「最短◯時から」を記事にします", image: "そのセラピストのパネル写真", icon: Clock },
+  { key: "news_attendance", title: "本日の出勤", text: "昼に1本。その日の全員を1つの記事にまとめ、年齢・カップ・タイプ・時間・今すぐ／最短を並べます", image: "いちばん早い出勤の人のパネル写真", icon: CalendarClock },
+  { key: "news_intro", title: "セラピスト紹介", text: "夕方に1本。3日以内に出勤がある人を先に、前に紹介してから長い順で、3サイズ・店長より・本人より・次回の出勤・その子の予約ページを載せます", image: "そのセラピストのパネル写真", icon: UserRound },
+  { key: "news_coupon", title: "クーポン紹介", text: "ほかの種類が出せなかった日に、夜遅くの枠で下で画像を登録したクーポンを紹介します", image: "登録したクーポンの画像", icon: Ticket },
+  { key: "news", title: "今すぐご案内", text: "夜に1本。いちばん早く案内できるセラピストの「今すぐ」「最短◯時から」を、プロフィールと予約ページ付きで記事にします", image: "そのセラピストのパネル写真", icon: Clock },
 ];
 
 export function PrNewsTypes({ storeId }: { storeId: string }) {
@@ -122,7 +122,7 @@ export function PrNewsTypes({ storeId }: { storeId: string }) {
       <input ref={fileRef} type="file" accept="image/jpeg,image/png" className="hidden" onChange={upload} />
       <div>
         <h3 className="font-bold">ニュースの自動投稿（画像付き）</h3>
-        <p className="text-xs text-muted-foreground">HPのニュースに載せ、同じ内容と画像でエステ魂のニュースにも出します。営業時間を10に分けた時間帯ごとに1本まで（エステ魂のニュースは1日10回まで）。</p>
+        <p className="text-xs text-muted-foreground">HPのニュースに載せ、同じ内容と画像でエステ魂のニュースにも出します。1日3本（昼・夕方・夜。エステ魂のニュースは今のプランで1日3回まで）。</p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {TYPES.map(type => {
