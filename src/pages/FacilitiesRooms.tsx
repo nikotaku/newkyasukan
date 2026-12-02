@@ -11,7 +11,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { Trash2, Plus, MapPin, KeyRound, DoorOpen, Save, Upload, X, MessageSquare, Link, AlertTriangle, ArrowUp, ArrowDown, Route } from "lucide-react";
+import { Trash2, Plus, MapPin, KeyRound, DoorOpen, Save, Upload, X, Link, AlertTriangle, ArrowUp, ArrowDown, Route } from "lucide-react";
 import { RouteGuideSteps, type RouteGuideStep } from "@/components/public/RouteGuideSteps";
 import { RoomEntryGuideEditor, type RoomEntryGuideFields } from "@/components/entry/RoomEntryGuideEditor";
 import { normalizeKeyType, normalizeRouteSteps, normalizeWifiSecurity } from "@/lib/roomEntry";
@@ -25,7 +25,6 @@ interface Room extends RoomEntryGuideFields {
   key_number: string | null;
   key_info: string | null;
   entry_photos: string[] | null;
-  sms_text: string | null;
   map_url: string | null;
   caution_text: string | null;
   // お客様向けの道順（予約案内ページ /g/:token で自動再生）。entry_* はセラピスト向けなので別
@@ -107,7 +106,7 @@ export default function FacilitiesRooms({ embedded = false }: { embedded?: boole
     try {
       const { data, error } = await supabase
         .from("rooms" as any)
-        .select("id,name,room_type,address,entry_flow,key_number,key_info,entry_photos,sms_text,map_url,caution_text,customer_guide_steps,key_type,key_close_code,entry_route_steps,wifi_ssid,wifi_password,wifi_security,show_in_therapist_portal")
+        .select("id,name,room_type,address,entry_flow,key_number,key_info,entry_photos,map_url,caution_text,customer_guide_steps,key_type,key_close_code,entry_route_steps,wifi_ssid,wifi_password,wifi_security,show_in_therapist_portal")
         .eq("store_id", storeId)
         .order("name");
       if (error && error.code !== "PGRST116") throw error;
@@ -166,7 +165,6 @@ export default function FacilitiesRooms({ embedded = false }: { embedded?: boole
           key_number: draft.key_number,
           key_info: draft.key_info,
           entry_photos: draft.entry_photos?.length ? draft.entry_photos : null,
-          sms_text: draft.sms_text || null,
           map_url: draft.map_url || null,
           caution_text: draft.caution_text || null,
           customer_guide_steps: (draft.customer_guide_steps || []).filter((step) => step.image_url || step.text?.trim()),
@@ -445,17 +443,6 @@ export default function FacilitiesRooms({ embedded = false }: { embedded?: boole
                     )}
                   </div>
                   <div>
-                    <Label className="flex items-center gap-1.5"><MessageSquare size={14} />お客様用SMS案内文</Label>
-                    <Textarea
-                      className="mt-1"
-                      rows={5}
-                      value={draft.sms_text || ""}
-                      onChange={(e) => setDraft({ ...draft, sms_text: e.target.value })}
-                      placeholder={`例：\n【ルーム案内】\n到着後、オートロックは1234を押してください。\nエレベーターで3Fへ上がり301号室です。`}
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">予約確認SMSの末尾に自動的に追記されます</p>
-                  </div>
-                  <div>
                     <Label className="flex items-center gap-1.5"><Link size={14} />グーグルマップリンク</Label>
                     <Input
                       className="mt-1"
@@ -463,7 +450,7 @@ export default function FacilitiesRooms({ embedded = false }: { embedded?: boole
                       onChange={(e) => setDraft({ ...draft, map_url: e.target.value })}
                       placeholder="https://maps.app.goo.gl/..."
                     />
-                    <p className="text-xs text-muted-foreground mt-1">SMSに住所と合わせて記載されます</p>
+                    <p className="text-xs text-muted-foreground mt-1">予約案内ページに地図リンクとして表示されます</p>
                   </div>
                   <div>
                     <Label className="flex items-center gap-1.5"><AlertTriangle size={14} />注意事項</Label>
@@ -474,7 +461,7 @@ export default function FacilitiesRooms({ embedded = false }: { embedded?: boole
                       onChange={(e) => setDraft({ ...draft, caution_text: e.target.value })}
                       placeholder={`例：\n・到着5分前にご連絡ください。\n・駐車場はございません。\n・飲食物のお持ち込みはご遠慮ください。`}
                     />
-                    <p className="text-xs text-muted-foreground mt-1">予約案内ページの「ご来店時のお願い」に表示されます（艶華以外の店舗はSMSの末尾にも追記）</p>
+                    <p className="text-xs text-muted-foreground mt-1">予約案内ページの「ご来店時のお願い」に表示されます</p>
                   </div>
                   <Button onClick={handleSaveRoom} disabled={saving} className="gap-1.5">
                     <Save size={15} />{saving ? "保存中..." : "基本情報を保存"}
