@@ -134,6 +134,8 @@ export default function TherapistCleaningReport() {
   const [castName, setCastName] = useState("");
   const [roomPhoto, setRoomPhoto] = useState<PreparedPhoto | null>(null);
   const [waterPhoto, setWaterPhoto] = useState<PreparedPhoto | null>(null);
+  const [depositVideo, setDepositVideo] = useState<File | null>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const [preparing, setPreparing] = useState<PhotoKind | null>(null);
   const [laundryStarted, setLaundryStarted] = useState(false);
   const [floorWiped, setFloorWiped] = useState(false);
@@ -245,6 +247,7 @@ export default function TherapistCleaningReport() {
       formData.append("report_id", reportIdRef.current);
       if (roomPhoto) formData.append("room_image", roomPhoto.file);
       if (waterPhoto) formData.append("water_image", waterPhoto.file);
+      if (depositVideo && !reportSaved) formData.append("deposit_video", depositVideo);
       formData.append("floor_wiped", String(floorWiped));
       formData.append("drain_cleaned", String(drainCleaned));
       formData.append("laundry_started", String(laundryStarted));
@@ -349,6 +352,24 @@ export default function TherapistCleaningReport() {
           onSelect={(file) => void replacePhoto("water", file)}
           onClear={() => clearPhoto("water")}
         />
+
+        <Card className="p-4 space-y-3">
+          <div>
+            <h2 className="font-bold text-sm">精算の投函動画</h2>
+            <p className="text-xs text-muted-foreground mt-1">現金を投函した場合は、確認できる動画をアップロードしてください。MP4・MOV形式、10MB以内。</p>
+          </div>
+          <input ref={videoInputRef} type="file" accept="video/mp4,video/quicktime,.mp4,.mov" className="hidden" disabled={submitting || reportSaved} onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            if (!["video/mp4", "video/quicktime"].includes(file.type)) { toast.error("MP4またはMOV形式の動画を選択してください"); return; }
+            if (file.size > 10 * 1024 * 1024 || file.size === 0) { toast.error("10MB以内の短い動画を選択してください"); return; }
+            setDepositVideo(file);
+          }} />
+          {depositVideo && <div className="flex items-center gap-2 text-sm"><span className="truncate flex-1">{depositVideo.name}（{(depositVideo.size / 1024 / 1024).toFixed(1)}MB）</span><Button type="button" variant="ghost" size="sm" disabled={submitting} onClick={() => setDepositVideo(null)}>削除</Button></div>}
+          <Button type="button" variant="outline" className="w-full" disabled={submitting || reportSaved} onClick={() => videoInputRef.current?.click()}>{depositVideo ? "動画を選び直す" : "投函動画をアップロードする"}</Button>
+          <p className="text-xs text-muted-foreground">清掃完了報告の送信時にLINEへ動画の再生リンクも送ります。投函がない日は省略できます。</p>
+        </Card>
 
         <section className="rounded-xl border bg-white p-4">
           <h2 className="font-bold">洗面所の排水口の掃除</h2>
