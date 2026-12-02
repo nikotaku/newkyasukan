@@ -117,7 +117,6 @@ interface StoreRoom {
   id: string;
   name: string;
   address: string | null;
-  sms_text: string | null;
   map_url: string | null;
   caution_text: string | null;
   store_id: string;
@@ -542,7 +541,7 @@ export default function Schedule() {
     if (!adminStore?.id) return;
     const [{ data: c }, { data: r }, { data: b }, { data: o }, { data: n }, { data: d }, { data: t }, { data: cp }, tokenResult] = await Promise.all([
       supabase.from("casts").select("id, name, real_name, photo, store_id, is_active").order("name"),
-      supabase.from("rooms").select("id, name, address, sms_text, map_url, caution_text, store_id").eq("is_active", true).order("name"),
+      supabase.from("rooms").select("id, name, address, map_url, caution_text, store_id").eq("is_active", true).order("name"),
       supabase.from("back_rates").select("*").order("display_order"),
       supabase.from("option_rates").select("*").order("display_order"),
       supabase.from("nomination_rates").select("*"),
