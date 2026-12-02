@@ -1,8 +1,7 @@
 import { useCallback } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { Boxes, DoorOpen } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import FacilitiesEquipment from "./FacilitiesEquipment";
 import { AdminPageShell } from "@/components/AdminPageShell";
-import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { KnowledgeOverview } from "@/components/knowledge/KnowledgeOverview";
 import Knowledge from "./Knowledge";
@@ -23,11 +22,6 @@ const TABS = [
   { value: "money", label: "お金" },
   { value: "rooms", label: "ルーム・備品" },
   { value: "orders", label: "発注" },
-];
-
-const ROOM_LINKS = [
-  { href: "/facilities/rooms", label: "ルーム管理", sub: "住所・入室案内・道順・Wi-Fi", icon: DoorOpen },
-  { href: "/facilities/equipment", label: "備品管理", sub: "分類・設置ルーム・在庫・補充", icon: Boxes },
 ];
 
 export default function KnowledgeDashboard() {
@@ -61,23 +55,7 @@ export default function KnowledgeDashboard() {
             <BusinessFixedCosts embedded />
             <BusinessBankAccounts embedded />
           </TabsContent>
-          <TabsContent value="rooms">
-            <div className="grid gap-3 sm:grid-cols-2">
-              {ROOM_LINKS.map(({ href, label, sub, icon: Icon }) => (
-                <Link key={href} to={href}>
-                  <Card className="h-full transition-colors hover:border-primary/40">
-                    <CardContent className="flex items-center gap-3 p-4">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-muted"><Icon size={18} /></div>
-                      <div className="min-w-0">
-                        <p className="font-semibold">{label}</p>
-                        <p className="text-xs text-muted-foreground">{sub}</p>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </Link>
-              ))}
-            </div>
-          </TabsContent>
+          <TabsContent value="rooms"><FacilitiesEquipment embedded /></TabsContent>
           <TabsContent value="orders"><PurchaseOrders embedded /></TabsContent>
         </Tabs>
       </div>

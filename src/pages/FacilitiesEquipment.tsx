@@ -1,7 +1,7 @@
+import FacilitiesRooms from "./FacilitiesRooms";
 import { equipmentCategories as ITEM_TYPES, equipmentCategory } from "@/lib/equipmentCategory";
 import { useState, useEffect } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,8 +34,7 @@ interface CustomField {
 
 const emptyForm = () => ({ category: "", room_id: "", shared: [] as string[], name: "", quantity: 1, unit: "個", notes: "", customFields: [] as CustomField[], manualImages: [] as string[] });
 
-export default function FacilitiesEquipment() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function FacilitiesEquipment({ embedded = false }: { embedded?: boolean } = {}) {
   const [items, setItems] = useState<EquipmentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [formType, setFormType] = useState<string | null>(null);
@@ -45,7 +44,7 @@ export default function FacilitiesEquipment() {
   const [formData, setFormData] = useState(emptyForm());
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get("type");
-  const activeTab = ITEM_TYPES.some(t => t.key === requestedTab) ? requestedTab! : requestedTab === "consumables" ? "amenities" : "furnishings";
+  const activeTab = ITEM_TYPES.some(t => t.key === requestedTab) ? requestedTab! : requestedTab === "consumables" ? "amenities" : requestedTab === "furniture" ? "furnishings" : "rooms";
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
   const [roomFilter, setRoomFilter] = useState(searchParams.get("room") || "all");
   const [loadError, setLoadError] = useState(false);
@@ -274,16 +273,24 @@ export default function FacilitiesEquipment() {
   );
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <main className="pt-[60px] md:ml-[240px] p-6">
+    <AdminPageShell embedded={embedded} mainClassName="p-6">
         <div className="max-w-4xl mx-auto">
-          <div className="mb-6">
-            <h1 className="text-2xl font-bold">備品管理</h1>
+          {!embedded && <div className="mb-6">
+            <h1 className="text-2xl font-bold">ルーム・備品</h1>
             <p className="text-muted-foreground">ルームごとの設置場所・数量・補充</p>
-          </div>
+          </div>}
 
+
+          <Tabs value={activeTab} onValueChange={value => { closeForm(); setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("type", value); return next; }); }}>
+            <TabsList className="mb-4 flex h-auto flex-wrap justify-start gap-1">
+              <TabsTrigger value="rooms">ルーム</TabsTrigger>
+              {ITEM_TYPES.map((t) => (
+                <TabsTrigger key={t.key} value={t.key}>{t.label}</TabsTrigger>
+              ))}
+            </TabsList>
+
+            <TabsContent value="rooms"><FacilitiesRooms embedded /></TabsContent>
+            {activeTab !== "rooms" && (
           <label className="block text-sm mb-4 space-y-1">ルームで絞り込み
             <select className="block w-full sm:w-64 rounded-md border bg-background p-2" value={roomFilter} onChange={e => { setRoomFilter(e.target.value); closeForm(); }}>
               <option value="all">すべてのルーム</option>
@@ -291,13 +298,7 @@ export default function FacilitiesEquipment() {
               {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
             </select>
           </label>
-          <Tabs value={activeTab} onValueChange={value => { closeForm(); setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("type", value); return next; }); }}>
-            <TabsList className="mb-4 flex h-auto flex-wrap justify-start gap-1">
-              {ITEM_TYPES.map((t) => (
-                <TabsTrigger key={t.key} value={t.key}>{t.label}</TabsTrigger>
-              ))}
-            </TabsList>
-
+            )}
             {ITEM_TYPES.map(({ key, label }) => {
               const typeItems = items.filter((i) => equipmentCategory(i.name, i.item_type) === key && (roomFilter === "all" || (roomFilter === "unassigned" ? !equipmentRoomId(i) : equipmentRoomId(i) === roomFilter || sharedRooms(i).includes(roomFilter))));
               const formOpen = formType === key;
@@ -371,7 +372,6 @@ export default function FacilitiesEquipment() {
             })}
           </Tabs>
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }
