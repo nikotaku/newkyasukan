@@ -8,6 +8,8 @@ const corsHeaders = {
 
 const BUCKET = "cleaning-reports";
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 10 * 1024 * 1024;
+const VIDEO_TYPES = new Map([["video/mp4", "mp4"], ["video/quicktime", "mov"]]);
 const SIGNED_URL_TTL_SECONDS = 30 * 24 * 60 * 60;
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CONTENT_TYPES = new Map([
@@ -32,6 +34,7 @@ interface CleaningReportRecord {
   room_name: string | null;
   room_photo_path: string | null;
   water_area_photo_path: string | null;
+  deposit_video_path: string | null;
   notification_status: string;
   notes?: string | null;
 }
@@ -92,6 +95,13 @@ function validatePhoto(value: FormDataEntryValue | null, label: string): File {
   return value;
 }
 
+function validateVideo(value: FormDataEntryValue | null): File | null {
+  if (value === null) return null;
+  if (!(value instanceof File) || value.size === 0 || !VIDEO_TYPES.has(value.type)) throw new Error("投函動画はMP4またはMOV形式にしてください");
+  if (value.size > MAX_VIDEO_BYTES) throw new Error("投函動画は10MB以内にしてください");
+  return value;
+}
+
 async function uploadPhoto(admin: SupabaseAdmin, path: string, file: File) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const { error } = await admin.storage.from(BUCKET).upload(path, bytes, {
@@ -147,6 +157,13 @@ async function notifyLine(
   const signedUrls = (signedUrlsResult.data || []).map((item) => item.signedUrl).filter(Boolean);
   if (signedUrls.length !== 2) return { ok: false, errorCode: "cleaning_signed_url_missing" };
 
+  let videoUrl: string | null = null;
+  if (report.deposit_video_path) {
+    const { data, error } = await admin.storage.from(BUCKET).createSignedUrl(report.deposit_video_path, SIGNED_URL_TTL_SECONDS);
+    if (error || !data?.signedUrl) return { ok: false, errorCode: "deposit_video_signed_url_failed" };
+    videoUrl = data.signedUrl;
+  }
+
   const lines = [
     "🧹【清掃完了報告】",
     "",
@@ -161,11 +178,12 @@ async function notifyLine(
     ...(report.notes?.includes("クイックルワイパーがけ") ? ["✅ クイックルワイパーがけ"] : []),
     "📷 ルーム・水回り画像を確認してください",
   ];
-  const messages = [
+  const messages: unknown[] = [
     { type: "text", text: lines.join("\n") },
     { type: "image", originalContentUrl: signedUrls[0], previewImageUrl: signedUrls[0] },
     { type: "image", originalContentUrl: signedUrls[1], previewImageUrl: signedUrls[1] },
   ];
+  if (videoUrl) messages.push({ type: "text", text: `【精算投函動画】\n${videoUrl}\n（30日間視聴可能）` });
 
   // 1) メインの公式アカウント → operations のグループ
   const mainToken = Deno.env.get("LINE_CHANNEL_ACCESS_TOKEN");
@@ -267,7 +285,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: existingData, error: existingError } = await admin
       .from("cleaning_checklists")
-      .select("id,cast_id,store_id,date,room_name,room_photo_path,water_area_photo_path,notification_status,notes")
+      .select("id,cast_id,store_id,date,room_name,room_photo_path,water_area_photo_path,deposit_video_path,notification_status,notes")
       .eq("id", reportId)
       .maybeSingle();
     if (existingError) {
@@ -293,9 +311,11 @@ Deno.serve(async (req: Request) => {
       }
       let roomImage: File;
       let waterImage: File;
+      let depositVideo: File | null;
       try {
         roomImage = validatePhoto(formData.get("room_image"), "ルーム画像");
         waterImage = validatePhoto(formData.get("water_image"), "水回り画像");
+        depositVideo = validateVideo(formData.get("deposit_video"));
       } catch (error) {
         return jsonResponse({ error: error instanceof Error ? error.message : "画像を確認してください" }, 400);
       }
@@ -314,6 +334,7 @@ Deno.serve(async (req: Request) => {
       const prefix = `${cast.store_id}/${businessDate}/${cast.id}/${reportId}`;
       const roomPath = `${prefix}/room.${CONTENT_TYPES.get(roomImage.type)}`;
       const waterPath = `${prefix}/water.${CONTENT_TYPES.get(waterImage.type)}`;
+      const videoPath = depositVideo ? `${prefix}/deposit.${VIDEO_TYPES.get(depositVideo.type)}` : null;
       const uploadedPaths: string[] = [];
 
       try {
@@ -321,9 +342,13 @@ Deno.serve(async (req: Request) => {
         uploadedPaths.push(roomPath);
         await uploadPhoto(admin, waterPath, waterImage);
         uploadedPaths.push(waterPath);
+        if (depositVideo && videoPath) {
+          await uploadPhoto(admin, videoPath, depositVideo);
+          uploadedPaths.push(videoPath);
+        }
       } catch {
         if (uploadedPaths.length > 0) await admin.storage.from(BUCKET).remove(uploadedPaths);
-        return jsonResponse({ error: "画像を保存できませんでした。もう一度お試しください" }, 500);
+        return jsonResponse({ error: "画像または動画を保存できませんでした。もう一度お試しください" }, 500);
       }
 
       const now = new Date().toISOString();
@@ -337,6 +362,7 @@ Deno.serve(async (req: Request) => {
           room_name: roomName,
           room_photo_path: roomPath,
           water_area_photo_path: waterPath,
+          deposit_video_path: videoPath,
           laundry_started: true,
           trash_taken_out: true,
           notes: "洗面所の排水口を掃除した、クイックルワイパーがけ",
@@ -347,7 +373,7 @@ Deno.serve(async (req: Request) => {
           notification_status: "sending",
           notification_last_error: null,
         })
-        .select("id,cast_id,store_id,date,room_name,room_photo_path,water_area_photo_path,notification_status,notes")
+        .select("id,cast_id,store_id,date,room_name,room_photo_path,water_area_photo_path,deposit_video_path,notification_status,notes")
         .single();
       if (insertError || !insertedData) {
         await admin.storage.from(BUCKET).remove(uploadedPaths);
