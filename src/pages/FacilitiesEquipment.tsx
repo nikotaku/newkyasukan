@@ -1,3 +1,4 @@
+import { equipmentCategories as ITEM_TYPES, equipmentCategory } from "@/lib/equipmentCategory";
 import { useState, useEffect } from "react";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Sidebar } from "@/components/Sidebar";
@@ -31,13 +32,7 @@ interface CustomField {
   value: string;
 }
 
-const ITEM_TYPES = [
-  { key: "consumables", label: "消耗品" },
-  { key: "costumes", label: "衣装" },
-  { key: "furniture", label: "什器・家具家電" },
-];
-
-const emptyForm = () => ({ room_id: "", shared: [] as string[], name: "", quantity: 1, unit: "個", notes: "", customFields: [] as CustomField[], manualImages: [] as string[] });
+const emptyForm = () => ({ category: "", room_id: "", shared: [] as string[], name: "", quantity: 1, unit: "個", notes: "", customFields: [] as CustomField[], manualImages: [] as string[] });
 
 export default function FacilitiesEquipment() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -50,7 +45,7 @@ export default function FacilitiesEquipment() {
   const [formData, setFormData] = useState(emptyForm());
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get("type");
-  const activeTab = ITEM_TYPES.some(t => t.key === requestedTab) ? requestedTab! : "consumables";
+  const activeTab = ITEM_TYPES.some(t => t.key === requestedTab) ? requestedTab! : requestedTab === "costumes" ? "other" : requestedTab === "consumables" ? "amenities" : "furnishings";
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
   const [roomFilter, setRoomFilter] = useState(searchParams.get("room") || "all");
   const [loadError, setLoadError] = useState(false);
@@ -108,6 +103,7 @@ export default function FacilitiesEquipment() {
   const openEdit = (item: EquipmentItem) => {
     setEditingId(item.id);
     setFormData({
+      category: equipmentCategory(item.name, item.item_type),
       shared: sharedRooms(item),
       room_id: equipmentRoomId(item) || "",
       name: item.name,
@@ -117,7 +113,7 @@ export default function FacilitiesEquipment() {
       customFields: Object.entries(equipmentProperties(item.custom_fields)).map(([key, value]) => ({ key, value: String(value) })),
       manualImages: item.manual_images || [],
     });
-    setFormType(item.item_type);
+    setFormType(equipmentCategory(item.name, item.item_type));
   };
 
   const closeForm = () => { setFormType(null); setEditingId(null); setFormData(emptyForm()); };
@@ -158,7 +154,7 @@ export default function FacilitiesEquipment() {
     setSaving(true);
     const custom_fields = equipmentFields(formData.customFields, formData.room_id, formData.shared);
     const payload = {
-      item_type: itemType,
+      item_type: formData.category || itemType,
       store_id: storeId,
       name: formData.name.trim(),
       quantity: formData.quantity,
@@ -187,6 +183,7 @@ export default function FacilitiesEquipment() {
   const renderForm = (itemType: string) => (
     <Card className="mb-4">
       <CardContent className="pt-4 space-y-3">
+        <label className="block text-sm space-y-1">分類<select className="block w-full rounded-md border bg-background p-2" value={formData.category || itemType} onChange={e => setFormData({ ...formData, category: e.target.value })}>{ITEM_TYPES.map(t => <option key={t.key} value={t.key}>{t.label}</option>)}</select></label>
         <label className="block text-sm space-y-1">設置ルーム
           <select className="w-full rounded-md border bg-background p-2" value={formData.room_id} onChange={e => setFormData({ ...formData, room_id: e.target.value })}>
             <option value="">共通・未指定</option>
@@ -283,8 +280,8 @@ export default function FacilitiesEquipment() {
       <main className="pt-[60px] md:ml-[240px] p-6">
         <div className="max-w-4xl mx-auto">
           <div className="mb-6">
-            <h1 className="text-2xl font-bold">設備管理</h1>
-            <p className="text-muted-foreground">消耗品・衣装・什器・家具家電の管理</p>
+            <h1 className="text-2xl font-bold">備品管理</h1>
+            <p className="text-muted-foreground">ルームごとの設置場所・数量・補充</p>
           </div>
 
           <label className="block text-sm mb-4 space-y-1">ルームで絞り込み
@@ -294,22 +291,21 @@ export default function FacilitiesEquipment() {
               {rooms.map(room => <option key={room.id} value={room.id}>{room.name}</option>)}
             </select>
           </label>
-          {activeTab === "consumables" && <details className="mb-4 rounded-lg border p-3"><summary>接客・営業日ごとの消耗品の補充</summary>
-            {rooms.filter(room => roomFilter === "all" || roomFilter === room.id).map(room => <details key={room.id} className="mt-2"><summary>{room.name}</summary><RoomSupplyInventory roomId={room.id} /></details>)}
-          </details>}
           <Tabs value={activeTab} onValueChange={value => { closeForm(); setSearchParams(previous => { const next = new URLSearchParams(previous); next.set("type", value); return next; }); }}>
-            <TabsList className="mb-6">
+            <TabsList className="mb-4 flex h-auto flex-wrap justify-start gap-1">
               {ITEM_TYPES.map((t) => (
                 <TabsTrigger key={t.key} value={t.key}>{t.label}</TabsTrigger>
               ))}
             </TabsList>
 
             {ITEM_TYPES.map(({ key, label }) => {
-              const typeItems = items.filter((i) => i.item_type === key && (roomFilter === "all" || (roomFilter === "unassigned" ? !equipmentRoomId(i) : equipmentRoomId(i) === roomFilter || sharedRooms(i).includes(roomFilter))));
+              const typeItems = items.filter((i) => equipmentCategory(i.name, i.item_type) === key && (roomFilter === "all" || (roomFilter === "unassigned" ? !equipmentRoomId(i) : equipmentRoomId(i) === roomFilter || sharedRooms(i).includes(roomFilter))));
               const formOpen = formType === key;
               return (
                 <TabsContent key={key} value={key}>
-                  {key === "furniture" && <p className="text-sm text-muted-foreground mb-4">置き時計・観葉植物・乾燥機・洗濯機など、設置して使う物を登録します。数量・設置ルーム・設置場所や型番などの追加項目を管理できます。</p>}
+                  {roomFilter !== "unassigned" && <details className="mb-4 rounded-lg border p-3"><summary>ルーム別の在庫・補充</summary>
+                    {rooms.filter(room => roomFilter === "all" || roomFilter === room.id).map(room => <details key={room.id} className="mt-2"><summary>{room.name}</summary><RoomSupplyInventory roomId={room.id} category={key} /></details>)}
+                  </details>}
                   <div className="mb-4 flex justify-end">
                     <Button disabled={loading || loadError || saving} onClick={() => (formOpen && !editingId ? closeForm() : openAdd(key))}>
                       <Plus size={14} className="mr-2" />{label}を追加

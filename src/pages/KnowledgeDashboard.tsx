@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Armchair, Boxes, DoorOpen, Package, Shirt, ShoppingCart } from "lucide-react";
+import { Boxes, DoorOpen } from "lucide-react";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -27,13 +27,7 @@ const TABS = [
 
 const ROOM_LINKS = [
   { href: "/facilities/rooms", label: "ルーム管理", sub: "住所・入室案内・道順・Wi-Fi", icon: DoorOpen },
-  { href: "/facilities/rooms?tab=inroom", label: "艶月（二日町）", sub: "ルームの詳細", icon: DoorOpen },
-  { href: "/facilities/rooms?tab=lazy", label: "華月（春日町）", sub: "ルームの詳細", icon: DoorOpen },
-  { href: "/facilities/rooms?tab=supplies", label: "備品登録", sub: "ルームごとの備品", icon: Boxes },
-  { href: "/facilities/equipment", label: "消耗品", sub: "在庫・発注の目安", icon: Package },
-  { href: "/facilities/equipment?type=costumes", label: "衣装", sub: "サイズ・枚数", icon: Shirt },
-  { href: "/facilities/equipment?type=furniture", label: "什器・家具家電", sub: "置いているもの", icon: Armchair },
-  { href: "/knowledge/dashboard?tab=orders", label: "発注リスト", sub: "買うもの・買ったもの", icon: ShoppingCart },
+  { href: "/facilities/equipment", label: "備品管理", sub: "分類・設置ルーム・在庫・補充", icon: Boxes },
 ];
 
 export default function KnowledgeDashboard() {
