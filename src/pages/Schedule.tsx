@@ -225,20 +225,19 @@ function extBusinessDateTime(reservationDate: string, startTime: string): { date
   };
 }
 
-// 当日ステータスボード：予約詳細と同じステータス種別に統一（キャンセルは日別表示から除外）
-const BOARD_STATUSES = ["confirmed", "hold", "completed"] as const;
+// 当日の予約経路（不明な経路は推測しない）
+function reservationOriginBadge(res: Pick<Reservation, "booking_origin">) {
+  switch (res.booking_origin) {
+    case "web_form": return { label: "WEB予約", style: "border-violet-200 bg-violet-50 text-violet-700" };
+    case "cast_form": return { label: "姫予約", style: "border-pink-200 bg-pink-50 text-pink-700" };
+    case "staff": return { label: "手動登録", style: "border-slate-200 bg-slate-50 text-slate-600" };
+    default: return { label: "経路未分類", style: "border-slate-200 bg-slate-50 text-slate-600" };
+  }
+}
 
-const BOARD_STATUS_STYLE: Record<string, { header: string; border: string }> = {
-  confirmed: { header: "bg-blue-100 text-blue-800", border: "border-blue-300" },
-  hold: { header: "bg-amber-100 text-amber-800", border: "border-amber-300" },
-  completed: { header: "bg-emerald-100 text-emerald-800", border: "border-emerald-300" },
-};
-
-function StatusBox({
-  status,
+function DailyReservationList({
   reservations,
   castNameMap,
-  onStatusChange,
   onEdit,
   onResend,
   onThanksSms,
@@ -247,10 +246,8 @@ function StatusBox({
   retryingNotificationId,
   isAdmin,
 }: {
-  status: string;
   reservations: Reservation[];
   castNameMap: Map<string, string>;
-  onStatusChange: (id: string, status: string) => void;
   onEdit: (res: Reservation) => void;
   onResend: (res: Reservation) => void;
   onThanksSms: (res: Reservation) => void;
@@ -259,14 +256,13 @@ function StatusBox({
   retryingNotificationId: string | null;
   isAdmin: boolean;
 }) {
-  const style = BOARD_STATUS_STYLE[status];
   return (
-    <div className={`rounded-lg border-2 ${style.border} bg-white flex flex-col`}>
-      <div className={`px-3 py-2 rounded-t-lg ${style.header} font-bold text-sm flex items-center justify-between`}>
-        <span>{STATUS_LABELS[status]}</span>
+    <div className="rounded-lg border bg-card flex flex-col">
+      <div className="px-3 py-2 border-b bg-muted/40 rounded-t-lg font-bold text-sm flex items-center justify-between">
+        <span>当日の予約</span>
         <span className="text-xs font-normal opacity-80">{reservations.length}件</span>
       </div>
-      <div className="flex-1 p-2 space-y-2 min-h-[80px] max-h-[360px] overflow-y-auto">
+      <div className="flex-1 p-2 space-y-2">
         {reservations.length === 0 ? (
           <p className="text-center text-muted-foreground text-xs py-4">なし</p>
         ) : (
@@ -274,11 +270,9 @@ function StatusBox({
             <div key={res.id} className="bg-gray-50 rounded-md p-2 text-xs border border-gray-100">
               <div className="font-semibold mb-0.5 flex flex-wrap items-center gap-1.5">
                 <span>{res.customer_name}</span>
-                {isWebBooking(res) && (
-                  <span className="rounded-full border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[9px] font-bold text-violet-700">
-                    WEB
-                  </span>
-                )}
+                <span className={cn("rounded-full border px-1.5 py-0.5 text-[10px] font-bold", reservationOriginBadge(res).style)}>
+                  {reservationOriginBadge(res).label}
+                </span>
                 {res.status === "confirmed" && res.settlement_submitted && (
                   <span className="rounded-full border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[9px] font-bold text-teal-700">
                     精算入力済み
@@ -363,17 +357,6 @@ function StatusBox({
                     編集
                   </button>
                 )}
-              </div>
-              <div className="mt-1 flex gap-1 flex-wrap">
-                {BOARD_STATUSES.filter((s) => s !== status).map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => onStatusChange(res.id, s)}
-                    className="text-[10px] px-1.5 py-0.5 rounded border bg-white border-gray-200 text-gray-500 hover:bg-gray-100 transition-colors"
-                  >
-                    {STATUS_LABELS[s]}へ
-                  </button>
-                ))}
               </div>
             </div>
           ))
@@ -1316,9 +1299,8 @@ export default function Schedule() {
                 </Card>
               )}
 
-              {/* 当日ステータス */}
+              {/* 当日予約一覧 */}
               <div className="mb-3">
-                <h2 className="font-semibold text-xs text-muted-foreground mb-2">当日ステータス</h2>
                 {reservations.some((reservation) => isWebBooking(reservation) && (
                   reservation.line_notification_status !== "sent"
                   || reservation.email_notification_status === "failed"
@@ -1327,24 +1309,17 @@ export default function Schedule() {
                     未送信または送信に失敗したWEB予約があります。予約カードの「通知を再送」から再送できます。
                   </div>
                 )}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                  {BOARD_STATUSES.map((s) => (
-                    <StatusBox
-                      key={s}
-                      status={s}
-                      reservations={reservations.filter((r) => r.status === s)}
-                      castNameMap={castNameMap}
-                      onStatusChange={handleQuickStatusChange}
-                      onEdit={(res) => startEdit(res)}
-                      onResend={openResend}
-                      onThanksSms={openThanksSms}
-                      onCouponSms={openCouponSms}
-                      onRetryNotification={handleRetryNotification}
-                      retryingNotificationId={retryingNotificationId}
-                      isAdmin={isAdmin}
-                    />
-                  ))}
-                </div>
+                <DailyReservationList
+                  reservations={reservations.filter((r) => r.status !== "cancelled").sort((a, b) => timeToMinutes(a.start_time) - timeToMinutes(b.start_time))}
+                  castNameMap={castNameMap}
+                  onEdit={(res) => startEdit(res)}
+                  onResend={openResend}
+                  onThanksSms={openThanksSms}
+                  onCouponSms={openCouponSms}
+                  onRetryNotification={handleRetryNotification}
+                  retryingNotificationId={retryingNotificationId}
+                  isAdmin={isAdmin}
+                />
               </div>
 
               {/* Vertical timeline */}
