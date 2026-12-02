@@ -309,8 +309,8 @@ const App = () => {
           <Route path="/business-continuity" element={<Navigate to="/knowledge/dashboard" replace />} />
           <Route path="/business-continuity/vendors" element={<Navigate to="/knowledge/dashboard?tab=contracts" replace />} />
           <Route path="/business-continuity/logins" element={<Navigate to="/knowledge/dashboard?tab=passwords" replace />} />
-          <Route path="/business-continuity/fixed-costs" element={<Navigate to="/knowledge/dashboard?tab=money" replace />} />
-          <Route path="/business-continuity/bank-accounts" element={<Navigate to="/knowledge/dashboard?tab=money" replace />} />
+          <Route path="/business-continuity/fixed-costs" element={<Navigate to="/knowledge/dashboard?tab=contracts&section=fixed" replace />} />
+          <Route path="/business-continuity/bank-accounts" element={<Navigate to="/knowledge/dashboard?tab=contracts&section=accounts" replace />} />
           <Route path="/payments" element={<SalesTabRedirect tab="payments" />} />
           <Route path="/business-continuity/contracts" element={<Navigate to="/knowledge/dashboard?tab=contracts" replace />} />
           <Route path="/purchase-orders" element={<Navigate to="/knowledge/dashboard?tab=orders" replace />} />
