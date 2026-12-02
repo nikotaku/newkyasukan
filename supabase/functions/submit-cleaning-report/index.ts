@@ -157,7 +157,8 @@ async function notifyLine(
     "",
     "✅ 洗濯機を回した",
     "✅ ゴミ捨て",
-    ...(report.notes === "洗面所の排水口を掃除した" ? ["✅ 洗面所の排水口を掃除した"] : []),
+    ...(report.notes?.includes("洗面所の排水口を掃除した") ? ["✅ 洗面所の排水口を掃除した"] : []),
+    ...(report.notes?.includes("クイックルワイパーがけ") ? ["✅ クイックルワイパーがけ"] : []),
     "📷 ルーム・水回り画像を確認してください",
   ];
   const messages = [
@@ -287,8 +288,8 @@ Deno.serve(async (req: Request) => {
     let report = existingData as CleaningReportRecord | null;
     if (!report) {
       if (formData.get("laundry_started") !== "true" || formData.get("trash_taken_out") !== "true"
-        || formData.get("drain_cleaned") !== "true") {
-        return jsonResponse({ error: "洗濯・ゴミ捨て・洗面所の排水口の掃除を確認してください" }, 400);
+        || formData.get("floor_wiped") !== "true" || formData.get("drain_cleaned") !== "true") {
+        return jsonResponse({ error: "クイックルワイパーがけ・洗濯・ゴミ捨て・洗面所の排水口の掃除を確認してください" }, 400);
       }
       let roomImage: File;
       let waterImage: File;
@@ -338,7 +339,7 @@ Deno.serve(async (req: Request) => {
           water_area_photo_path: waterPath,
           laundry_started: true,
           trash_taken_out: true,
-          notes: "洗面所の排水口を掃除した",
+          notes: "洗面所の排水口を掃除した、クイックルワイパーがけ",
           room_cleaned: true,
           equipment_checked: true,
           status: "pending",

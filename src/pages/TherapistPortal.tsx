@@ -1,3 +1,4 @@
+import { TherapistMasterSheet } from "@/components/therapist/TherapistMasterSheet";
 import { useCallback, useEffect, useState } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -28,8 +29,6 @@ import { TherapistNotices, fetchTherapistNotices } from "@/components/therapist/
 import type { PortalNotice } from "@/lib/therapistNotices";
 import { TherapistOpenShifts } from "@/components/therapist/TherapistOpenShifts";
 import { nextShiftPeriod, shiftPeriodRange } from "@/lib/shiftOpenSlots";
-import { BackList } from "@/components/therapist/BackRateTable";
-import { therapistBackSections, type BackSection, type TherapistBackTable } from "@/lib/rateMaster";
 import { TherapistSnsAccount } from "@/components/therapist/TherapistSnsAccount";
 import { hasUnseenSnsNotice, useTherapistSnsAccount } from "@/lib/therapistSns";
 import { normalizeKeyType, normalizeRouteSteps, normalizeWifiSecurity, type EntryRouteStep, type RoomKeyType, type WifiSecurity } from "@/lib/roomEntry";
@@ -199,25 +198,7 @@ export default function TherapistPortal() {
   });
   const openShifts = (start: string, end: string) => { setOpenShiftPeriod({ start, end }); setView("open-shifts"); };
   const [showBackRates, setShowBackRates] = useState(false);
-  // バック表：料金・バック表（正本）のコース・オプション・指名（RPC get_therapist_back_table）
-  const [therapistBackSectionsState, setTherapistBackSectionsState] = useState<BackSection[]>([]);
-  const [therapistBackRatesLoading, setTherapistBackRatesLoading] = useState(false);
   const [guideSite, setGuideSite] = useState<"o2" | "esutama" | null>(null);
-
-  useEffect(() => {
-    if (!showBackRates || !token) return;
-    setTherapistBackRatesLoading(true);
-    Promise.resolve(supabase.rpc("get_therapist_back_table" as never, { p_token: token } as never))
-      .then(({ data, error }) => {
-        if (error) {
-          toast.error("バック表を取得できませんでした");
-          setTherapistBackSectionsState([]);
-          return;
-        }
-        setTherapistBackSectionsState(therapistBackSections(data as TherapistBackTable | null));
-      })
-      .finally(() => setTherapistBackRatesLoading(false));
-  }, [showBackRates, token]);
 
   // Upcoming reservations（事前予約）
   const [upcoming, setUpcoming] = useState<UpcomingReservation[]>([]);
@@ -1720,22 +1701,7 @@ export default function TherapistPortal() {
       <Dialog open={showBackRates} onOpenChange={setShowBackRates}>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader><DialogTitle>バック表</DialogTitle></DialogHeader>
-          {therapistBackRatesLoading ? (
-            <div className="py-12 text-center"><Loader2 className="mx-auto h-6 w-6 animate-spin" /></div>
-          ) : therapistBackSectionsState.length === 0 ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">表示できるバック情報がありません</p>
-          ) : (
-            <div className="mt-2 space-y-4">
-              {therapistBackSectionsState.map((section) => (
-                <div key={section.title}>
-                  <p className="mb-1.5 text-sm font-bold">{section.title}</p>
-                  {section.lead && <p className="mb-2 rounded-md bg-primary/5 px-3 py-2 text-xs leading-relaxed text-muted-foreground">{section.lead}</p>}
-                  <BackList rows={section.rows} />
-                </div>
-              ))}
-              <p className="text-xs text-muted-foreground">1本あたりのお給料です。指名料・オプションはコースのバックに上乗せされます。</p>
-            </div>
-          )}
+          {showBackRates && token && <TherapistMasterSheet token={token} />}
         </DialogContent>
       </Dialog>
 

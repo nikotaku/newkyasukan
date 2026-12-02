@@ -136,6 +136,7 @@ export default function TherapistCleaningReport() {
   const [waterPhoto, setWaterPhoto] = useState<PreparedPhoto | null>(null);
   const [preparing, setPreparing] = useState<PhotoKind | null>(null);
   const [laundryStarted, setLaundryStarted] = useState(false);
+  const [floorWiped, setFloorWiped] = useState(false);
   const [drainCleaned, setDrainCleaned] = useState(false);
   const [trashTakenOut, setTrashTakenOut] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -232,8 +233,8 @@ export default function TherapistCleaningReport() {
     + Number(Boolean(waterPhoto))
     + Number(laundryStarted)
     + Number(trashTakenOut)
-    + Number(drainCleaned);
-  const ready = reportSaved || completedCount === 5;
+    + Number(drainCleaned) + Number(floorWiped);
+  const ready = reportSaved || completedCount === 6;
 
   const submitReport = async () => {
     if (!token || !ready || submitting) return;
@@ -244,6 +245,7 @@ export default function TherapistCleaningReport() {
       formData.append("report_id", reportIdRef.current);
       if (roomPhoto) formData.append("room_image", roomPhoto.file);
       if (waterPhoto) formData.append("water_image", waterPhoto.file);
+      formData.append("floor_wiped", String(floorWiped));
       formData.append("drain_cleaned", String(drainCleaned));
       formData.append("laundry_started", String(laundryStarted));
       formData.append("trash_taken_out", String(trashTakenOut));
@@ -315,14 +317,14 @@ export default function TherapistCleaningReport() {
             <p className="truncate text-sm font-bold">清掃完了報告</p>
             <p className="truncate text-[11px] text-muted-foreground">{castName} 様</p>
           </div>
-          <span className="ml-auto rounded-full bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary">{reportSaved ? "保存済み" : `${completedCount}/5 完了`}</span>
+          <span className="ml-auto rounded-full bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary">{reportSaved ? "保存済み" : `${completedCount}/6 完了`}</span>
         </div>
       </header>
 
       <main className="mx-auto max-w-lg space-y-5 px-4 py-5">
         <section>
           <h1 className="text-xl font-bold leading-8">清掃が終わったら報告してください</h1>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">画像2枚とチェック3項目がそろうと、清掃完了を報告できます。</p>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">画像2枚とチェック4項目がそろうと、清掃完了を報告できます。</p>
         </section>
 
         {!reportSaved && <>
@@ -365,6 +367,10 @@ export default function TherapistCleaningReport() {
         </section>
         <Card>
           <CardContent className="divide-y p-0">
+            <label htmlFor="floor-wiped" className="flex cursor-pointer items-center gap-3 px-4 py-4">
+              <Checkbox id="floor-wiped" checked={floorWiped} onCheckedChange={value => setFloorWiped(value === true)} disabled={submitting || reportSaved} />
+              <span><strong>クイックルワイパーがけ</strong><small className="block text-muted-foreground">新しいシートを付け、施術スペースの奥から入口まで床を拭きます。ベッド周りや部屋の隅の髪の毛を取り、使用済みシートを捨ててください。</small></span>
+            </label>
             <label htmlFor="drain-cleaned" className="flex cursor-pointer items-center gap-3 px-4 py-4">
               <Checkbox id="drain-cleaned" checked={drainCleaned} onCheckedChange={(checked) => setDrainCleaned(checked === true)} disabled={submitting || reportSaved} />
               <span className="flex-1 font-semibold">洗面所の排水口を掃除した</span>

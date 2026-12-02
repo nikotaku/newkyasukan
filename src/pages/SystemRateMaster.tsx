@@ -41,7 +41,9 @@ import {
   type RateKind,
   type RateRow,
 } from "@/lib/rateMaster";
-import { rateSheetPdf, rateSheetPng, renderRateSheet, saveBlob, type SheetSection } from "@/lib/rateSheet";
+import { rateSheetPdf, rateSheetPng, saveBlob } from "@/lib/rateSheet";
+
+import { payItemValue, toPayItems, masterSheetSections, renderMasterSheet, type PayItem } from "@/lib/masterSheet";
 
 const yen = (value: number) => `¥${value.toLocaleString()}`;
 
@@ -129,32 +131,6 @@ const SECTION_TITLE: Record<RateSection, string> = {
   discount: "割引",
   payment: "決済方法",
 };
-
-interface PayItem {
-  id: string;
-  name: string;
-  kind: "fixed" | "percentage";
-  amount: number;
-  note: string;
-  active: boolean;
-}
-
-const payItemValue = (item: PayItem) => (item.kind === "percentage" ? `${item.amount}%` : yen(item.amount));
-
-function toPayItems(rows: unknown[] | null, typeKey: string | null, noteKey: string | null): PayItem[] {
-  return (rows ?? []).map((raw) => {
-    const row = raw as Record<string, unknown>;
-    const type = typeKey ? String(row[typeKey] ?? "fixed") : "fixed";
-    return {
-      id: String(row.id),
-      name: String(row.name ?? ""),
-      kind: type === "percentage" || type === "percent" ? "percentage" : "fixed",
-      amount: Number(row.amount) || 0,
-      note: noteKey ? String(row[noteKey] ?? "") : "",
-      active: row.is_active !== false,
-    };
-  });
-}
 
 export default function SystemRateMaster({ embedded = false, section = "all" }: { embedded?: boolean; section?: RateSection } = {}) {
   const { user, loading: authLoading } = useAuth();
@@ -369,50 +345,11 @@ export default function SystemRateMaster({ embedded = false, section = "all" }: 
 
   const viewRates = (kind: RateKind) => rates.filter((row) => row.kind === kind);
 
-  // 正本を1枚の画像・PDFにする（保存済みの内容で描く）
-  const sheetSections = (): SheetSection[] => {
-    const rateSection = (kind: RateKind): SheetSection => ({
-      title: RATE_KIND_LABEL[kind],
-      headers: ["内容", "料金", "バック", "店落ち"],
-      accentColumn: 2,
-      rows: savedRates.filter((row) => row.kind === kind).map((row) => [
-        `${row.kind === "course" ? `${row.name} ${row.minutes}分` : row.name}${row.visible ? "" : "（HP非表示）"}`,
-        yen(row.price),
-        row.back && row.back > 0 ? yen(row.back) : "なし",
-        yen(shopBack(row)),
-      ]),
-    });
-    const payItems = (title: string, items: PayItem[], noteHeader: string): SheetSection => ({
-      title,
-      headers: ["名前", "金額", noteHeader],
-      align: ["left", "right", "left"],
-      rows: items.filter((item) => item.active).map((item) => [item.name, payItemValue(item), item.note]),
-    });
-    return [
-      ...RATE_KINDS.map(rateSection),
-      {
-        title: "割引",
-        headers: ["名前", "割引"],
-        accentColumn: 1,
-        rows: savedDiscounts.filter((row) => row.active).map((row) => [row.name, discountValueLabel(row)]),
-      },
-      {
-        title: "決済方法",
-        headers: ["名前", "手数料"],
-        rows: savedPayments.map((row) => [row.method, `${row.fee}%`]),
-        note: "手数料はお客様のご負担",
-      },
-      payItems("控除", deductions, "決まり"),
-      payItems("手当", allowances, ""),
-      payItems("広告費（紹介）", referrals, "メモ"),
-    ];
-  };
-
   const exportSheet = async (kind: "png" | "pdf") => {
     setExporting(kind);
     try {
       const today = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" });
-      const canvas = renderRateSheet({ title: "料金・割引・決済（正本）", subtitle: `${today} 時点`, sections: sheetSections() });
+      const canvas = renderMasterSheet(masterSheetSections(savedRates, savedDiscounts, savedPayments, deductions, allowances, referrals), today);
       const stamp = today.replace(/\//g, "");
       if (kind === "png") await saveBlob(await rateSheetPng(canvas), `料金正本_${stamp}.png`);
       else await saveBlob(await rateSheetPdf(canvas), `料金正本_${stamp}.pdf`);
