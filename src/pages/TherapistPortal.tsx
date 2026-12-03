@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { AtSign, Loader2, FileText, DollarSign, Receipt, Plane, CalendarPlus, LogOut, ChevronLeft, ChevronRight, Send, Calendar, Edit, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera } from "lucide-react";
+import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Edit, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { format, startOfMonth, endOfMonth, isSameDay, addDays } from "date-fns";
@@ -620,13 +620,10 @@ export default function TherapistPortal() {
     { title: "2媒体投稿", description: "O2・魂セラピストへ同時投稿", icon: Edit, action: () => navigate(`/therapist/${token}/posts`) },
     { title: "投稿宣伝スケジュール", description: "お店からの投稿予定を確認・投稿しましたを報告", icon: Megaphone, action: () => setView("promotion") },
     { title: "バック表", description: "コース別・オプション別のバック率を確認", icon: Receipt, action: () => setShowBackRates(true) },
-    { title: "交通費申請", description: "交通費の申請・申請履歴を確認", icon: Plane, action: () => setView("transport") },
-    { title: "退勤フォーム", description: "売上入力・清掃チェック・フィードバック", icon: LogOut, action: () => navigate(`/therapist/${token}/checkout`) },
     { title: "顧客カルテ", description: "担当したお客様の好み・来店履歴を確認", icon: Users, action: () => setView("customers") },
     { title: "プロフィール入力", description: "HPに載るプロフィールを入力してお店に送る", icon: PencilLine, action: () => setView("profile") },
     { title: "画像アップロード", description: "プロフィール・宣伝に使う写真をお店に送る", icon: ImagePlus, action: () => setView("photos") },
     { title: "お知らせ", description: unreadNotices.length ? `お店からのお知らせ（まだ確認していない ${unreadNotices.length}件）` : "お店からのお知らせ・注意事項", icon: Megaphone, action: () => setView("notices") },
-    { title: "写真の確認", description: "お店が加工した写真を見てOK・直してほしいを返事", icon: ImageIcon, action: () => setView("photo-review") },
     { title: "SNSアカウント", description: "X・O2のログイン情報と設定マニュアル", icon: AtSign, action: () => setView("sns") },
     { title: "入室方法", description: "各ルームへの入室手順・鍵の場所を確認", icon: DoorOpen, action: () => setView("entry") },
     { title: "入室後のマニュアル", description: "入室・退室の報告、備品の置き場、交通費の領収書（動画）", icon: BookOpen, action: () => setView("manual") },
