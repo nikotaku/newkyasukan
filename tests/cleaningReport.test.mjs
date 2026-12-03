@@ -45,9 +45,15 @@ test('new report rejects missing drain confirmation', async () => {
 });
 test('new report requires floor wiping before accepting photos', async () => {
   const app = setup();
-  const response = await app.request({ token: 'valid', report_id: id, drain_cleaned: 'true', laundry_started: 'true', trash_taken_out: 'true' });
+  const response = await app.request({ token: 'valid', report_id: id, drain_cleaned: 'true', bath_drain_net_replaced: 'true', laundry_started: 'true', trash_taken_out: 'true' });
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /クイックルワイパー/);
+});
+test('new report rejects missing bathroom drain net replacement', async () => {
+  const app = setup();
+  const response = await app.request({ token: 'valid', report_id: id, drain_cleaned: 'true', floor_wiped: 'true', laundry_started: 'true', trash_taken_out: 'true' });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /風呂場の排水ネット交換/);
 });
 test('saved report retries notification without photographs or changing settlement', async () => {
   const app = setup({ existing: { id, cast_id: 'cast', store_id: 'store', date: '2026-10-27', notification_status: 'failed', room_photo_path: 'a', water_area_photo_path: 'b' } });

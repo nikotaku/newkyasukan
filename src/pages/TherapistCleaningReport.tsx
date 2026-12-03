@@ -140,6 +140,7 @@ export default function TherapistCleaningReport() {
   const [laundryStarted, setLaundryStarted] = useState(false);
   const [floorWiped, setFloorWiped] = useState(false);
   const [drainCleaned, setDrainCleaned] = useState(false);
+  const [bathDrainNetReplaced, setBathDrainNetReplaced] = useState(false);
   const [trashTakenOut, setTrashTakenOut] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [reportSaved, setReportSaved] = useState(false);
@@ -235,8 +236,8 @@ export default function TherapistCleaningReport() {
     + Number(Boolean(waterPhoto))
     + Number(laundryStarted)
     + Number(trashTakenOut)
-    + Number(drainCleaned) + Number(floorWiped);
-  const ready = reportSaved || completedCount === 6;
+    + Number(drainCleaned) + Number(floorWiped) + Number(bathDrainNetReplaced);
+  const ready = reportSaved || completedCount === 7;
 
   const submitReport = async () => {
     if (!token || !ready || submitting) return;
@@ -250,6 +251,7 @@ export default function TherapistCleaningReport() {
       if (depositVideo && !reportSaved) formData.append("deposit_video", depositVideo);
       formData.append("floor_wiped", String(floorWiped));
       formData.append("drain_cleaned", String(drainCleaned));
+      formData.append("bath_drain_net_replaced", String(bathDrainNetReplaced));
       formData.append("laundry_started", String(laundryStarted));
       formData.append("trash_taken_out", String(trashTakenOut));
 
@@ -327,7 +329,7 @@ export default function TherapistCleaningReport() {
       <main className="mx-auto max-w-lg space-y-5 px-4 py-5">
         <section>
           <h1 className="text-xl font-bold leading-8">清掃が終わったら報告してください</h1>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">画像2枚とチェック4項目がそろうと、清掃完了を報告できます。</p>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">画像2枚とチェック5項目がそろうと、清掃完了を報告できます。</p>
         </section>
 
         {!reportSaved && <>
@@ -396,6 +398,11 @@ export default function TherapistCleaningReport() {
               <Checkbox id="drain-cleaned" checked={drainCleaned} onCheckedChange={(checked) => setDrainCleaned(checked === true)} disabled={submitting || reportSaved} />
               <span className="flex-1 font-semibold">洗面所の排水口を掃除した</span>
               {drainCleaned && <CheckCircle2 size={19} className="text-emerald-600" />}
+            </label>
+            <label htmlFor="bath-drain-net-replaced" className="flex cursor-pointer items-center gap-3 px-4 py-4">
+              <Checkbox id="bath-drain-net-replaced" checked={bathDrainNetReplaced} onCheckedChange={(checked) => setBathDrainNetReplaced(checked === true)} disabled={submitting || reportSaved} />
+              <span className="flex-1 font-semibold">風呂場の排水ネットを交換した</span>
+              {bathDrainNetReplaced && <CheckCircle2 size={19} className="text-emerald-600" />}
             </label>
             <label htmlFor="laundry-started" className="flex cursor-pointer items-center gap-3 px-4 py-4">
               <Checkbox
