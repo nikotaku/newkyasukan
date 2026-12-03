@@ -32,7 +32,7 @@ function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: P
       </> : <Button type="button" size="sm" disabled={busy} onClick={() => save({ stock_level: "少ない" })}>＋ 買い足しに追加</Button>}
     </div>
     {item.consumption_frequency && <div className="space-y-2">
-      <p className="text-xs">{item.consumption_frequency === "visit" ? "接客1件につき" : "ルームの最初の接客完了時に営業日1回"} 1{item.unit}使用</p>
+      <p className="text-xs">{item.consumption_frequency === "visit" ? "接客1件につき" : "ルームの最初の接客完了時に営業日1回"} {item.name === "オイル270ml" && item.unit?.toLowerCase() === "ml" && item.consumption_frequency === "visit" ? 270 : 1}{item.unit}使用</p>
       <label className="text-sm">{item.quantity_confirmed ? "補充数" : "初回登録数（現在庫の合計）"}<Input type="number" min="1" step="1" value={amount} onChange={e => setAmount(e.target.value)} /></label>
       <Button disabled={busy || !Number.isSafeInteger(Number(amount)) || Number(amount) <= 0} onClick={async () => { if (await restock(Number(amount))) setAmount(""); }}>在庫に追加</Button>
     </div>}
