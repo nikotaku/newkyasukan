@@ -5111,6 +5111,8 @@ export type Database = {
           name: string
           notes: string | null
           quantity: number
+          quantity_confirmed: boolean
+          minimum_quantity: number | null
           room_id: string
           store_id: string
           unit: string
@@ -5123,6 +5125,8 @@ export type Database = {
           name: string
           notes?: string | null
           quantity?: number
+          quantity_confirmed?: boolean
+          minimum_quantity?: number | null
           room_id: string
           store_id?: string
           unit?: string
@@ -5135,6 +5139,8 @@ export type Database = {
           name?: string
           notes?: string | null
           quantity?: number
+          quantity_confirmed?: boolean
+          minimum_quantity?: number | null
           room_id?: string
           store_id?: string
           unit?: string

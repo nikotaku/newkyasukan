@@ -5,12 +5,13 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Megaphone, Wallet } from "lucide-react";
+import { Bell, Megaphone, Wallet, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useTherapistPromotionReports } from "@/hooks/useTherapistPromotion";
+import { useSupplyAlerts } from "@/hooks/useSupplyAlerts";
 import { usePendingSettlements } from "@/hooks/usePendingSettlements";
 import { pendingSettlementUrl, settlementDayLabel } from "@/lib/pendingSettlements";
 import { promotionPlanUrl, promotionReportedAt } from "@/lib/therapistPromotion";
@@ -20,7 +21,9 @@ const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
 export function AdminNotificationBell({ storeId, inline = false }: { storeId: string | undefined; inline?: boolean }) {
   const { data: settlements = [], isLoading: settlementsLoading, isError: settlementsError } = usePendingSettlements(storeId);
   const { data: reports = [], isLoading: reportsLoading, isError: reportsError } = useTherapistPromotionReports(storeId, true);
-  const total = settlements.length + reports.length;
+  const supplyAlerts = useSupplyAlerts(storeId);
+  const supplyCount = (supplyAlerts.data ?? []).reduce((sum, room) => sum + room.items.length, 0);
+  const total = settlements.length + reports.length + supplyCount;
   const queryClient = useQueryClient();
   const [dismissing, setDismissing] = useState<string | null>(null);
 
@@ -126,6 +129,7 @@ export function AdminNotificationBell({ storeId, inline = false }: { storeId: st
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[min(22rem,calc(100vw-1rem))] p-0">
         {content}
+        {supplyAlerts.isError ? <p className="border-t p-3 text-xs text-destructive">在庫通知の取得に失敗しました</p> : supplyCount > 0 && <Link to="/admin-notices#notice-shopping" className="flex items-center gap-2 border-t px-4 py-3 text-sm font-semibold text-destructive"><ShoppingCart size={16} />在庫不足 {supplyCount}件 →</Link>}
         <Link to="/admin-notices" className="block border-t px-4 py-3 text-center text-sm font-semibold text-primary">すべてのお知らせ・買い出しを見る</Link>
       </PopoverContent>
     </Popover>

@@ -306,7 +306,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
               return (
                 <TabsContent key={key} value={key}>
                   {roomFilter !== "unassigned" && <details open={shopping || undefined} className="mb-4 rounded-lg border p-3"><summary>ルーム別の在庫・補充</summary>
-                    {rooms.filter(room => roomFilter === "all" || roomFilter === room.id).map(room => <details key={room.id} open={shopping || undefined} className="mt-2"><summary>{room.name}</summary><RoomSupplyInventory roomId={room.id} category={key} initialShoppingOnly={shopping} /></details>)}
+                    {rooms.filter(room => roomFilter === "all" || roomFilter === room.id).map(room => <details key={room.id} open={shopping || undefined} className="mt-2"><summary>{room.name}</summary><RoomSupplyInventory roomId={room.id} category={key} /></details>)}
                   </details>}
                   <div className="mb-4 flex justify-end">
                     <Button disabled={loading || loadError || saving} onClick={() => (formOpen && !editingId ? closeForm() : openAdd(key))}>
