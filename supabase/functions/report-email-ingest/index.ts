@@ -46,6 +46,25 @@ async function sha256Hex(value: string) {
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+// Card receipts are not subscription invoices. Never mark a booking as paid from email alone.
+const CARD_PAYMENT_SUBJECT = "クレジットカード決済完了のお知らせ";
+function isCardPaymentMail(email: ReportEmail) {
+  return email.subject.trim() === CARD_PAYMENT_SUBJECT
+    && /(?:^|<)noreply-creditsupport@alij\.ne\.jp>?$/i.test((email.from || "").trim());
+}
+function parseCardPaymentMail(body: string) {
+  const normalized = body.normalize("NFKC").replace(/\r\n?/g, "\n");
+  const transactionId = normalized.match(/■[ \t]*お取引ID[ \t]*\n[ \t]*(\d{10,30})[ \t]*(?:\n|$)/)?.[1];
+  const merchantId = normalized.match(/■[ \t]*加盟店ID[ \t]*\n[ \t]*(\d+)[ \t]*(?:\n|$)/)?.[1];
+  const amountText = normalized.match(/■[ \t]*決済金額[ \t]*\n[ \t]*[¥]?[ \t]*([\d,]+)[ \t]*(?:円)?[ \t]*(?:\n|$)/)?.[1];
+  const date = normalized.match(/■[ \t]*カード決済年月日[ \t]*\n[ \t]*(\d{4})\/(\d{2})\/(\d{2})[ \t]+(\d{2}):(\d{2})(?::(\d{2}))?/);
+  const amount = Number(amountText?.replace(/,/g,""));
+  if (!transactionId || merchantId !== "20839201" || !Number.isSafeInteger(amount) || amount < 1 || amount > 10000000 || !date) return null;
+  const paidAt = new Date(date[1]+"-"+date[2]+"-"+date[3]+"T"+date[4]+":"+date[5]+":"+(date[6]||"00")+"+09:00");
+  if (Number.isNaN(paidAt.getTime())) return null;
+  return { transactionId, amount, paidAt: paidAt.toISOString() };
+}
+
 const inList = (values: string[]) => `(${values.map((v) => `"${v.replace(/"/g, "")}"`).join(",")})`;
 
 function toEmail(raw: unknown): ReportEmail | null {
@@ -79,7 +98,9 @@ async function rawMailToMessage(raw: Uint8Array, envelopeTo = "") {
   const to = (mail.to || []).map((address) => address.address || "").filter(Boolean).join(" ");
   const authentication = (mail.headers || [])
     .find((header) => /^(arc-)?authentication-results$/i.test(header.key))?.value || "";
-  return { id, subject: mail.subject || "(件名なし)", from, date, body: text, to, originalTo: envelopeTo, authentication };
+  const firstAuth = (mail.headers || []).find((header) => /^authentication-results$/i.test(header.key))?.value || "";
+  const cloudflareVerified = /^\s*mx\.cloudflare\.net\s*;/i.test(firstAuth) && /(?:^|[;\s])dmarc\s*=\s*pass(?:[;\s]|$)/i.test(firstAuth);
+  return { id, subject: mail.subject || "(件名なし)", from, date, body: text, to, originalTo: envelopeTo, authentication, cloudflareVerified };
 }
 
 // O2 からのメール（セラピストのアカウント作成の認証コード）は o2-control へ渡す（認証コードの入力は o2-control が行う）
@@ -149,6 +170,33 @@ Deno.serve(async (req: Request) => {
     let imported = 0;
     for (const email of pending) {
       // 着信通知・レポート以外は、サブスクの請求まわりのメール（支払い失敗・停止／領収書）か見る（サブスクの見張りが使う）
+      if (isCardPaymentMail(email)) {
+        const receipt = parseCardPaymentMail(email.body);
+        const cardBase = { store_id: storeId, message_id: email.id, kind: "unknown",
+          subject: email.subject, sender: email.from || null, received_at: new Date(email.date).toISOString(),
+          body: receipt ? "カード決済メール（取引ID・金額・時刻は解析結果に記録）" : "カード決済メール（要確認）",
+          updated_at: new Date().toISOString() };
+        if (!receipt) {
+          records.push({ ...cardBase, parsed: { type: "card_payment", result: "review" }, status: "unparsed", error: "カード決済メールの形式または加盟店IDを確認してください" });
+          continue;
+        }
+        try {
+          const verified = !!(rawMessage && rawMessage.id === email.id && rawMessage.cloudflareVerified
+            && [rawMessage.originalTo, ...rawMessage.to.split(/\s+/)].some(a => a.toLowerCase() === "enka@enka-salon.jp"));
+          const result = await sb("rpc/ingest_card_payment_notice", { method: "POST", body: JSON.stringify({
+            p_store_id: storeId, p_transaction_id: receipt.transactionId, p_amount: receipt.amount,
+            p_paid_at: receipt.paidAt, p_verified: verified,
+          }) });
+          const outcome = result?.result;
+          if (outcome === "queued") imported += 1;
+          records.push({ ...cardBase, parsed: { type: "card_payment", ...receipt, ...result },
+            status: outcome === "queued" ? "imported" : outcome === "duplicate" ? "duplicate" : "unparsed",
+            error: outcome === "review" ? "カード決済メール：管理者による予約・送信元の確認が必要です" : null });
+        } catch (error) {
+          records.push({ ...cardBase, parsed: { type: "card_payment", ...receipt }, status: "received", error: String(error).slice(0,500) });
+        }
+        continue;
+      }
       const reportKind = classifyReportEmail(email.subject, email.from ?? "");
       const kind = reportKind === "unknown" ? (classifyBillingMail(email.subject, email.body) ?? "unknown") : reportKind;
       const base = {
