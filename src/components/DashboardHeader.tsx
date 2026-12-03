@@ -1,5 +1,5 @@
 import { Menu, User, LogOut, Bell } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { useAdminStore } from "@/hooks/useAdminStore";
@@ -26,6 +26,7 @@ export const DashboardHeader = ({ onToggleSidebar }: DashboardHeaderProps) => {
   const { user, signOut, isAdmin } = useAuth();
   const { store: adminStore } = useAdminStore();
   const navigate = useNavigate();
+  const noticesPage = useLocation().pathname === "/admin-notices";
   useAdminAppManifest();
 
   return (
@@ -60,8 +61,8 @@ export const DashboardHeader = ({ onToggleSidebar }: DashboardHeaderProps) => {
             )}
           </div>
 
-          <O2ControlAlert />
-          {user && <AdminNotificationBell storeId={adminStore?.id} />}
+          {!noticesPage && <O2ControlAlert />}
+          {user && !noticesPage && <AdminNotificationBell storeId={adminStore?.id} />}
 
           <img src="/favicon-tsuyaka.png" alt="艶華" className="w-8 h-8 rounded border border-border object-cover" />
           
@@ -97,10 +98,10 @@ export const DashboardHeader = ({ onToggleSidebar }: DashboardHeaderProps) => {
       {/* 新しい版が出たら「更新する」（ホーム画面のアプリは閉じきるまで古いままのため） */}
       <AppUpdateNotice />
       {/* 管理画面の左下のお知らせ（届いていないセラピスト通知・エスたまへの反映待ち） */}
-      <div className="pointer-events-none fixed bottom-4 left-4 md:left-[256px] z-50 flex w-[340px] max-w-[calc(100vw-6.5rem)] flex-col gap-2 [&>*]:pointer-events-auto">
+      {!noticesPage && <div className="pointer-events-none fixed bottom-4 left-4 md:left-[256px] z-50 flex w-[340px] max-w-[calc(100vw-6.5rem)] flex-col gap-2 [&>*]:pointer-events-auto">
         <TherapistNotifyAlert />
         <EstamaPendingAlert />
-      </div>
+      </div>}
     </header>
   );
 };

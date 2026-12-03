@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  Bell,
   Calendar,
   Globe,
   BarChart3,
@@ -55,6 +56,7 @@ interface SidebarProps {
 }
 
 const menuItems: MenuItem[] = [
+  { href: "/admin-notices", label: "お知らせ", icon: Bell },
   {
     label: "スケジュール",
     icon: Calendar,

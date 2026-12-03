@@ -435,7 +435,7 @@ export function O2ControlPanel({ casts }: { casts: Cast[] }) {
     </section>
   );
 }
-export function O2ControlAlert() {
+export function O2ControlAlert({ inline = false }: { inline?: boolean } = {}) {
   const state = useO2Control();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
@@ -444,6 +444,16 @@ export function O2ControlAlert() {
   const attention =
     requests.some((r) => r.status === "review_required") ||
     state.data?.settings?.last_status === "failed";
+  if (inline) return (
+    <div className="rounded-lg border bg-card p-4 space-y-3">
+      <h3 className="font-semibold">02の連携申請・要確認</h3>
+      {state.isError ? <p className="text-sm text-destructive">02の状況を取得できませんでした</p> : state.isLoading ? <p className="text-sm text-muted-foreground">読み込み中…</p> : <>
+        {state.data?.settings?.last_error && <p role="alert" className="text-sm text-destructive">{state.data.settings.last_error}</p>}
+        <O2RequestList requests={requests} storeId={state.storeId} onChanged={() => void state.refetch()} />
+      </>}
+      <Button variant="outline" size="sm" onClick={() => navigate("/education?tab=media#o2-control")}>登録・認証状況を確認</Button>
+    </div>
+  );
   if (!count && !attention) return null;
   return (
     <>

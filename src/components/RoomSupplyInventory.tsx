@@ -14,7 +14,7 @@ interface Item {
   storage_location: string | null; storage_code: string | null; notes: string | null;
 }
 const levels: Stock[] = ["多い", "普通", "少ない", "なし"];
-const needsShopping = (item: Item) => item.stock_level === "少ない" || item.stock_level === "なし";
+const needsShopping = (item: Item) => item.stock_level === "少ない" || item.stock_level === "なし" || (item.quantity_confirmed && item.quantity === 0);
 
 function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: Partial<Item>) => Promise<void>; restock: (amount: number) => Promise<boolean>; busy: boolean }) {
   const [amount, setAmount] = useState("");
@@ -52,15 +52,15 @@ function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: P
   </div>;
 }
 
-export function RoomSupplyInventory({ roomId, category }: { roomId: string; category?: string }) {
+export function RoomSupplyInventory({ roomId, category, initialShoppingOnly = false }: { roomId: string; category?: string; initialShoppingOnly?: boolean }) {
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [shoppingOnly, setShoppingOnly] = useState(false);
+  const [shoppingOnly, setShoppingOnly] = useState(initialShoppingOnly);
   useEffect(() => {
     let active = true;
-    setItems([]); setLoading(true); setFailed(false); setShoppingOnly(false);
+    setItems([]); setLoading(true); setFailed(false); setShoppingOnly(initialShoppingOnly);
     supabase.from("room_supplies").select("*").eq("room_id", roomId).order("created_at").then(({ data, error }) => {
       if (!active) return;
       if (error) { setFailed(true); toast.error("在庫を読み込めませんでした"); }
@@ -68,7 +68,7 @@ export function RoomSupplyInventory({ roomId, category }: { roomId: string; cate
       setLoading(false);
     });
     return () => { active = false; };
-  }, [roomId, category]);
+  }, [roomId, category, initialShoppingOnly]);
   const save = async (item: Item, patch: Partial<Item>) => {
     setBusy(true);
     try {

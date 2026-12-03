@@ -17,9 +17,9 @@ import { promotionPlanUrl, promotionReportedAt } from "@/lib/therapistPromotion"
 
 const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
 
-export function AdminNotificationBell({ storeId }: { storeId: string | undefined }) {
-  const { data: settlements = [] } = usePendingSettlements(storeId);
-  const { data: reports = [] } = useTherapistPromotionReports(storeId, true);
+export function AdminNotificationBell({ storeId, inline = false }: { storeId: string | undefined; inline?: boolean }) {
+  const { data: settlements = [], isLoading: settlementsLoading, isError: settlementsError } = usePendingSettlements(storeId);
+  const { data: reports = [], isLoading: reportsLoading, isError: reportsError } = useTherapistPromotionReports(storeId, true);
   const total = settlements.length + reports.length;
   const queryClient = useQueryClient();
   const [dismissing, setDismissing] = useState<string | null>(null);
@@ -45,30 +45,13 @@ export function AdminNotificationBell({ storeId }: { storeId: string | undefined
     await queryClient.invalidateQueries({ queryKey: ["pending-settlements"] });
   };
 
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="relative h-8 w-8 shrink-0 p-0"
-          aria-label={`お知らせ${total ? ` 未対応${total}件` : ""}`}
-        >
-          <Bell size={17} />
-          {total > 0 && (
-            <span className="absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-4 text-white">
-              {total > 99 ? "99+" : total}
-            </span>
-          )}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(22rem,calc(100vw-1rem))] p-0">
-        <div className="max-h-[70vh] overflow-y-auto">
+  const content = (
+    <div className={inline ? "overflow-hidden rounded-lg border bg-card" : "max-h-[70vh] overflow-y-auto"}>
           <div className="flex items-center gap-1.5 border-b bg-muted/40 px-4 py-2 text-xs font-bold">
             <Wallet size={14} className="text-primary" />
             届いた精算（未承認 {settlements.length}件）
           </div>
-          {settlements.length ? (
+          {settlementsError ? <p className="p-4 text-sm text-destructive">精算通知を取得できませんでした</p> : settlementsLoading ? <p className="p-4 text-sm text-muted-foreground">読み込み中…</p> : settlements.length ? (
             <div className="divide-y">
               {settlements.map((item) => (
                 <div key={`${item.castId}-${item.date}`} className="px-4 py-3 hover:bg-muted/50">
@@ -102,9 +85,9 @@ export function AdminNotificationBell({ storeId }: { storeId: string | undefined
             <Megaphone size={14} className="text-primary" />
             投稿完了報告（未確認 {reports.length}件）
           </div>
-          {reports.length ? (
+          {reportsError ? <p className="p-4 text-sm text-destructive">投稿報告を取得できませんでした</p> : reportsLoading ? <p className="p-4 text-sm text-muted-foreground">読み込み中…</p> : reports.length ? (
             <div className="divide-y">
-              {reports.slice(0, 5).map((report) => (
+              {(inline ? reports : reports.slice(0, 5)).map((report) => (
                 <Link key={report.id} to={promotionPlanUrl(report.planId)} className="block px-4 py-3 hover:bg-muted/50">
                   <p className="text-sm font-semibold">{report.castName}さんが投稿しました</p>
                   <p className="mt-1 break-words text-xs text-muted-foreground">{report.taskLabel}</p>
@@ -122,6 +105,28 @@ export function AdminNotificationBell({ storeId }: { storeId: string | undefined
             投稿報告を確認する
           </Link>
         </div>
+  );
+  if (inline) return content;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="relative h-8 w-8 shrink-0 p-0"
+          aria-label={`お知らせ${total ? ` 未対応${total}件` : ""}`}
+        >
+          <Bell size={17} />
+          {total > 0 && (
+            <span className="absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-4 text-white">
+              {total > 99 ? "99+" : total}
+            </span>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[min(22rem,calc(100vw-1rem))] p-0">
+        {content}
+        <Link to="/admin-notices" className="block border-t px-4 py-3 text-center text-sm font-semibold text-primary">すべてのお知らせ・買い出しを見る</Link>
       </PopoverContent>
     </Popover>
   );

@@ -44,6 +44,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
   const [formData, setFormData] = useState(emptyForm());
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get("type");
+  const shopping = searchParams.get("shopping") === "1";
   const activeTab = ITEM_TYPES.some(t => t.key === requestedTab) ? requestedTab! : requestedTab === "consumables" ? "amenities" : requestedTab === "furniture" ? "furnishings" : "rooms";
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
   const [roomFilter, setRoomFilter] = useState(searchParams.get("room") || "all");
@@ -304,8 +305,8 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
               const formOpen = formType === key;
               return (
                 <TabsContent key={key} value={key}>
-                  {roomFilter !== "unassigned" && <details className="mb-4 rounded-lg border p-3"><summary>ルーム別の在庫・補充</summary>
-                    {rooms.filter(room => roomFilter === "all" || roomFilter === room.id).map(room => <details key={room.id} className="mt-2"><summary>{room.name}</summary><RoomSupplyInventory roomId={room.id} category={key} /></details>)}
+                  {roomFilter !== "unassigned" && <details open={shopping || undefined} className="mb-4 rounded-lg border p-3"><summary>ルーム別の在庫・補充</summary>
+                    {rooms.filter(room => roomFilter === "all" || roomFilter === room.id).map(room => <details key={room.id} open={shopping || undefined} className="mt-2"><summary>{room.name}</summary><RoomSupplyInventory roomId={room.id} category={key} initialShoppingOnly={shopping} /></details>)}
                   </details>}
                   <div className="mb-4 flex justify-end">
                     <Button disabled={loading || loadError || saving} onClick={() => (formOpen && !editingId ? closeForm() : openAdd(key))}>

@@ -105,6 +105,7 @@ import SmsInbox from "./pages/SmsInbox";
 import LineInbox from "./pages/LineInbox";
 import TherapistNotices from "./pages/TherapistNotices";
 import KnowledgeDashboard from "./pages/KnowledgeDashboard";
+import AdminNotices from "./pages/AdminNotices";
 import TherapistManualAdmin from "./pages/TherapistManualAdmin";
 import Bios from "./pages/Bios";
 import CtiCalls from "./pages/CtiCalls";
@@ -223,6 +224,7 @@ const App = () => {
           <Route path="/shop" element={<Settings />} />
           <Route path="/expenses" element={<Expenses />} />
           <Route path="/board" element={<Navigate to="/hp/dashboard" replace />} />
+          <Route path="/admin-notices" element={<AdminNotices />} />
           <Route path="/knowledge/dashboard" element={<KnowledgeDashboard />} />
           <Route path="/knowledge" element={<Navigate to="/knowledge/dashboard?tab=knowledge" replace />} />
           <Route path="/knowledge/passwords" element={<Navigate to="/knowledge/dashboard?tab=passwords" replace />} />
