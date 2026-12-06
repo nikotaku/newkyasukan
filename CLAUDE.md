@@ -117,7 +117,7 @@
 - セラピストごとに、その月の**出勤日数**で媒体ごとの最低露出回数を決め、実績と比べる。媒体は**本人投稿**（本人X `self_x_post`・本人O2 `self_o2_post`）と**店舗投稿**（HPトップバナー（新人のみ）・HPニュース・店舗X `x_post`・店舗O2 `o2_post`・エスたまニュース・エスたまトップバナー）に分ける（`QUOTA_CHANNELS` の `group`、2026-11-20）。企画のX・O2の投稿は `promotionTaskOwner` で本人／店舗に振り分け、本人の分は本人の投稿報告（`therapist_promotion_task_completions`）か実際の投稿で完了。本人の実際の投稿＝マイページの同時投稿でO2に出たもの（`cast_posts`）・本人のX（`cast_x_posts`）で、同じ日の企画の本人の投稿とは二重に数えない。分ける前に保存した決まりには本人X・O2の既定の回数を入れて読む画面は `src/components/promotion/PromotionQuotaBoard.tsx`、計算は `src/lib/promotionQuota.ts`（テスト `npm run test:promotion-quota`）
 - 決まりは `promotion_quota_settings.config`（店長・オーナーだけ変更。無ければ既定：1〜4日 / 5〜9日 / 10〜14日 / 15日以上の4段階）。出勤日数はその月のシフト（取り消し・却下を除く）の日数
 - 新人は `casts.join_date` から30日。上乗せ（HPトップバナーなど）は新人の期間がいちばん長く入っている月に1回だけ
-- 実績 = `promotion_exposures`（「露出を記録」）＋ 企画（`promotion_plan_tasks` の完了した投稿。O2ストーリーはO2、宣伝先が空の古い企画は「店舗X：」などの見出しから）＋ HPニュース（`hp_articles` に名前が出た公開記事）＋ X運用表で投稿したもの（`x_daily_posts` の集客アカウント。出勤・空き枠のまとめは除く）。企画のまだ終わっていない投稿は「予定」
+- 実績 = `promotion_exposures`（「露出を記録」。本人X・本人O2のマスからも記録できる＝自動で読み取れなかった本人の投稿用。同じ日の企画の本人の投稿とは二重に数えない。CHECK に `self_x_post` / `self_o2_post` が無く記録が失敗していたのを `20261207130000_promotion_exposures_self_channels.sql` で直した）＋ 企画（`promotion_plan_tasks` の完了した投稿。O2ストーリーはO2、宣伝先が空の古い企画は「店舗X：」などの見出しから）＋ HPニュース（`hp_articles` に名前が出た公開記事）＋ X運用表で投稿したもの（`x_daily_posts` の集客アカウント。出勤・空き枠のまとめは除く）。企画のまだ終わっていない投稿は「予定」
 - 名前は絵文字・空白を無視して探す。2文字の名前は「さん・ちゃん」付きか前後が文字でないときだけ、ペア（りりか&ももか）は両方の名前でも数える
 - 「今日までに足りていない露出」は月の日割り（`expectedByNow`）より少ないもの。媒体登録状況（`/education?tab=media`）にも「今月の露出」列（同じ数え方）
 - 企画スケジュールは同じ画面の「企画スケジュール」タブ（`?tab=plans`）
