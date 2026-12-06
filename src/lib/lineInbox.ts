@@ -62,6 +62,16 @@ export const STATUS_LABEL: Record<LineThreadStatus, { label: string; className: 
 /** スタッフの対応が要る会話か（自動で一次対応したものも、本対応はスタッフ） */
 export const needsStaff = (thread: Pick<LineThread, "status">) => thread.status !== "handled";
 
+/** AI受付が返事をするまで待つ時間の選択肢（秒）。見回りは10秒ごとなので、届くのはこれ＋10秒ほど＋AIの数秒 */
+export const AUTO_REPLY_WAIT_CHOICES = [10, 20, 30, 60, 180, 300, 600] as const;
+
+/** 20 → 「20秒」、180 → 「3分」、90 → 「1分30秒」 */
+export function waitLabel(seconds: number) {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}秒`;
+  return s % 60 === 0 ? `${s / 60}分` : `${Math.floor(s / 60)}分${s % 60}秒`;
+}
+
 /** 返事待ちになってからの分と、自動応答までの残り分（自動応答しない設定なら null） */
 export function waitingInfo(
   thread: Pick<LineThread, "status" | "waiting_since">,

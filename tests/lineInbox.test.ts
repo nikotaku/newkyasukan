@@ -26,3 +26,12 @@ test("並び順：返事待ち（古い順）→ 失敗 → 自動 → 対応済
 test("Webhook URL", () => {
   assert.equal(lineWebhookUrl("https://x.supabase.co/", "ab"), "https://x.supabase.co/functions/v1/line-customer-webhook?k=ab");
 });
+
+test("AI受付の待ち時間の表示（秒・分）", async () => {
+  const { waitLabel, AUTO_REPLY_WAIT_CHOICES } = await import("../src/lib/lineInbox.ts");
+  assert.equal(waitLabel(20), "20秒");
+  assert.equal(waitLabel(60), "1分");
+  assert.equal(waitLabel(90), "1分30秒");
+  assert.equal(waitLabel(300), "5分");
+  assert.ok(AUTO_REPLY_WAIT_CHOICES.includes(20));
+});

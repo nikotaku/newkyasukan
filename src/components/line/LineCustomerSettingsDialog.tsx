@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
-import { lineWebhookUrl } from "@/lib/lineInbox";
+import { AUTO_REPLY_WAIT_CHOICES, lineWebhookUrl, waitLabel } from "@/lib/lineInbox";
 import { LINE_AI_RECEPTION_ENABLED } from "@/lib/aiFeatures";
 import { LineOwnerNotifySection, LineSubAccountSection, type LineChannelSummary, type LineOwnerContact } from "./LineAccountsSections";
 
@@ -18,6 +18,7 @@ export type LineCustomerSettings = {
   enabled: boolean;
   autoReply: boolean;
   waitMinutes: number;
+  waitSeconds?: number;
   instructions: string | null;
   webhookKey: string | null;
   botBasicId: string | null;
@@ -60,7 +61,7 @@ export function useLineCustomerSettings(storeId: string | null) {
 
 export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { storeId: string; settings: LineCustomerSettings | null; onSaved: () => void }) {
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ enabled: false, autoReply: true, waitMinutes: "5", instructions: "", channelId: "", channelSecret: "" });
+  const [form, setForm] = useState({ enabled: false, autoReply: true, waitSeconds: 300, instructions: "", channelId: "", channelSecret: "" });
   const [busy, setBusy] = useState<"save" | "verify" | "connect" | null>(null);
   const [verify, setVerify] = useState<VerifyResult | null>(null);
 
@@ -69,7 +70,7 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
     setForm({
       enabled: settings.enabled,
       autoReply: settings.autoReply,
-      waitMinutes: String(settings.waitMinutes ?? 5),
+      waitSeconds: settings.waitSeconds ?? (settings.waitMinutes ?? 5) * 60,
       instructions: settings.instructions ?? "",
       channelId: settings.channelId ?? "",
       channelSecret: "",
@@ -113,7 +114,7 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
         p_store_id: storeId,
         p_enabled: form.enabled,
         p_auto_reply: LINE_AI_RECEPTION_ENABLED && form.autoReply,
-        p_wait_minutes: Number(form.waitMinutes) || 5,
+        p_wait_minutes: Math.max(1, Math.ceil(form.waitSeconds / 60)),
         p_instructions: form.instructions,
         p_channel_id: form.channelId,
         p_channel_secret: form.channelSecret,
@@ -139,16 +140,33 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
         p_store_id: storeId,
         p_enabled: form.enabled,
         p_auto_reply: on,
-        p_wait_minutes: Number(form.waitMinutes) || 5,
+        p_wait_minutes: Math.max(1, Math.ceil(form.waitSeconds / 60)),
         p_instructions: form.instructions,
         p_channel_id: form.channelId,
         p_channel_secret: "",
       });
       if (error) throw new Error(error.message);
-      toast.success(on ? `AI受付をオンにしました（${Number(form.waitMinutes) || 5}分返事が無ければAIが返します）` : "AI受付をオフにしました");
+      toast.success(on ? `AI受付をオンにしました（${waitLabel(form.waitSeconds)}返事が無ければAIが返します）` : "AI受付をオフにしました");
       onSaved();
     } catch (err) {
       setForm((prev) => ({ ...prev, autoReply: !on }));
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const changeWait = async (seconds: number) => {
+    const before = form.waitSeconds;
+    setForm((prev) => ({ ...prev, waitSeconds: seconds }));
+    setBusy("save");
+    try {
+      const { error } = await rpc("set_line_auto_reply_wait", { p_store_id: storeId, p_seconds: seconds });
+      if (error) throw new Error(error.message);
+      toast.success(`待つ時間を${waitLabel(seconds)}にしました`);
+      onSaved();
+    } catch (err) {
+      setForm((prev) => ({ ...prev, waitSeconds: before }));
       toast.error(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(null);
@@ -212,9 +230,20 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
               </span>
               <Switch checked={form.autoReply} disabled={busy !== null || !settings?.configured} onCheckedChange={(on) => void toggleAutoReply(on)} />
             </label>
-            <div className="flex items-center gap-2">
-              <Input className="w-20" type="number" min={1} max={60} value={form.waitMinutes} onChange={(e) => setForm({ ...form, waitMinutes: e.target.value })} />
-              <span>分たってもスタッフが返事（または「対応済み」）しなければ、AIが受付として返事をする</span>
+            <div className="space-y-1">
+              <Label>AIが返事をするまで待つ時間</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {(AUTO_REPLY_WAIT_CHOICES.includes(form.waitSeconds as (typeof AUTO_REPLY_WAIT_CHOICES)[number])
+                  ? AUTO_REPLY_WAIT_CHOICES : [...AUTO_REPLY_WAIT_CHOICES, form.waitSeconds].sort((a, b) => a - b)).map((sec) => (
+                  <Button key={sec} type="button" size="sm" variant={form.waitSeconds === sec ? "default" : "outline"}
+                    disabled={busy !== null || !settings?.configured} onClick={() => void changeWait(sec)}>
+                    {waitLabel(sec)}
+                  </Button>
+                ))}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                この時間スタッフが返事（または「対応済み」）しなければ、AIが受付として返事をします。見回りは10秒ごとなので、お客様に届くのはおよそ{waitLabel(form.waitSeconds + 10)}後です。押した時点で保存します。
+              </p>
             </div>
             <div className="space-y-1">
               <Label>AIへの追加の指示（任意）</Label>

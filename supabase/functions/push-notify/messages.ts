@@ -291,10 +291,12 @@ export function estamaLoginMessage(alert: { kind: string; message: string | null
   };
 }
 
-export function lineInboxMessage(input: { threadId: string; displayName: string | null; text: string; autoMinutes: number | null }): PushMessage {
+export function lineInboxMessage(input: { threadId: string; displayName: string | null; text: string; autoSeconds: number | null }): PushMessage {
+  const s = input.autoSeconds ? Math.round(input.autoSeconds) : 0;
+  const wait = s < 60 ? `${s}秒` : s % 60 === 0 ? `${s / 60}分` : `${Math.floor(s / 60)}分${s % 60}秒`;
   return {
     title: `💬 LINE：${input.displayName ? `${input.displayName}様` : "お客様"}`,
-    body: clip(`${input.text || "（メッセージ）"}${input.autoMinutes ? `　※${input.autoMinutes}分返事が無ければ自動で一次対応します` : ""}`, 120),
+    body: clip(`${input.text || "（メッセージ）"}${s ? `　※${wait}返事が無ければAIが受付します` : ""}`, 120),
     url: `/line-inbox?thread=${input.threadId}`,
     tag: `line-${input.threadId}`,
   };

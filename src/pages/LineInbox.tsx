@@ -26,6 +26,7 @@ import {
   INTENT_LABEL,
   needsStaff,
   waitingInfo,
+  waitLabel,
   type LineMessage,
   type LineThread,
 } from "@/lib/lineInbox";
@@ -174,7 +175,8 @@ export default function LineInbox() {
 
   const sorted = useMemo(() => filterLineThreads(threads, query, pendingOnly), [threads, query, pendingOnly]);
   const current = threads.find((t) => t.id === selected && t.store_id === storeId) ?? null;
-  const autoMinutes = settings?.enabled && settings.autoReply ? settings.waitMinutes : null;
+  const autoSeconds = settings?.enabled && settings.autoReply ? settings.waitSeconds ?? settings.waitMinutes * 60 : null;
+  const autoMinutes = autoSeconds == null ? null : Math.max(1, Math.ceil(autoSeconds / 60));
   const waitingCount = threads.filter((t) => t.status === "waiting" || t.status === "failed").length;
 
   const invokeReply = async (body: Record<string, unknown>) => {
@@ -275,7 +277,7 @@ export default function LineInbox() {
               </div>
               <p className="text-[11px] text-muted-foreground">
                 {settings && !settings.enabled ? "受信保存はオフです。設定から有効にしてください。"
-                  : autoMinutes ? `${autoMinutes}分後に自動で一次対応します。ここから返信すると対応済みになります。`
+                  : autoSeconds ? `${waitLabel(autoSeconds)}返事が無ければAIが受付として返事をします。ここから返信すると対応済みになります。`
                   : "公式LINEの会話をここで確認・返信できます。"}
               </p>
               <div className="relative"><Search size={14} className="absolute left-2.5 top-2.5 text-muted-foreground" />
