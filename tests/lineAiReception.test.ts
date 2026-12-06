@@ -137,3 +137,53 @@ test("1問1投：質問は1回に1つ。足りない項目は日時から1つず
   assert.match(nextReservationQuestion(["お名前", "携帯電話番号"]), /お名前/);
   assert.doesNotMatch(nextReservationQuestion(["お名前", "携帯電話番号"]), /携帯/);
 });
+
+test("変更・キャンセル・求人：AIの返事から依頼を読み、足りない項目は1つずつ聞く", async () => {
+  const m = await import("../supabase/functions/_shared/lineAiReception.ts");
+  const r = m.parseReceptionResult('{"reply":"承知しました","intent":"cancel","handoff":false,"request":{"kind":"cancel","phone":"090-1111-2222","reservation_date":"2026-12-07"},"request_ready":true}');
+  assert.ok(r?.request);
+  assert.equal(r.request.kind, "cancel");
+  assert.equal(r.requestReady, true);
+  assert.equal(m.parseReceptionResult('{"reply":"x","request":{"kind":"unknown"},"request_ready":true}')?.requestReady, false);
+
+  const cancel = m.normalizeRequest(r.request, "2026-12-07");
+  assert.equal(cancel.ok, true);
+  if (cancel.ok) {
+    assert.equal(cancel.value.phone, "09011112222");
+    const reply = m.requestAcceptedReply(cancel.value, "2026-12-07");
+    assert.match(reply, /キャンセルのご依頼を承りました/);
+    assert.match(reply, /当日のキャンセルは、ご予約料金の全額/);
+    assert.doesNotMatch(m.requestAcceptedReply(cancel.value, "2026-12-06"), /全額/);
+    assert.match(m.requestSummary(cancel.value, 1), /予約1件が見つかりました/);
+    const owner = m.ownerRequestText({ accountLabel: "メイン", value: cancel.value, matchCount: 1, match: { date: "2026-12-07", time: "25:00", cast: "テスト花子", customer: "山田" }, threadId: "t1", siteUrl: "https://example.jp" });
+    assert.match(owner, /キャンセルの依頼/);
+    assert.match(owner, /\*\*\*-2222/);
+    assert.doesNotMatch(owner, /09011112222/);
+  }
+
+  const change = m.normalizeRequest({ kind: "change", phone: "09011112222", reservationDate: "2026-12-07", newDate: "2026-12-08", newTime: "25:30", name: null, age: null, experience: null, workStyle: null, preferredDate: null, note: null }, "2026-12-07");
+  assert.equal(change.ok, true);
+  if (change.ok) assert.match(m.requestAcceptedReply(change.value, "2026-12-07"), /12\/8\(火\) 25:30〜/);
+  const changeMissing = m.normalizeRequest({ kind: "change", phone: "09011112222", reservationDate: "2026-12-07", newDate: null, newTime: null, name: null, age: null, experience: null, workStyle: null, preferredDate: null, note: null }, "2026-12-07");
+  assert.equal(changeMissing.ok, false);
+  if (!changeMissing.ok) assert.match(m.nextRequestQuestion(changeMissing.kind, changeMissing.missing), /新しい日にちと開始時刻/);
+  const noPhone = m.normalizeRequest({ kind: "cancel", phone: null, reservationDate: null, newDate: null, newTime: null, name: null, age: null, experience: null, workStyle: null, preferredDate: null, note: null }, "2026-12-07");
+  if (!noPhone.ok) assert.match(m.nextRequestQuestion(noPhone.kind, noPhone.missing), /携帯電話番号/);
+
+  const recruit = m.normalizeRequest({ kind: "recruit", phone: "08012345678", reservationDate: null, newDate: null, newTime: null, name: "あい", age: 22, experience: "なし", workStyle: "在籍", preferredDate: "来週", note: null }, "2026-12-07");
+  assert.equal(recruit.ok, true);
+  if (recruit.ok) {
+    assert.match(m.requestAcceptedReply(recruit.value, "2026-12-07"), /面接のご案内/);
+    assert.match(m.requestSummary(recruit.value, 0), /あいさん 22歳/);
+  }
+  const young = m.normalizeRequest({ kind: "recruit", phone: null, reservationDate: null, newDate: null, newTime: null, name: "あい", age: 17, experience: null, workStyle: null, preferredDate: null, note: null }, "2026-12-07");
+  assert.ok(young.ok && young.value.underage);
+  const recruitMissing = m.normalizeRequest({ kind: "recruit", phone: null, reservationDate: null, newDate: null, newTime: null, name: "あい", age: 22, experience: null, workStyle: null, preferredDate: null, note: null }, "2026-12-07");
+  if (!recruitMissing.ok) assert.match(m.nextRequestQuestion("recruit", recruitMissing.missing), /ご経験/);
+
+  assert.equal(m.guardReply("ご予約をキャンセルいたしました", false), m.SAFE_REQUEST_REPLY);
+  assert.equal(m.guardReply("変更しました！", false), m.SAFE_REQUEST_REPLY);
+  const { system } = m.buildReceptionPrompt(facts, []);
+  assert.match(system, /キャンセルしました」「変更しました」とは絶対に言わない/);
+  assert.match(system, /18歳未満/);
+});

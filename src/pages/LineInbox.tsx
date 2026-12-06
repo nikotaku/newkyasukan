@@ -31,6 +31,7 @@ import {
   type LineThread,
 } from "@/lib/lineInbox";
 import { LINE_AI_RECEPTION_ENABLED } from "@/lib/aiFeatures";
+import { LineAiRequestCards } from "@/components/line/LineAiRequestCards";
 
 // LINE対応：お客様用の公式LINEに届いたメッセージを見て、ここから返信するか「対応済み」にする。
 // LINE公式アカウントのアプリで返信したことはシステムから分からないので、そちらで返したら「対応済み」を押す。
@@ -368,6 +369,8 @@ export default function LineInbox() {
                     </Button>
                   )}
                 </div>
+
+                {storeId && <LineAiRequestCards storeId={storeId} threadId={current.id} refreshKey={messages.length} />}
 
                 <div className="flex-1 overflow-y-auto p-3 space-y-2 bg-[#8cabd9]/15">
                   {hasOlder && <div className="text-center"><Button size="sm" variant="secondary" disabled={messageLoading} onClick={async () => {

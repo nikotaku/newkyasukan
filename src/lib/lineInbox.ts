@@ -51,6 +51,35 @@ export const INTENT_LABEL: Record<string, string> = {
   faq: "質問", reservation: "予約", change: "予約の変更", cancel: "キャンセル", recruit: "求人", complaint: "クレーム", other: "その他", none: "",
 };
 
+/** AI受付が聞き取った依頼（line_ai_requests）。AIは予約を変えないので、スタッフが予約表で対応する */
+export type LineAiRequestKind = "cancel" | "change" | "recruit";
+export interface LineAiRequest {
+  id: string;
+  kind: LineAiRequestKind;
+  status: "new" | "done" | "rejected";
+  customer_phone: string | null;
+  reservation_date: string | null;
+  new_label: string | null;
+  matches: Array<{ id: string; date: string; time: string; cast: string | null; customer: string | null; course: string | null }>;
+  applicant: { name?: string; age?: number; experience?: string; workStyle?: string; preferredDate?: string | null } | null;
+  note: string | null;
+  created_at: string;
+  handled_at: string | null;
+}
+
+export const AI_REQUEST_KIND_LABEL: Record<LineAiRequestKind, string> = {
+  cancel: "🗑 キャンセルの依頼",
+  change: "🔁 予約変更の依頼",
+  recruit: "🌸 求人の応募",
+};
+
+/** 2026-12-07 → 12/7(月) */
+export function aiRequestDayLabel(date: string) {
+  const [y, m, d] = date.split("-").map(Number);
+  if (!y || !m || !d) return date;
+  return `${m}/${d}(${"日月火水木金土"[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
+}
+
 export const STATUS_LABEL: Record<LineThreadStatus, { label: string; className: string }> = {
   waiting: { label: "返事待ち", className: "bg-rose-500 text-white" },
   replying: { label: "自動応答中", className: "bg-sky-500 text-white" },
