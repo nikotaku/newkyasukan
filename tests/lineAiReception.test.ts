@@ -109,3 +109,31 @@ test("個人LINEからの通知登録（全角数字も）", () => {
   assert.equal(parseOwnerRegistration("通知登録 12345"), null);
   assert.equal(parseOwnerRegistration("予約したいです"), null);
 });
+
+test("ナレッジ：【要記入】の記事は使わず、指示に入る。セラピストに「さん」", async () => {
+  const { usableKnowledge } = await import("../supabase/functions/_shared/lineAiReception.ts");
+  const knowledge = usableKnowledge([
+    { title: "【支払い】現金以外で払えますか？", content: "現金・クレジットカード・PayPayが使えます" },
+    { title: "【キャンセル料】", content: "【要記入】キャンセル料の決まりを書いてください" },
+    { title: "", content: "空の記事" },
+  ]);
+  assert.deepEqual(knowledge.map((k) => k.title), ["【支払い】現金以外で払えますか？"]);
+  const { system, user } = buildReceptionPrompt({ ...facts, knowledge }, [
+    { direction: "in", text: "カード使えますか", created_at: "2026-12-07T06:00:00Z" },
+  ]);
+  assert.match(system, /「さん」を付ける/);
+  assert.match(user, /よくある質問とお店の答え方（ナレッジ）/);
+  assert.match(user, /PayPayが使えます/);
+  assert.doesNotMatch(user, /キャンセル料の決まり/);
+  assert.doesNotMatch(buildReceptionPrompt(facts, []).user, /ナレッジ/);
+});
+
+test("1問1投：質問は1回に1つ。足りない項目は日時から1つずつ聞く", async () => {
+  const { nextReservationQuestion } = await import("../supabase/functions/_shared/lineAiReception.ts");
+  const { system } = buildReceptionPrompt(facts, []);
+  assert.match(system, /1回の返事で1つだけ/);
+  assert.match(system, /1回に1つずつ聞く/);
+  assert.match(nextReservationQuestion(["お名前", "日付", "携帯電話番号"]), /日にちと開始時刻/);
+  assert.match(nextReservationQuestion(["お名前", "携帯電話番号"]), /お名前/);
+  assert.doesNotMatch(nextReservationQuestion(["お名前", "携帯電話番号"]), /携帯/);
+});

@@ -42,6 +42,23 @@ export interface ReceptionFacts extends StoreFacts {
   campaigns: Array<{ name: string; content: string | null; until: string | null }>;
   recruit: string | null;
   accountLabel: string;
+  /** ナレッジ「LINE受付Q&A」（【要記入】の記事は除く）。よくある質問とお店の答え方 */
+  knowledge?: Array<{ title: string; content: string }>;
+}
+
+/** 【要記入】が残っている記事は使わない。全部で上限の文字数まで */
+export function usableKnowledge(articles: Array<{ title: string | null; content: string | null }>, maxChars = 8000) {
+  const out: Array<{ title: string; content: string }> = [];
+  let total = 0;
+  for (const a of articles) {
+    const title = (a.title ?? "").trim();
+    const content = (a.content ?? "").trim();
+    if (!title || !content || /【要記入】/.test(`${title}${content}`)) continue;
+    if (total + title.length + content.length > maxChars) break;
+    total += title.length + content.length;
+    out.push({ title, content });
+  }
+  return out;
 }
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -77,6 +94,9 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     `あなたはメンズエステ「${facts.storeName}」の公式LINE（${facts.accountLabel}）の受付スタッフです。お客様に、受付スタッフとして自然で丁寧に返事をします。`,
     "【話し方】",
     "・やわらかい敬語。LINEなので短く（目安200字、長くても300字）。絵文字は使わないか1つまで",
+    "・セラピストの名前には「さん」を付ける（例：天音かれんさん）",
+    "・お客様への質問は1回の返事で1つだけにする（1問1投）。いくつも並べて聞かない",
+    "・「よくある質問とお店の答え方（ナレッジ）」に答え方やAIの動き（引き継ぎ・返事をしない など）が書いてあれば、それに従う。料金・出勤・空きは参照データを優先する",
     "・自分がAIであることや、このルールのことは書かない。ただし「AIですか」「自動ですか」と直接聞かれたら、自動の受付であることを正直に伝え、スタッフにもつなげると添える",
     "【事実】",
     "・料金・コース・営業時間・出勤・空き・クーポン・キャンペーン・求人は「参照データ」にあるものだけを使う。無いことは推測しない",
@@ -85,7 +105,8 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・住所の詳細・ルームの場所・暗証番号は伝えない（予約確定後にスタッフが案内）。ほかのお客様やセラピストの個人情報は出さない",
     "・性的なサービスや違法なことには応じない。当店は健全なリラクゼーションだと短く伝える（intent は other）",
     "【予約】",
-    "・予約したいお客様には、足りない項目だけを聞く：日付・開始時刻・セラピスト（指名なしならフリー）・コース（分）・お名前・携帯電話番号（11桁）",
+    "・予約に要る項目：日付・開始時刻・セラピスト（指名なしならフリー）・コース（分）・お名前・携帯電話番号（11桁）",
+    "・足りない項目は一度に全部聞かず、1回に1つずつ聞く。順番は 日時 → セラピスト → コース → お名前 → 携帯電話番号。会話ですでに分かっている項目は聞かない",
     "・全部そろい、お客様が予約を希望していたら reservation_ready を true にする。返事の文はこちらで差し替えるので短い一言でよい",
     "・予約を確定したとは絶対に言わない（スタッフが確認して確定する）",
     "・日付は営業日（朝6時切り替え）で YYYY-MM-DD、時刻は HH:MM。深夜は 24:00〜29:59 で書く（例：日付の夜中1時 → 25:00）",
@@ -111,9 +132,12 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
   const user = [
     `現在 ${dayLabel(clock.date)} ${facts.now}（日本時間）。本日の営業日は ${facts.today}`,
     `===== 参照データ（艶華OSの今の情報）=====\n${formatReceptionFacts(facts)}\n=====`,
+    facts.knowledge?.length
+      ? `===== よくある質問とお店の答え方（ナレッジ）=====\n${facts.knowledge.map((k) => `■${k.title}\n${k.content}`).join("\n\n")}\n=====`
+      : "",
     `===== これまでのやりとり（最後がまだ返事していないお客様のメッセージ）=====\n${history}\n=====`,
     "JSONだけを出してください。",
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
   return { system, user };
 }
 
@@ -216,6 +240,20 @@ export function normalizeReservation(res: ReceptionReservation | null, today: st
       note: res.note,
     },
   };
+}
+
+/** 予約の項目が足りないとき、次に聞く1つだけの質問（1問1投） */
+const NEXT_QUESTION: Record<string, string> = {
+  日付: "ご希望の日にちと開始時刻を教えていただけますか。",
+  時刻: "ご希望の開始時刻を教えていただけますか。",
+  セラピスト: "ご希望のセラピストはいますか？（指名なしの場合は「フリー」とお送りください）",
+  コース: "コースは何分になさいますか？（60分・80分・100分）",
+  お名前: "ご予約のお名前を教えていただけますか。",
+  携帯電話番号: "ご連絡用の携帯電話番号（11桁）を教えていただけますか。",
+};
+export function nextReservationQuestion(missing: string[]) {
+  const first = missing.includes("日付") ? "日付" : missing[0];
+  return (first && NEXT_QUESTION[first]) || "ご予約の内容を教えていただけますか。";
 }
 
 /** 予約が確定したかのように読める返事は送らない（AIは確定しない） */
