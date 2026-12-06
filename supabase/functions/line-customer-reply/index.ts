@@ -104,7 +104,7 @@ async function loadFacts(storeId: string, instructions: string | null, accountLa
       .in("shift_date", [clock.businessDate, clock.tomorrow]),
     sb.rpc("line_ai_availability", { p_store_id: storeId }),
     sb.from("discounts").select("name,discount_value,min_advance_days").eq("store_id", storeId).eq("is_active", true).eq("public_booking_enabled", true).order("display_order"),
-    sb.from("campaigns").select("name,content,start_date,end_date,archived_at").eq("store_id", storeId).is("archived_at", null),
+    sb.from("campaigns").select("name,details,start_date,end_date,archived_at").eq("store_id", storeId).is("archived_at", null),
     sb.from("pr_desk_settings").select("job_text").eq("store_id", storeId).maybeSingle(),
   ]);
   const settings = (store?.settings ?? {}) as { public_url?: string };
@@ -131,9 +131,9 @@ async function loadFacts(storeId: string, instructions: string | null, accountLa
     availability: Array.isArray(availability) ? availability as ReceptionFacts["availability"] : [],
     coupons: ((discounts ?? []) as Array<{ name: string; discount_value: number | null; min_advance_days: number | null }>)
       .map((d) => ({ name: d.name, amount: Number(d.discount_value ?? 0), advanceDays: Number(d.min_advance_days ?? 0) })),
-    campaigns: ((campaigns ?? []) as Array<{ name: string; content: string | null; start_date: string | null; end_date: string | null }>)
+    campaigns: ((campaigns ?? []) as Array<{ name: string; details: string | null; start_date: string | null; end_date: string | null }>)
       .filter((c) => (!c.start_date || c.start_date <= today) && (!c.end_date || c.end_date >= today))
-      .map((c) => ({ name: c.name, content: c.content, until: c.end_date })),
+      .map((c) => ({ name: c.name, content: c.details, until: c.end_date })),
     recruit: (pr?.job_text as string | null | undefined)?.trim() || null,
     accountLabel,
   };
