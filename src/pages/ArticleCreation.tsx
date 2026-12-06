@@ -262,7 +262,11 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error || "エステ魂への投稿に失敗しました");
-      toast.success(result.skipped ? "エステ魂には投稿済みです" : "エステ魂のニュースにも投稿しました");
+      toast.success(result.skipped
+        ? "エステ魂には投稿済みです"
+        : result.queued
+          ? "エステ魂のニュースへの投稿を受け付けました（数分で反映します）"
+          : "エステ魂のニュースにも投稿しました");
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : "エステ魂への投稿に失敗しました";

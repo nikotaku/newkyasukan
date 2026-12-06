@@ -75,6 +75,19 @@ export async function publishStoreNews(
     }
 
     service = getAdminClient();
+    // Browserbase をやめた店舗（GitHub Actions の直接実行）は作業に積むだけ。1〜3分ほどでランナーが投稿する
+    const { data: runner } = await service.from("automation_runner_settings").select("tasks_enabled").eq("store_id", storeId).maybeSingle();
+    if (runner?.tasks_enabled) {
+      if (article.estama_status !== "pending") {
+        await service.from("hp_articles").update({ estama_status: "pending", estama_error: null }).eq("id", article.id).eq("estama_status", article.estama_status || "pending");
+      }
+      const { data: jobId, error: queueError } = await service.rpc("enqueue_estama_job", {
+        p_store_id: storeId, p_job_type: "estama_task", p_cast_id: null, p_shift_id: null,
+        p_dedupe_key: `estama:task:store-news:${article.id}`, p_payload: { mode: "store-news", articleId: article.id },
+      });
+      if (queueError) throw queueError;
+      return { statusCode: 202, body: { status: "queued", queued: true, jobId } };
+    }
     const { data: locked, error: lockError } = await service
       .from("hp_articles")
       .update({
@@ -156,6 +169,13 @@ const inQuietWindow = () => {
   return minute >= 27 && minute <= 42;
 };
 
+// GitHub Actions の直接実行の店舗の作業はランナーが拾う（1〜3分）。Browserbase の作業だけここで実行する
+async function processJobNow(admin: Awaited<ReturnType<typeof authenticateUser>>["admin"], jobId: string) {
+  const { data: job } = await admin.from("automation_jobs").select("runner").eq("id", jobId).maybeSingle();
+  if (job?.runner === "github_actions") return { queued: true, runner: "github_actions", results: [] };
+  return { results: await processAvailableJobs(admin, { jobId, limit: 1 }) };
+}
+
 // 関数の時間切れなどで「実行中」のまま止まったプロフィール同期を、もう一度実行できるように戻す
 async function requeueStaleProfileJobs(admin: Awaited<ReturnType<typeof authenticateUser>>["admin"], storeId: string) {
   const { error } = await admin.from("automation_jobs").update({
@@ -167,6 +187,7 @@ async function requeueStaleProfileJobs(admin: Awaited<ReturnType<typeof authenti
     .eq("store_id", storeId)
     .eq("provider", "estama")
     .eq("job_type", "estama_register_cast")
+    .eq("runner", "browserbase")
     .eq("status", "running")
     .lt("started_at", new Date(Date.now() - 7 * 60_000).toISOString());
   if (error) console.warn(JSON.stringify({ event: "estama_requeue_stale_failed", error: error.message }));
@@ -266,8 +287,7 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
         res.status(202).json({ jobId, queued: true, results: [] });
         return;
       }
-      const results = await processAvailableJobs(admin, { jobId, limit: 1 });
-      res.status(200).json({ results });
+      res.status(200).json(await processJobNow(admin, jobId));
       return;
     }
     if (action === "soul-setup") {
@@ -299,8 +319,7 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
         res.status(202).json({ jobId, queued: true, results: [] });
         return;
       }
-      const results = await processAvailableJobs(admin, { jobId, limit: 1 });
-      res.status(200).json({ jobId, results });
+      res.status(200).json({ jobId, ...await processJobNow(admin, jobId) });
       return;
     }
     if (action === "run-profile-sync") {
@@ -342,8 +361,7 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
         res.status(202).json({ jobId, queued: true, results: [] });
         return;
       }
-      const results = await processAvailableJobs(admin, { jobId, limit: 1 });
-      res.status(200).json({ results });
+      res.status(200).json(await processJobNow(admin, jobId));
       return;
     }
     if (action === "run-queued") {
@@ -360,6 +378,7 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
           .eq("store_id", storeId)
           .eq("provider", "estama")
           .eq("job_type", "estama_register_cast")
+          .eq("runner", "browserbase")
           .eq("status", "running")
           .limit(1)
           .maybeSingle();

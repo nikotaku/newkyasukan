@@ -21,6 +21,7 @@ import {
   findEstamaCastIdByName,
   isPendingStageName,
   normalizeEstamaName,
+  type EstamaSyncFields,
   type PageLink,
 } from "./estama-cast-editor.js";
 import {
@@ -251,12 +252,28 @@ export async function assertStoreManager(admin: AdminClient, userId: string, sto
   }
 }
 
+/**
+ * GitHub Actions の直接実行（scripts/estama-direct-runner.ts）では Browserbase を使わず、その場の Chromium で動かす。
+ * ランナーが店舗の管理画面にログイン済みのブラウザを渡すと、createBrowserSession / connectSession はそこに新しいタブを開き、
+ * disconnect はそのタブを閉じるだけになる（スカウト・カバー画像・連絡先・セラピストアピールの処理はそのまま使える）。
+ */
+type LocalEstamaBrowser = { openPage(): Promise<{ page: Page; close(): Promise<void> }> };
+let localEstamaBrowser: LocalEstamaBrowser | null = null;
+const LOCAL_SESSION_PREFIX = "local:";
+export function useLocalEstamaBrowser(provider: LocalEstamaBrowser | null) {
+  localEstamaBrowser = provider;
+}
+
 export async function createBrowserSession(
   contextId: string | null,
   keepAlive = false,
   metadata: Json = {},
   options: { solveCaptchas?: boolean; allowedDomains?: string[]; proxyCountry?: string; integration?: string } = {},
 ) {
+  if (localEstamaBrowser) {
+    const id = `${LOCAL_SESSION_PREFIX}${randomUUID()}`;
+    return { bb: null as unknown as Browserbase, session: { id, connectUrl: id } as Browserbase.SessionCreateResponse };
+  }
   const bb = getBrowserbase();
   const session = await bb.sessions.create({
     projectId: projectId(),
@@ -277,6 +294,15 @@ export async function createBrowserSession(
 }
 
 export async function connectSession(connectUrl: string) {
+  if (connectUrl.startsWith(LOCAL_SESSION_PREFIX)) {
+    if (!localEstamaBrowser) throw new Error("ブラウザを開けませんでした");
+    const opened = await localEstamaBrowser.openPage();
+    opened.page.setDefaultTimeout(15_000);
+    opened.page.setDefaultNavigationTimeout(30_000);
+    // 呼び出し側は disconnect(browser) で閉じる。その場のブラウザではタブを閉じるだけにする
+    const browser = { close: () => opened.close() } as unknown as Browser;
+    return { browser, page: opened.page };
+  }
   const browser = await chromium.connectOverCDP(connectUrl);
   const context = browser.contexts()[0] || await browser.newContext();
   const pages = context.pages();
@@ -291,6 +317,7 @@ export async function disconnect(browser: Browser) {
 }
 
 export async function releaseSession(bb: Browserbase, sessionId: string) {
+  if (sessionId.startsWith(LOCAL_SESSION_PREFIX)) return;
   try { await bb.sessions.update(sessionId, { status: "REQUEST_RELEASE", projectId: projectId() }); } catch { /* 自動失効に任せる */ }
 }
 
@@ -946,53 +973,137 @@ export async function showEstamaCast(page: Page, externalId: string, shopId: str
   return { shown: true };
 }
 
-async function showCastJob(admin: AdminClient, page: Page, job: AutomationJob): Promise<Json> {
-  if (!job.cast_id) throw new Error("表示に戻すセラピストがありません");
-  const { data: external } = await admin.from("external_cast_profiles").select("id, external_cast_id")
-    .eq("cast_id", job.cast_id).eq("provider", "estama").maybeSingle();
-  const externalId = (external as { external_cast_id?: string | null } | null)?.external_cast_id;
-  if (!externalId) return { skipped: true, reason: "not_listed_on_estama" };
-  const { data: connectionRow } = await admin.from("automation_connections").select("shop_id")
-    .eq("store_id", job.store_id).eq("provider", "estama").maybeSingle();
-  const result = await showEstamaCast(page, externalId, (connectionRow as { shop_id?: string | null } | null)?.shop_id);
-  await admin.from("casts").update({ estama_listed: true }).eq("id", job.cast_id);
-  // 非表示の間に変わった名前・写真などを、続けてプロフィール同期で送る
-  await admin.rpc("enqueue_estama_job", {
-    p_store_id: job.store_id, p_job_type: "estama_register_cast", p_cast_id: job.cast_id, p_shift_id: null,
-    p_dedupe_key: `estama:cast:${job.cast_id}`, p_payload: { source: "cast_returned" },
-  });
-  return { ...result, externalId, action: "show" } as Json;
-}
+/*
+ * プロフィール同期（登録・更新・非表示・表示・魂セラピストの初回登録）。
+ * DBの準備（prepareProfileJob）→ 画面の操作（runProfileJobOnPage）→ DBへの記録（finishProfileJob）に分けてある。
+ * Browserbase の作業（processAvailableJobs）はこの3つを続けて呼ぶ。GitHub Actions の直接実行は、準備と記録を
+ * Vercel の受け口（管理鍵あり）が行い、画面の操作だけをランナーで行う（ランナーに管理鍵を渡さない）。
+ */
+type EstamaCastPayload = ReturnType<typeof castToEstama>;
+type SoulOutcome = { status: string; loginUrl?: string | null; error?: string };
+type CastVisibilityPlan = { castId: string; externalId: string; externalRowId: string; shopId: string | null };
 
-async function hideCastJob(admin: AdminClient, page: Page, job: AutomationJob): Promise<Json> {
-  if (!job.cast_id) throw new Error("非表示にするセラピストがありません");
-  const { data: external } = await admin.from("external_cast_profiles").select("id, external_cast_id")
-    .eq("cast_id", job.cast_id).eq("provider", "estama").maybeSingle();
-  const externalId = (external as { external_cast_id?: string | null } | null)?.external_cast_id;
-  if (!externalId) return { skipped: true, reason: "not_listed_on_estama" };
-  const { data: connectionRow } = await admin.from("automation_connections").select("shop_id")
-    .eq("store_id", job.store_id).eq("provider", "estama").maybeSingle();
-  const result = await hideEstamaCast(page, externalId, (connectionRow as { shop_id?: string | null } | null)?.shop_id);
-  await admin.from("casts").update({ estama_listed: false }).eq("id", job.cast_id);
-  await admin.from("external_cast_profiles").update({ last_error: null }).eq("id", (external as { id: string }).id);
-  return { ...result, externalId, action: "hide" } as Json;
-}
+export type ProfileJobPlan =
+  | { kind: "done"; result: Json }
+  | ({ kind: "hide" } & CastVisibilityPlan)
+  | ({ kind: "show" } & CastVisibilityPlan)
+  | { kind: "open"; url: string; result: Json }
+  | {
+    kind: "soul";
+    /** unchanged: プロフィールは変わっていないので魂セラピストの初回登録だけ／only: 初回登録だけの作業（ボタン） */
+    variant: "unchanged" | "only";
+    castId: string;
+    castName: string;
+    identity: SoulCastIdentity;
+    soulLogin: SoulCredentials;
+    soulCreated: boolean;
+    currentSoulLoginUrl: string | null;
+    currentSoulEmail: string | null;
+    externalId: string | null;
+    publicUrl: string | null;
+  }
+  | {
+    kind: "register";
+    castId: string;
+    data: EstamaCastPayload;
+    names: string[];
+    externalId: string | null;
+    savedEditUrl: string | null;
+    stageNamePending: boolean;
+    syncFields: EstamaSyncFields;
+    shopId: string | null;
+    castProfileUrl: string | null;
+    currentPublicUrl: string | null;
+    currentExternalId: string | null;
+    currentRemoteName: string | null;
+    currentProfileHash: string | null;
+    currentPhotoHash: string | null;
+    currentSoulLoginUrl: string | null;
+    currentSoulEmail: string | null;
+    profileHash: string;
+    photoHash: string;
+    previousPhotoCount: number;
+    shouldSyncPhotos: boolean;
+    soulLogin: SoulCredentials | null;
+    soulProblem: string | null;
+  };
 
-async function registerCast(
+export type ProfilePageOutcome =
+  | { kind: "hide"; result: { hidden: boolean; already?: boolean } }
+  | { kind: "show"; result: { shown: boolean; already?: boolean } }
+  | { kind: "open" }
+  | { kind: "soul"; soul: SoulOutcome }
+  | {
+    kind: "register";
+    externalId: string | null;
+    isExisting: boolean;
+    linkedByName: boolean;
+    savedEditUrl: string;
+    publicUrl: string | null;
+    missingSnsFields: string[];
+    uploadedPhotos: number;
+    photoRemoval: { requested: number; marked: number };
+    saveTrace: string;
+    savedSns: { blog: string | null; twitter: string | null; instagram: string | null };
+    soul: SoulOutcome | null;
+  };
+
+/** 画面の操作をしない作業（変更なし・対象外）は kind = done。準備で DB を書き換えるのは「同期中」の印と魂セラピストのログイン情報だけ */
+export async function prepareProfileJob(
   admin: AdminClient,
-  page: Page,
-  job: AutomationJob,
-  connection: Connection | null,
-) {
-  if (!job.cast_id) throw new Error("登録対象のセラピストがありません");
+  job: Pick<AutomationJob, "store_id" | "cast_id" | "payload">,
+  connection: Pick<Connection, "shop_id"> | null,
+): Promise<ProfileJobPlan> {
+  const action = job.payload?.action;
+  if (!job.cast_id) throw new Error(action === "hide" ? "非表示にするセラピストがありません" : action === "show" ? "表示に戻すセラピストがありません" : "登録対象のセラピストがありません");
+  const castId = job.cast_id;
+  if (action === "hide" || action === "show") {
+    const { data: external } = await admin.from("external_cast_profiles").select("id, external_cast_id")
+      .eq("cast_id", castId).eq("provider", "estama").maybeSingle();
+    const row = external as { id: string; external_cast_id?: string | null } | null;
+    if (!row?.external_cast_id) return { kind: "done", result: { skipped: true, reason: "not_listed_on_estama" } };
+    const target: CastVisibilityPlan = { castId, externalId: row.external_cast_id, externalRowId: row.id, shopId: connection?.shop_id ?? null };
+    return action === "hide" ? { kind: "hide", ...target } : { kind: "show", ...target };
+  }
+  // 退店した人（在籍していない人）には送らない
+  const { data: activeCast, error: activeCastError } = await admin.from("casts").select("id")
+    .eq("id", castId).eq("store_id", job.store_id).eq("is_active", true).maybeSingle();
+  if (activeCastError) throw activeCastError;
+  if (!activeCast) return { kind: "done", result: { skipped: true, reason: "cast_archived" } };
+
+  if (action === "soul") {
+    // 魂セラピストの初回登録だけの作業（管理画面のボタン）。エステ魂へのプロフィール送信はしない
+    const [{ data: cast }, { data: current }] = await Promise.all([
+      admin.from("casts").select("id,name").eq("id", castId).eq("store_id", job.store_id).maybeSingle(),
+      admin.from("external_cast_profiles").select("soul_status,soul_account_email,soul_login_url,external_cast_id,remote_name")
+        .eq("cast_id", castId).eq("provider", "estama").maybeSingle(),
+    ]);
+    if (!cast) throw new Error("セラピストが見つかりません");
+    if (!current) throw new Error("先にエステ魂へ登録してください");
+    if (current.soul_status === "configured") return { kind: "done", result: { soul: { status: "configured", skipped: true } } };
+    const plan = await planSoulAccount(admin, job.store_id, castId);
+    if (!plan.login) {
+      const reason = plan.reason || "魂セラピストのログイン情報を用意できませんでした";
+      await recordSoulProblem(admin, castId, reason);
+      throw new Error(reason);
+    }
+    return {
+      kind: "soul", variant: "only", castId, castName: cast.name,
+      identity: { externalId: current.external_cast_id, remoteName: current.remote_name },
+      soulLogin: toSoulCredentials(plan.login), soulCreated: plan.created,
+      currentSoulLoginUrl: current.soul_login_url || null, currentSoulEmail: current.soul_account_email || null,
+      externalId: current.external_cast_id || null, publicUrl: null,
+    };
+  }
+
   const { data: cast, error: castError } = await admin.from("casts")
     .select(ESTAMA_CAST_COLUMNS.join(","))
-    .eq("id", job.cast_id)
+    .eq("id", castId)
     .single();
   if (castError) throw new Error(`セラピスト情報を読み込めませんでした: ${describeError(castError)}`);
   if (!cast) throw new Error("セラピストが見つかりません");
   const { data: current } = await admin.from("external_cast_profiles").select("*")
-    .eq("cast_id", job.cast_id).eq("provider", "estama").maybeSingle();
+    .eq("cast_id", castId).eq("provider", "estama").maybeSingle();
   const castRecord = cast as unknown as CastRecord;
   const data = castToEstama(castRecord);
   // 反映確認のハッシュは「HPの入力」から作る（スタッフ画面の「登録・反映 ◯%」が同じ計算で比べるため）。
@@ -1002,12 +1113,11 @@ async function registerCast(
   const stageNamePending = isPendingStageName(castRecord.name);
   if (stageNamePending) {
     const { data: others } = await admin.from("external_cast_profiles").select("remote_name")
-      .eq("store_id", job.store_id).eq("provider", "estama").neq("cast_id", job.cast_id);
+      .eq("store_id", job.store_id).eq("provider", "estama").neq("cast_id", castId);
     data.name = estamaPlaceholderName(current?.remote_name, (others || []).map((row) => row.remote_name));
   }
   const syncFields = estamaSyncFields(job.payload);
-  const names = [current?.remote_name, data.name, castRecord.name];
-  let externalId: string | null = current?.external_cast_id
+  const externalId: string | null = current?.external_cast_id
     || estamaCastIdFromUrl(current?.public_profile_url)
     || estamaCastIdFromUrl(castRecord.estama_profile_url)
     || null;
@@ -1020,7 +1130,7 @@ async function registerCast(
   // 魂セラピストの初回登録：登録ボタン（payload.with_soul）のとき、ログイン情報をサーバー側で用意して初回設定まで通す。
   // 保存済みのID・パスワードは書き換えない。初回設定が終わっている人（soul_status = configured）は何もしない
   const soulPlan = job.payload?.with_soul === true && current?.soul_status !== "configured"
-    ? await planSoulAccount(admin, job.store_id, job.cast_id)
+    ? await planSoulAccount(admin, job.store_id, castId)
     : null;
   const soulLogin: SoulCredentials | null = soulPlan?.login ? toSoulCredentials(soulPlan.login) : null;
   const soulProblem = soulPlan && !soulLogin
@@ -1030,40 +1140,91 @@ async function registerCast(
   if (profileUnchanged) {
     if (soulPlan && soulLogin) {
       // プロフィールは送らず、魂セラピストの初回登録だけ行う
-      const outcome = await applySoulSetup(admin, page, job.cast_id, data.name, {
-        externalId, remoteName: current?.remote_name,
-      }, soulPlan, current);
       return {
-        externalId: current.external_cast_id || null,
-        publicUrl: current.public_profile_url || null,
-        unchanged: true,
-        soul: outcome.soul,
-        soulAccountCreated: outcome.created || undefined,
+        kind: "soul", variant: "unchanged", castId, castName: data.name,
+        identity: { externalId, remoteName: current?.remote_name },
+        soulLogin, soulCreated: soulPlan.created,
+        currentSoulLoginUrl: current?.soul_login_url || null, currentSoulEmail: current?.soul_account_email || null,
+        externalId: current.external_cast_id || null, publicUrl: current.public_profile_url || null,
       };
     }
     if (soulProblem) {
-      await recordSoulProblem(admin, job.cast_id, soulProblem);
+      await recordSoulProblem(admin, castId, soulProblem);
       return {
-        externalId: current.external_cast_id || null,
-        publicUrl: current.public_profile_url || null,
-        unchanged: true,
-        soul: { status: "error", error: soulProblem },
+        kind: "done",
+        result: {
+          externalId: current.external_cast_id || null,
+          publicUrl: current.public_profile_url || null,
+          unchanged: true,
+          soul: { status: "error", error: soulProblem },
+        },
       };
     }
     // 変更なし。履歴のスクリーンショットに今の登録内容が写るよう、編集画面だけ開いておく
-    await page.goto(knownEditUrl, { waitUntil: "domcontentloaded" }).catch(() => null);
-    return { externalId: current.external_cast_id || null, publicUrl: current.public_profile_url || null, unchanged: true };
+    return { kind: "open", url: knownEditUrl, result: { externalId: current.external_cast_id || null, publicUrl: current.public_profile_url || null, unchanged: true } };
   }
 
   await admin.from("external_cast_profiles").upsert({
-    store_id: job.store_id, cast_id: job.cast_id, provider: "estama",
+    store_id: job.store_id, cast_id: castId, provider: "estama",
     sync_status: "syncing", last_error: null,
   }, { onConflict: "cast_id,provider" });
 
+  return {
+    kind: "register",
+    castId,
+    data,
+    names: [current?.remote_name, data.name, castRecord.name].filter((name): name is string => typeof name === "string" && Boolean(name)),
+    externalId,
+    savedEditUrl: current?.admin_edit_url || null,
+    stageNamePending,
+    syncFields,
+    shopId: connection?.shop_id ?? null,
+    castProfileUrl: castRecord.estama_profile_url || null,
+    currentPublicUrl: current?.public_profile_url || null,
+    currentExternalId: current?.external_cast_id || null,
+    currentRemoteName: current?.remote_name || null,
+    currentProfileHash: current?.last_profile_hash || null,
+    currentPhotoHash: current?.last_photo_hash || null,
+    currentSoulLoginUrl: current?.soul_login_url || null,
+    currentSoulEmail: current?.soul_account_email || null,
+    profileHash,
+    photoHash,
+    previousPhotoCount: Number(current?.last_photo_count || 0),
+    shouldSyncPhotos: syncFields === "all" && current?.last_photo_hash !== photoHash,
+    soulLogin,
+    soulProblem,
+  };
+}
+
+/** 準備した作業のうち、画面の操作だけを行う（DBには触らない）。beforeSave は新規登録の保存ボタンを押す直前に呼ぶ */
+export async function runProfileJobOnPage(
+  page: Page,
+  plan: Exclude<ProfileJobPlan, { kind: "done" }>,
+  options: { beforeNewRegistrationSave?: () => Promise<void> } = {},
+): Promise<ProfilePageOutcome> {
+  if (plan.kind === "hide") return { kind: "hide", result: await hideEstamaCast(page, plan.externalId, plan.shopId) };
+  if (plan.kind === "show") return { kind: "show", result: await showEstamaCast(page, plan.externalId, plan.shopId) };
+  if (plan.kind === "open") {
+    await page.goto(plan.url, { waitUntil: "domcontentloaded" }).catch(() => null);
+    return { kind: "open" };
+  }
+  if (plan.kind === "soul") {
+    let soul: SoulOutcome;
+    try {
+      soul = await setupSoulTherapist(page, plan.castName, plan.soulLogin, plan.identity) as SoulOutcome;
+    } catch (error) {
+      soul = { status: error instanceof SoulActivationRequiredError ? "issued" : "error", error: error instanceof Error ? error.message : String(error) };
+    }
+    return { kind: "soul", soul };
+  }
+
+  const data = { ...plan.data, types: [...plan.data.types] };
+  const syncFields = plan.syncFields;
   // まだつながっていない人でも、エステ魂の在籍一覧に同じ名前がいれば、その人を更新する（二重登録しない）
+  let externalId = plan.externalId;
   let linkedByName = false;
-  if (!externalId && !stageNamePending) {
-    externalId = await findListedEstamaCastId(page, connection?.shop_id, names);
+  if (!externalId && !plan.stageNamePending) {
+    externalId = await findListedEstamaCastId(page, plan.shopId, plan.names);
     linkedByName = Boolean(externalId);
   }
   if (!externalId && syncFields === "sns") throw new Error("エステ魂のセラピストとつながっていないため、SNS欄だけの更新はできません");
@@ -1073,7 +1234,7 @@ async function registerCast(
   let editUrl = ESTAMA_CAST_EDIT_URL;
   if (externalId) {
     editUrl = (await openExistingEstamaCastEditor(page, {
-      externalId, savedUrl: current?.admin_edit_url, names,
+      externalId, savedUrl: plan.savedEditUrl, names: plan.names,
     })).editUrl;
   } else {
     await page.goto(editUrl, { waitUntil: "domcontentloaded" });
@@ -1114,15 +1275,12 @@ async function registerCast(
       }
     }
   }
-  const shouldSyncPhotos = syncFields === "all" && current?.last_photo_hash !== photoHash;
-  const uploadedPhotos = shouldSyncPhotos
+  const uploadedPhotos = plan.shouldSyncPhotos
     ? await uploadPhotos(page, data.photos, { maxPhotos: 6, strict: true, indexedSlots: true })
     : 0;
-  const previousPhotoCount = Number(current?.last_photo_count || 0);
-  const photoRemoval = shouldSyncPhotos
-    ? await markRemovedPhotoSlots(page, data.photos.length, previousPhotoCount)
+  const photoRemoval = plan.shouldSyncPhotos
+    ? await markRemovedPhotoSlots(page, data.photos.length, plan.previousPhotoCount)
     : { requested: 0, marked: 0 };
-  const photoRemovalPending = photoRemoval.marked < photoRemoval.requested;
   // 保存のときにエステ魂へ送った通信（POST）と返事を控える。保存が効かなかったときに理由を残すため
   const saveResponses: string[] = [];
   const onSaveResponse = async (response: Response) => {
@@ -1140,6 +1298,8 @@ async function registerCast(
       saveResponses.push(`${path} ${response.status()} 項目${keys.length}個 ${sent.join(" ")}${hints.length ? ` 画面:${hints.join(" / ")}` : ""}`);
     } catch { /* 記録できなくても保存は続ける */ }
   };
+  // 新規登録は保存した後に結果が分からないと、送り直すと二重に登録されるおそれがある（直接実行は押す前に印を付ける）
+  if (!isExisting) await options.beforeNewRegistrationSave?.();
   page.on("response", onSaveResponse);
   await clickSave(page);
   page.off("response", onSaveResponse);
@@ -1160,21 +1320,21 @@ async function registerCast(
     // 保存できたかは、編集画面を開き直して確かめる（保存後の画面の入力欄は送った値が残っているだけのことがある）
     savedEditUrl = editUrl;
     await page.goto(editUrl, { waitUntil: "domcontentloaded" });
-    publicUrl = castRecord.estama_profile_url && estamaCastIdFromUrl(castRecord.estama_profile_url) === externalId
-      ? castRecord.estama_profile_url
-      : connection?.shop_id ? `https://estama.jp/shop/${connection.shop_id}/cast/${externalId}/` : current?.public_profile_url || null;
+    publicUrl = plan.castProfileUrl && estamaCastIdFromUrl(plan.castProfileUrl) === externalId
+      ? plan.castProfileUrl
+      : plan.shopId ? `https://estama.jp/shop/${plan.shopId}/cast/${externalId}/` : plan.currentPublicUrl;
   } else {
     savedEditUrl = page.url();
     const publicHref = await page.locator('a[href*="/shop/"][href*="/cast/"]').first().getAttribute("href").catch(() => null);
-    publicUrl = publicHref ? new URL(publicHref, page.url()).toString() : castRecord.estama_profile_url || null;
-    externalId = estamaCastIdFromUrl(publicUrl) || estamaCastIdFromUrl(page.url()) || current?.external_cast_id || null;
+    publicUrl = publicHref ? new URL(publicHref, page.url()).toString() : plan.castProfileUrl;
+    externalId = estamaCastIdFromUrl(publicUrl) || estamaCastIdFromUrl(page.url()) || plan.currentExternalId || null;
     // 保存後にセラピスト一覧（/admin/cast/?result=complete）へ移ってIDが分からないときは、
     // 公開の在籍一覧で今登録した名前を探す（同じ名前が1人だけのとき。新人A・新人Bの仮の名前はほかと重ならない）
     for (let attempt = 0; !externalId && attempt < 3; attempt++) {
       if (attempt > 0) await page.waitForTimeout(5_000);
-      externalId = await findListedEstamaCastId(page, connection?.shop_id, [data.name]);
+      externalId = await findListedEstamaCastId(page, plan.shopId, [data.name]);
     }
-    if (externalId && estamaCastIdFromUrl(publicUrl) !== externalId && connection?.shop_id) publicUrl = `https://estama.jp/shop/${connection.shop_id}/cast/${externalId}/`;
+    if (externalId && estamaCastIdFromUrl(publicUrl) !== externalId && plan.shopId) publicUrl = `https://estama.jp/shop/${plan.shopId}/cast/${externalId}/`;
     // 新規登録も保存後の画面に残った値を確認結果として扱わない。
     if (externalId) {
       savedEditUrl = (await openExistingEstamaCastEditor(page, {
@@ -1187,71 +1347,142 @@ async function registerCast(
     twitter: await page.locator(ESTAMA_TWITTER_FIELD).first().inputValue({ timeout: 3_000 }).catch(() => null),
     instagram: await page.locator(ESTAMA_INSTAGRAM_FIELD).first().inputValue({ timeout: 3_000 }).catch(() => null),
   };
-  const snsMismatch = !externalId || missingSnsFields.length > 0
-    || savedSns.blog !== data.blog || savedSns.twitter !== data.twitter || savedSns.instagram !== data.instagram;
-  let soulResult: Json = {};
-  if (soulLogin) {
-    try { soulResult = await setupSoulTherapist(page, data.name, soulLogin, { externalId, remoteName: current?.remote_name }); }
+  let soul: SoulOutcome | null = null;
+  if (plan.soulLogin) {
+    try { soul = await setupSoulTherapist(page, data.name, plan.soulLogin, { externalId, remoteName: plan.currentRemoteName }) as SoulOutcome; }
     catch (error) {
-      soulResult = {
+      soul = {
         status: error instanceof SoulActivationRequiredError ? "issued" : "error",
         error: error instanceof Error ? error.message : String(error),
       };
     }
-  } else if (soulProblem) {
-    soulResult = { status: "error", error: soulProblem };
   }
-  const soulErrorMessage = soulLogin || soulProblem ? String(soulResult.error || "").slice(0, 180) : "";
-
   const saveTrace = `保存後の画面: ${new URL(afterSaveUrl).pathname}${validationNote ? `／画面の表示: ${validationNote}` : ""}${saveResponses.length ? `／送信: ${saveResponses.filter((line) => !line.startsWith("/g/")).join(" ｜ ").slice(0, 600)}` : "／送信の記録なし（保存ボタンが押せていない可能性）"}`;
+  return {
+    kind: "register", externalId, isExisting, linkedByName, savedEditUrl, publicUrl,
+    missingSnsFields, uploadedPhotos, photoRemoval, saveTrace, savedSns, soul,
+  };
+}
+
+/** 画面の結果をDBに書く。エラーを投げたら作業は失敗（呼ぶ側が記録する） */
+export async function finishProfileJob(
+  admin: AdminClient,
+  job: Pick<AutomationJob, "store_id" | "cast_id">,
+  plan: ProfileJobPlan,
+  outcome: ProfilePageOutcome | null,
+): Promise<Json> {
+  if (plan.kind === "done") return plan.result;
+  if (!outcome || outcome.kind !== plan.kind) throw new Error("画面の操作の結果がありません");
+  if (plan.kind === "open") return plan.result;
+  if (plan.kind === "hide" && outcome.kind === "hide") {
+    await admin.from("casts").update({ estama_listed: false }).eq("id", plan.castId);
+    await admin.from("external_cast_profiles").update({ last_error: null }).eq("id", plan.externalRowId);
+    return { ...outcome.result, externalId: plan.externalId, action: "hide" };
+  }
+  if (plan.kind === "show" && outcome.kind === "show") {
+    await admin.from("casts").update({ estama_listed: true }).eq("id", plan.castId);
+    // 非表示の間に変わった名前・写真などを、続けてプロフィール同期で送る
+    await admin.rpc("enqueue_estama_job", {
+      p_store_id: job.store_id, p_job_type: "estama_register_cast", p_cast_id: plan.castId, p_shift_id: null,
+      p_dedupe_key: `estama:cast:${plan.castId}`, p_payload: { source: "cast_returned" },
+    });
+    return { ...outcome.result, externalId: plan.externalId, action: "show" };
+  }
+  if (plan.kind === "soul" && outcome.kind === "soul") {
+    const soul = outcome.soul;
+    const status = soul.status === "configured" ? "configured" : soul.status === "issued" ? "issued" : "error";
+    await admin.from("external_cast_profiles").update({
+      soul_status: status,
+      soul_login_url: (typeof soul.loginUrl === "string" ? soul.loginUrl : null) || plan.currentSoulLoginUrl || null,
+      soul_account_email: plan.soulLogin.email || plan.currentSoulEmail || null,
+      ...(status === "error" ? { last_error: `魂セラピスト: ${String(soul.error || "").slice(0, 180)}` } : {}),
+    }).eq("cast_id", plan.castId).eq("provider", "estama");
+    if (plan.variant === "only") {
+      if (status === "error") throw new Error(String(soul.error || "魂セラピストの初回設定を完了できませんでした"));
+      return { soul, soulAccountCreated: plan.soulCreated || undefined };
+    }
+    return { externalId: plan.externalId, publicUrl: plan.publicUrl, unchanged: true, soul, soulAccountCreated: plan.soulCreated || undefined };
+  }
+  if (plan.kind !== "register" || outcome.kind !== "register") throw new Error("画面の操作の結果が作業と合いません");
+
+  const { data, syncFields } = plan;
+  const { externalId, savedSns, photoRemoval } = outcome;
+  const photoRemovalPending = photoRemoval.marked < photoRemoval.requested;
+  const snsMismatch = !externalId || outcome.missingSnsFields.length > 0
+    || savedSns.blog !== data.blog || savedSns.twitter !== data.twitter || savedSns.instagram !== data.instagram;
+  const soulResult: SoulOutcome | null = plan.soulLogin ? outcome.soul : plan.soulProblem ? { status: "error", error: plan.soulProblem } : null;
+  const soulErrorMessage = soulResult ? String(soulResult.error || "").slice(0, 180) : "";
   const lastError = snsMismatch
-    ? `エステ魂のブログ・SNS欄が保存後に変わっていませんでした（${saveTrace}）`
+    ? `エステ魂のブログ・SNS欄が保存後に変わっていませんでした（${outcome.saveTrace}）`
     : photoRemovalPending ? "エステ魂の削除対象写真を自動判別できませんでした"
       : soulErrorMessage ? `魂セラピスト: ${soulErrorMessage}` : null;
   const profilePatch = {
-    store_id: job.store_id, cast_id: job.cast_id, provider: "estama",
-    external_cast_id: externalId, admin_edit_url: savedEditUrl, public_profile_url: publicUrl,
-    remote_name: syncFields === "all" ? data.name : current?.remote_name || data.name,
+    store_id: job.store_id, cast_id: plan.castId, provider: "estama",
+    external_cast_id: externalId, admin_edit_url: outcome.savedEditUrl, public_profile_url: outcome.publicUrl,
+    remote_name: syncFields === "all" ? data.name : plan.currentRemoteName || data.name,
     // IDが分かっていれば「紐付け済み」のまま（プロフィールの確認の失敗は last_error に残す）。
     // error にするとシフト同期・写メ日記まで止まる（2026-11-01〜18 にりりか&ももか・櫻井ななのシフトが止まっていた）
     sync_status: externalId ? "synced" : "error",
     last_profile_sync_at: new Date().toISOString(),
     // SNS欄だけ直したときは、プロフィール全体は送っていないので前の値のまま（次の変更で全体を送る）
-    last_profile_hash: syncFields === "all" && !snsMismatch && !photoRemovalPending ? profileHash : current?.last_profile_hash || null,
-    last_photo_hash: photoRemovalPending || syncFields === "sns" ? current?.last_photo_hash || null : photoHash,
-    last_photo_count: photoRemovalPending || syncFields === "sns" ? previousPhotoCount : data.photos.length,
+    last_profile_hash: syncFields === "all" && !snsMismatch && !photoRemovalPending ? plan.profileHash : plan.currentProfileHash,
+    last_photo_hash: photoRemovalPending || syncFields === "sns" ? plan.currentPhotoHash : plan.photoHash,
+    last_photo_count: photoRemovalPending || syncFields === "sns" ? plan.previousPhotoCount : data.photos.length,
     last_error: lastError,
-    ...(soulLogin || soulProblem ? {
+    ...(soulResult ? {
       soul_status: soulResult.status === "configured" ? "configured" : soulResult.status === "issued" ? "issued" : "error",
-      soul_login_url: soulResult.loginUrl || current?.soul_login_url || null,
-      soul_account_email: soulLogin?.email || current?.soul_account_email || null,
+      soul_login_url: soulResult.loginUrl || plan.currentSoulLoginUrl || null,
+      soul_account_email: plan.soulLogin?.email || plan.currentSoulEmail || null,
     } : {}),
   };
   const { error: profileError } = await admin.from("external_cast_profiles").upsert(profilePatch, { onConflict: "cast_id,provider" });
   if (profileError) throw new Error(`エステ魂の連携情報を保存できませんでした: ${describeError(profileError)}`);
-  await admin.from("casts").update({ estama_profile_url: publicUrl, estama_listed: true }).eq("id", job.cast_id);
-  if (!isExisting && !externalId) {
+  await admin.from("casts").update({ estama_profile_url: outcome.publicUrl, estama_listed: true }).eq("id", plan.castId);
+  if (!outcome.isExisting && !externalId) {
     // 新規登録の保存後にIDが分からないとき、もう一度送ると二重に登録されるおそれがあるので再送しない
     throw new EstamaSubmissionUncertainError("エステ魂の新規登録の保存後にセラピストのIDを確認できませんでした。エステ魂のセラピスト一覧を確かめてから登録し直してください");
   }
   if (snsMismatch) {
-    throw new Error(`エステ魂のブログ・SNS欄が保存後に変わっていませんでした（送った値: ${data.blog || "空"} / ${data.twitter || "空"}、編集画面: ${savedSns.blog || "空"} / ${savedSns.twitter || "空"}／${saveTrace}）`);
+    throw new Error(`エステ魂のブログ・SNS欄が保存後に変わっていませんでした（送った値: ${data.blog || "空"} / ${data.twitter || "空"}、編集画面: ${savedSns.blog || "空"} / ${savedSns.twitter || "空"}／${outcome.saveTrace}）`);
   }
   return {
     externalId,
-    publicUrl,
-    editUrl: savedEditUrl,
-    linkedByName,
+    publicUrl: outcome.publicUrl,
+    editUrl: outcome.savedEditUrl,
+    linkedByName: outcome.linkedByName,
     fields: syncFields,
-    uploadedPhotos,
+    uploadedPhotos: outcome.uploadedPhotos,
     photoRemoval,
-    soul: soulResult,
+    soul: soulResult || {},
     snsLinks: {
       sent: { blog: data.blog, twitter: data.twitter },
       saved: savedSns,
-      missing: missingSnsFields,
+      missing: outcome.missingSnsFields,
     },
   };
+}
+
+/** Browserbase の作業：準備 → 画面 → 記録を続けて行う */
+async function runProfileJob(admin: AdminClient, page: Page, job: AutomationJob, connection: Connection | null): Promise<Json> {
+  const plan = await prepareProfileJob(admin, job, connection);
+  if (plan.kind === "done") return plan.result;
+  return finishProfileJob(admin, job, plan, await runProfileJobOnPage(page, plan));
+}
+
+/** 直接実行で失敗したプロフィール同期の連携情報への記録（作業の状態は呼ぶ側が finish_estama_direct_job で付ける）。
+ * エステ魂のIDが分かっている人は「紐付け済み」のまま（シフト同期・写メ日記を止めない） */
+export async function recordProfileJobFailure(admin: AdminClient, job: Pick<AutomationJob, "cast_id" | "payload">, message: string) {
+  if (!job.cast_id) return;
+  const action = job.payload?.action;
+  const soulOnly = action === "soul";
+  const hideOrShow = action === "hide" || action === "show";
+  const { data: current } = await admin.from("external_cast_profiles").select("external_cast_id,sync_status")
+    .eq("cast_id", job.cast_id).eq("provider", "estama").maybeSingle();
+  if (!current) return;
+  await admin.from("external_cast_profiles").update({
+    ...(!soulOnly && !hideOrShow && current.sync_status === "syncing" ? { sync_status: current.external_cast_id ? "synced" : "error" } : {}),
+    last_error: soulOnly ? `魂セラピスト: ${message.slice(0, 180)}` : message.slice(0, 1_000),
+  }).eq("cast_id", job.cast_id).eq("provider", "estama");
 }
 
 const toSoulCredentials = (login: SoulLogin): SoulCredentials => ({
@@ -1265,63 +1496,6 @@ async function recordSoulProblem(admin: AdminClient, castId: string, message: st
     soul_status: "error",
     last_error: `魂セラピスト: ${message.slice(0, 180)}`,
   }).eq("cast_id", castId).eq("provider", "estama");
-}
-
-// 魂セラピストの初回登録だけを行い、結果を連携情報に残す（プロフィールは送らない）
-async function applySoulSetup(
-  admin: AdminClient,
-  page: Page,
-  castId: string,
-  castName: string,
-  identity: SoulCastIdentity,
-  plan: { login: SoulLogin | null; created: boolean },
-  current: { soul_account_email?: string | null; soul_login_url?: string | null } | null,
-): Promise<{ soul: Json; created: boolean }> {
-  if (!plan.login) throw new Error("魂セラピストのログイン情報がありません");
-  const credentials = toSoulCredentials(plan.login);
-  let soul: Json;
-  try {
-    soul = await setupSoulTherapist(page, castName, credentials, identity) as Json;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    soul = { status: error instanceof SoulActivationRequiredError ? "issued" : "error", error: message };
-  }
-  const status = soul.status === "configured" ? "configured" : soul.status === "issued" ? "issued" : "error";
-  await admin.from("external_cast_profiles").update({
-    soul_status: status,
-    soul_login_url: (typeof soul.loginUrl === "string" ? soul.loginUrl : null) || current?.soul_login_url || null,
-    soul_account_email: credentials.email || current?.soul_account_email || null,
-    ...(status === "error" ? { last_error: `魂セラピスト: ${String(soul.error || "").slice(0, 180)}` } : {}),
-  }).eq("cast_id", castId).eq("provider", "estama");
-  return { soul, created: plan.created };
-}
-
-// 魂セラピストの初回登録だけの作業（管理画面のボタン）。エステ魂へのプロフィール送信はしない
-async function setupSoulForCast(admin: AdminClient, page: Page, job: AutomationJob): Promise<Json> {
-  if (!job.cast_id) throw new Error("対象のセラピストがいません");
-  const [{ data: cast }, { data: current }] = await Promise.all([
-    admin.from("casts").select("id,name").eq("id", job.cast_id).eq("store_id", job.store_id).maybeSingle(),
-    admin.from("external_cast_profiles").select("soul_status,soul_account_email,soul_login_url,external_cast_id,remote_name")
-      .eq("cast_id", job.cast_id).eq("provider", "estama").maybeSingle(),
-  ]);
-  if (!cast) throw new Error("セラピストが見つかりません");
-  if (!current) throw new Error("先にエステ魂へ登録してください");
-  if (current.soul_status === "configured") return { soul: { status: "configured", skipped: true } };
-  const plan = await planSoulAccount(admin, job.store_id, job.cast_id);
-  if (!plan.login) {
-    const reason = plan.reason || "魂セラピストのログイン情報を用意できませんでした";
-    await recordSoulProblem(admin, job.cast_id, reason);
-    throw new Error(reason);
-  }
-  const outcome = await applySoulSetup(admin, page, job.cast_id, cast.name, {
-    externalId: current.external_cast_id,
-    remoteName: current.remote_name,
-  }, plan, current);
-  const soul = outcome.soul as Json;
-  if (soul.status === "error") {
-    throw new Error(String(soul.error || "魂セラピストの初回設定を完了できませんでした"));
-  }
-  return { soul, soulAccountCreated: outcome.created || undefined };
 }
 
 async function configureSoulLogin(page: Page, credentials: SoulCredentials, mode: "setup" | "login" = "setup") {
@@ -4474,10 +4648,7 @@ export async function processAvailableJobs(
         if (!page || !connection) throw new Error("ブラウザセッションを開始できませんでした");
         usedPage = true;
         let result: Json;
-        if (isHideJob) result = await hideCastJob(admin, page, job);
-        else if (job.job_type === "estama_register_cast" && job.payload?.action === "show") result = await showCastJob(admin, page, job);
-        else if (job.job_type === "estama_register_cast" && job.payload?.action === "soul") result = await setupSoulForCast(admin, page, job);
-        else if (job.job_type === "estama_register_cast") result = await registerCast(admin, page, job, connection);
+        if (job.job_type === "estama_register_cast") result = await runProfileJob(admin, page, job, connection);
         else if (job.job_type === "estama_sync_shift") result = await syncShift(admin, page, job, connection);
         else if (job.job_type === "estama_post_diary") result = await postEstamaDiary(admin, page, job);
         else result = await reconcileShifts(admin, page, job, connection);

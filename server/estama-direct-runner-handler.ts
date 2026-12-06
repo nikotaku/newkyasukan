@@ -1,5 +1,7 @@
-import { getAdminClient, authenticateUser, assertStoreManager, requireSingleDiaryImageUrls, prepareShiftJob, finishShiftJob, type ShiftPageOutcome } from './estama-automation.js';
+import { createHash, randomBytes } from 'node:crypto';
+import { getAdminClient, authenticateUser, assertStoreManager, requireSingleDiaryImageUrls, prepareShiftJob, finishShiftJob, prepareProfileJob, finishProfileJob, recordProfileJobFailure, EstamaSubmissionUncertainError, type ShiftPageOutcome, type ProfileJobPlan } from './estama-automation.js';
 import { scrubSecrets } from './estama-relogin-result.js';
+import { cleanText, directNewsOutcome, directTaskOutcome, directTaskTokenPurpose, isDirectTaskMode, profilePlanForStorage, sanitizeProfileOutcome, storedProfilePlan } from './estama-direct-tasks.js';
 import { availabilityFailurePayload, availabilitySuccessPayload } from './estama-availability-report.js';
 import type { EstamaAvailabilityRefreshResult } from './estama-automation.js';
 import { verifyActionsIdentity } from './github-actions-identity.js';
@@ -70,7 +72,7 @@ export default async function handler(req: Request, res: Response) {
     const settings = checked(await admin.from('automation_runner_settings').select('*').eq('store_id',STORE_ID).single()) as any;
     if (action === 'start') {
       const mode = req.body?.mode === 'relogin' ? 'relogin' : req.body?.mode === 'pr' ? 'pr' : req.body?.mode === 'work' ? 'work' : req.body?.mode === 'availability' ? 'availability' : 'audit';
-      if ((mode==='relogin' && (!settings.relogin_enabled || identity.event_name!=='workflow_dispatch')) || (mode==='pr' && identity.event_name!=='workflow_dispatch') || (mode==='work' && (!(settings.diary_enabled || settings.shift_enabled) || identity.event_name!=='workflow_dispatch'))
+      if ((mode==='relogin' && (!settings.relogin_enabled || identity.event_name!=='workflow_dispatch')) || (mode==='pr' && identity.event_name!=='workflow_dispatch') || (mode==='work' && (!(settings.diary_enabled || settings.shift_enabled || settings.profile_enabled || settings.tasks_enabled) || identity.event_name!=='workflow_dispatch'))
         || (mode==='availability' && (!settings.availability_enabled || identity.event_name!=='workflow_dispatch'))
         || (mode==='audit' && !settings.audit_enabled)) { res.status(409).json({ error:'runner_disabled' }); return; }
       // Usage is advisory for the public repository's standard hosted runner.
@@ -133,7 +135,16 @@ export default async function handler(req: Request, res: Response) {
       for (let skipped = 0; skipped < 30; skipped++) {
         const job = checked(await admin.rpc('claim_estama_direct_job',{p_store_id:STORE_ID,p_run_id:runId})) as any;
         if (!job) { res.status(200).json({ work:null }); return; }
-        if (job.job_type !== 'estama_sync_shift') { await claimDiary(job); return; }
+        if (job.job_type === 'estama_post_diary') { await claimDiary(job); return; }
+        if (job.job_type === 'estama_register_cast' || job.job_type === 'estama_task') {
+          const work = job.job_type === 'estama_register_cast' ? await claimProfile(job) : await claimTask(job);
+          if (!work) continue;
+          res.status(200).json({ work }); return;
+        }
+        if (job.job_type !== 'estama_sync_shift') {
+          await finishDirect(job, 'failed', {}, '直接実行では扱えない作業です');
+          continue;
+        }
         let plan;
         try { plan = await prepareShiftJob(admin, job, await shiftConnection()); }
         catch (error) {
@@ -213,6 +224,121 @@ export default async function handler(req: Request, res: Response) {
       }
       const ok = checked(await admin.rpc('finish_estama_direct_job',{p_job_id:job.id,p_lease:job.runner_lease,p_run_id:runId,p_status:status,p_result:result,p_error:error}));
       res.status(ok?200:409).json({ok, status}); return;
+    }
+    if (action === 'finish_profile') {
+      // プロフィール同期：画面の結果を claim のときに保存した準備（plan）と合わせて DB に書く
+      const job = await runningJob('estama_register_cast');
+      if (!job) { res.status(409).json({error:'lease_lost'}); return; }
+      await saveScreenshot(job.id, req.body?.screenshot);
+      const plan = storedProfilePlan(job.result);
+      let status: 'completed'|'failed'|'review_required' = 'failed', result: unknown = {}, error: string|null = null;
+      if (plan && req.body?.outcome && !req.body?.error) {
+        try {
+          result = await finishProfileJob(admin, job, plan, sanitizeProfileOutcome(plan, req.body.outcome)); status = 'completed';
+        } catch (e) {
+          error = shortError(e);
+          if (e instanceof EstamaSubmissionUncertainError) status = 'review_required';
+        }
+      } else {
+        error = cleanText(req.body?.error, 300) || (plan ? 'エステ魂のセラピスト情報を更新できませんでした' : '準備した作業の記録が見つかりません');
+        if (req.body?.uncertain === true) status = 'review_required';
+      }
+      if (status !== 'completed') await recordProfileJobFailure(admin, job, error || '').catch(() => undefined);
+      const ok = await finishDirect(job, status, result, error);
+      res.status(ok?200:409).json({ok, status}); return;
+    }
+    if (action === 'finish_task') {
+      const job = await runningJob('estama_task');
+      if (!job) { res.status(409).json({error:'lease_lost'}); return; }
+      const mode = job.payload?.mode;
+      if (!isDirectTaskMode(mode) || mode === 'store-news') { res.status(400).json({error:'invalid_task'}); return; }
+      const outcome = req.body?.error
+        ? { status: 'failed' as const, result: { mode }, error: cleanText(req.body.error, 300) || '処理に失敗しました' }
+        : directTaskOutcome(mode, Number(req.body?.httpStatus) || 0, req.body?.body);
+      const ok = await finishDirect(job, outcome.status, outcome.result, outcome.error);
+      res.status(ok?200:409).json({ok, status: outcome.status}); return;
+    }
+    if (action === 'finish_news') {
+      // 記事の状態（掲載済み・失敗・要確認）は finish_estama_direct_job が書く（実行環境が止まったときも同じ）
+      const job = await runningJob('estama_task');
+      if (!job || job.payload?.mode !== 'store-news') { res.status(409).json({error:'lease_lost'}); return; }
+      const outcome = directNewsOutcome(req.body?.result, req.body?.error);
+      const ok = await finishDirect(job, outcome.status, outcome.result, outcome.error);
+      res.status(ok?200:409).json({ok, status: outcome.status}); return;
+    }
+    async function runningJob(jobType: string) {
+      return checked(await admin.from('automation_jobs').select('*').eq('id',String(req.body?.jobId||'')).eq('store_id',STORE_ID)
+        .eq('runner','github_actions').eq('runner_run_id',runId).eq('runner_lease',String(req.body?.lease||'')).eq('status','running')
+        .eq('job_type',jobType).maybeSingle()) as any;
+    }
+    async function finishDirect(job: any, status: 'completed'|'failed'|'review_required', result: unknown, error: string|null) {
+      return checked(await admin.rpc('finish_estama_direct_job',{p_job_id:job.id,p_lease:job.runner_lease,p_run_id:runId,p_status:status,p_result:result ?? {},p_error:error})) === true;
+    }
+    // 作業が終わった画面（JPEG）を履歴用の非公開バケットに残す。大きすぎる・JPEG でないものは捨てる
+    async function saveScreenshot(jobId: string, raw: unknown) {
+      if (typeof raw !== 'string' || raw.length > 3_000_000) return;
+      const image = Buffer.from(raw, 'base64');
+      if (image.length < 4 || image[0] !== 0xff || image[1] !== 0xd8) return;
+      const path = `${STORE_ID}/${jobId}.jpg`;
+      const { error } = await admin.storage.from('estama-job-screenshots').upload(path, image, { contentType:'image/jpeg', upsert:true });
+      if (!error) await admin.from('automation_jobs').update({ screenshot_path: path, screenshot_at: new Date().toISOString() }).eq('id', jobId);
+    }
+    async function claimProfile(job: any) {
+      let plan: ProfileJobPlan;
+      try { plan = await prepareProfileJob(admin, job, await shiftConnection()); }
+      catch (error) {
+        const message = shortError(error);
+        await recordProfileJobFailure(admin, job, message).catch(() => undefined);
+        await finishDirect(job, 'failed', {}, message);
+        return null;
+      }
+      if (plan.kind === 'done') { await finishDirect(job, 'completed', plan.result, null); return null; }
+      // 記録するときに同じ準備を使う（魂セラピストのパスワードは残さない。ランナーには画面の操作に要るので渡す）
+      checked(await admin.from('automation_jobs').update({ result: { plan: profilePlanForStorage(plan) } }).eq('id', job.id).eq('runner_lease', job.runner_lease));
+      return { type:'profile', jobId:job.id, lease:job.runner_lease, plan, adminLogin: await adminLogin() };
+    }
+    async function claimTask(job: any) {
+      const mode = job.payload?.mode;
+      if (!isDirectTaskMode(mode)) { await finishDirect(job, 'failed', {}, '未対応の作業です'); return null; }
+      if (mode === 'store-news') return claimNews(job);
+      // スカウト・カバー画像・連絡先・アピールの処理は、Vercel の関数と同じく一回限りのトークンで DB の決まった RPC だけを使う
+      const token = randomBytes(32).toString('hex');
+      checked(await admin.from('estama_sync_tokens').insert({
+        token_hash: createHash('sha256').update(token).digest('hex'),
+        purpose: directTaskTokenPurpose(mode, STORE_ID),
+        expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+      }));
+      const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.length <= 200).slice(0, 20) : [];
+      const batchId = typeof job.payload?.batchId === 'string' && /^[0-9a-f-]{36}$/i.test(job.payload.batchId) ? job.payload.batchId : null;
+      return {
+        type:'task', jobId:job.id, lease:job.runner_lease, mode, token, batchId,
+        paths: strings(job.payload?.paths), selectors: strings(job.payload?.selectors), scriptKeywords: strings(job.payload?.scriptKeywords),
+        adminLogin: await adminLogin(),
+      };
+    }
+    async function claimNews(job: any) {
+      const articleId = String(job.payload?.articleId || '');
+      const connection = await shiftConnection();
+      const article = /^[0-9a-f-]{36}$/i.test(articleId) ? checked(await admin.from('hp_articles')
+        .select('id,store_id,title,content,image_urls,is_published,post_to_estama,estama_status,estama_error,estama_attempts')
+        .eq('id', articleId).eq('store_id', STORE_ID).maybeSingle()) as any : null;
+      const skip = !article ? '記事が見つかりません'
+        : !article.is_published ? '公開済みの記事ではありません'
+        : article.post_to_estama === false ? 'エステ魂に出さない記事です'
+        : !['pending','failed'].includes(article.estama_status || 'pending') ? `エステ魂への投稿は${article.estama_status}です`
+        : String(article.estama_error || '').startsWith('【要確認・再送停止】') ? '掲載結果の確認待ちです'
+        : !connection.shop_id ? 'エステ魂の店舗IDが未設定です' : null;
+      if (skip) { await finishDirect(job, 'completed', { skipped: true, reason: skip }, null); return null; }
+      const locked = checked(await admin.from('hp_articles').update({ estama_status:'posting', estama_error:null, estama_attempts:(article.estama_attempts || 0) + 1 })
+        .eq('id', article.id).eq('store_id', STORE_ID).eq('estama_status', article.estama_status || 'pending').select('id,store_id,title,content,image_urls').maybeSingle()) as any;
+      if (!locked) { await finishDirect(job, 'completed', { skipped: true, reason: '別の投稿処理が始まっています' }, null); return null; }
+      // finish_estama_direct_job はこの印があるときだけ記事の状態を書き換える（ほかの処理が投稿中の記事に触らない）
+      checked(await admin.from('automation_jobs').update({ result: { articleLocked: true } }).eq('id', job.id).eq('runner_lease', job.runner_lease));
+      return {
+        type:'news', jobId:job.id, lease:job.runner_lease, article: locked,
+        publicUrl: `https://estama.jp/shop/${encodeURIComponent(connection.shop_id)}/newslist/`,
+        adminLogin: await adminLogin(),
+      };
     }
     async function claimDiary(job: any) {
       try {
