@@ -2,7 +2,9 @@ export const config = { maxDuration: 300 };
 
 type RequestLike = {
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
   body?: Record<string, unknown>;
+  query?: Record<string, string | string[] | undefined>;
 };
 
 type ResponseLike = {
@@ -14,6 +16,14 @@ type ResponseLike = {
 const stringValue = (value: unknown) => typeof value === "string" ? value.trim() : "";
 
 export default async function handler(req: RequestLike, res: ResponseLike) {
+  // ピクル用の統合管理API（vercel.json の rewrite: /api/pickle-ops → ここ?pickle_ops=1）
+  const pickleOpsFlag = Array.isArray(req.query?.pickle_ops) ? req.query?.pickle_ops[0] : req.query?.pickle_ops;
+  if (pickleOpsFlag === "1") {
+    const { default: pickleOps } = await import("../../server/pickle-ops.js");
+    await pickleOps(req as never, res as never);
+    return;
+  }
+
   res.setHeader("Cache-Control", "private, no-store");
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");

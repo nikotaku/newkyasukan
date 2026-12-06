@@ -7,6 +7,10 @@
 //
 // 秘密値はレスポンスに出さない。GET は仕様と稼働状態だけを返す（認証不要・顧客データなし）。
 // 仕様書: work/newkyasukan/pickle-ops-api.md
+//
+// Vercel Hobby のサーバーレス関数は1デプロイ12個までで、この関数を13個目として増やせない。
+// そのため実体はこの server モジュールに置き、vercel.json の rewrite で
+// /api/pickle-ops → /api/automations/portal-post?pickle_ops=1 に流して portal-post.ts から呼ぶ。
 
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
@@ -15,8 +19,6 @@ import { DEFAULT_RESERVATION_INTERVAL_MINUTES, isAvailabilitySlotOpen } from "..
 import { shiftBreaks } from "../src/lib/shiftBreak.js";
 import { formatMinutes } from "../src/lib/shiftOpenSlots.js";
 import { canonicalRoomName } from "../src/lib/storeRooms.js";
-
-export const config = { maxDuration: 60 };
 
 const API_VERSION = "1.0.0";
 const ENKA_STORE_ID = "404499ab-5350-490f-9608-5814faffda6f";
@@ -1564,7 +1566,7 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       );
     }
     if (target === "o2_availability") {
-      const { processO2StoreAvailabilityPost } = await import("../server/o2-store-availability.js");
+      const { processO2StoreAvailabilityPost } = await import("./o2-store-availability.js");
       const result = await processO2StoreAvailabilityPost(admin(), store.id, { triggerSource: "manual" });
       return { ok: true, target, result };
     }

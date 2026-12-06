@@ -59,6 +59,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/pickle-ops",
+      "destination": "/api/automations/portal-post?pickle_ops=1"
+    },
+    {
       "source": "/api/automations/estama-direct-runner",
       "destination": "/api/automations/estama-portal-worker?direct_runner=1"
     },
