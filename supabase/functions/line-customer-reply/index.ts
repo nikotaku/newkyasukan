@@ -326,13 +326,28 @@ Deno.serve(async (req) => {
       return json({ results: await autoReply(ids) });
     }
 
-    // 配備時の接続診断専用。認証情報やWebhookの鍵は返さない。
-    if (body.action === "connection_status" || body.action === "connect_inbox") {
+    // 配備時の接続診断・AI受付の試運転専用（内部の秘密ヘッダーだけ）。認証情報やWebhookの鍵は返さない。
+    if (body.action === "connection_status" || body.action === "connect_inbox" || body.action === "dry_run") {
       const secret = req.headers.get("x-line-customer-secret");
       const { data: ok } = secret ? await sb.rpc("verify_line_customer_secret", { candidate: secret }) : { data: false };
       if (!ok) return json({ error: "Unauthorized" }, 401);
       const storeId = String(body.storeId ?? "");
       if (body.action === "connect_inbox") return json(await connectInbox(storeId, body.accountKey));
+      if (body.action === "dry_run") {
+        // AI受付の試運転：会話からAIの返事を作るだけ（LINEへは送らない・仮予約も作らない・会話の状態も変えない）
+        const { data: thread } = await sb.from("line_customer_threads").select("id,store_id,channel_id").eq("id", String(body.threadId ?? "")).eq("store_id", storeId).maybeSingle();
+        if (!thread) return json({ error: "会話が見つかりません" }, 404);
+        const channel = await loadChannel(thread.channel_id);
+        const started = Date.now();
+        const { facts, result } = await runReception(thread.id, thread.store_id, channel);
+        const checked = result.reservationReady ? normalizeReservation(result.reservation, facts.today) : null;
+        return json({
+          ms: Date.now() - started, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason,
+          reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
+          reply: guardReply(result.reply, result.handoff),
+          facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit) },
+        });
+      }
       const channel = await loadChannel(await channelRowId(storeId, body.accountKey));
       const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
       const [info, endpoint] = await Promise.all([getLineBotInfo(token), getLineWebhookEndpoint(token)]);
