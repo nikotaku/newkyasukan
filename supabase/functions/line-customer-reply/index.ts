@@ -15,8 +15,14 @@ import {
   DEFAULT_HANDOFF_REPLY,
   guardReply,
   NEEDS_CHECK_REPLY,
+  nextRequestQuestion,
   nextReservationQuestion,
+  normalizeRequest,
   normalizeReservation,
+  ownerRequestText,
+  requestAcceptedReply,
+  requestSummary,
+  UNDERAGE_REPLY,
   OK_CHECKS,
   ownerFailedText,
   ownerHandoffText,
@@ -216,6 +222,7 @@ async function autoReply(threadIds: string[]) {
       let handoff = result.handoff;
       let reason = result.handoffReason;
       let reservationEvent: Omit<EventInput, "storeId" | "channel" | "threadId"> | null = null;
+      let handoffOwnerText: string | null = null;
 
       if (result.reservationReady) {
         const checked = normalizeReservation(result.reservation, facts.today);
@@ -245,6 +252,26 @@ async function autoReply(threadIds: string[]) {
         } else {
           text = guardReply(result.reply, false) || nextReservationQuestion(checked.missing);
         }
+      } else if (result.requestReady && result.request) {
+        // 予約の変更・キャンセルの依頼／求人の応募：依頼として残してスタッフに引き継ぐ（AIは予約を変えない）
+        const checked = normalizeRequest(result.request, facts.today);
+        if (checked.ok && checked.value.underage) {
+          text = UNDERAGE_REPLY;
+        } else if (checked.ok) {
+          const v = checked.value;
+          const { data: created, error } = await sb.rpc("create_line_ai_request", {
+            p_thread_id: threadId, p_dedupe: dedupeBase, p_kind: v.kind, p_customer_phone: v.phone,
+            p_reservation_date: v.reservationDate, p_new_label: v.newLabel, p_applicant: v.applicant ?? {}, p_note: v.note,
+          });
+          if (error) throw new Error(`依頼を残せませんでした：${error.message}`);
+          const req = created as { id: string | null; created: boolean; matchCount: number; match: { date?: string; time?: string; cast?: string | null; customer?: string | null } | null };
+          text = requestAcceptedReply(v, facts.today);
+          handoff = true;
+          reason = requestSummary(v, req.matchCount ?? 0);
+          handoffOwnerText = ownerRequestText({ accountLabel: channel.label, value: v, matchCount: req.matchCount ?? 0, match: req.match ?? null, threadId, siteUrl: facts.siteUrl });
+        } else {
+          text = guardReply(result.reply, false) || nextRequestQuestion(checked.kind, checked.missing);
+        }
       } else {
         text = guardReply(result.reply, handoff);
       }
@@ -269,7 +296,7 @@ async function autoReply(threadIds: string[]) {
         await recordEvent({
           storeId: claim.storeId, channel, threadId, kind: "handoff",
           summary: reason ?? "スタッフの対応が必要です",
-          ownerText: ownerHandoffText({ accountLabel: channel.label, displayName: claim.displayName, lastText: lastIn?.text ?? "", reason, threadId, siteUrl: facts.siteUrl }),
+          ownerText: handoffOwnerText ?? ownerHandoffText({ accountLabel: channel.label, displayName: claim.displayName, lastText: lastIn?.text ?? "", reason, threadId, siteUrl: facts.siteUrl }),
           dedupe: `handoff:${threadId}:${dedupeBase}`,
           detail: { intent: result.intent },
         });
@@ -346,9 +373,12 @@ Deno.serve(async (req) => {
         const started = Date.now();
         const { facts, result } = await runReception(thread.id, thread.store_id, channel);
         const checked = result.reservationReady ? normalizeReservation(result.reservation, facts.today) : null;
+        const requestChecked = result.request ? normalizeRequest(result.request, facts.today) : null;
         return json({
           ms: Date.now() - started, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason,
           reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
+          requestKind: result.request?.kind ?? null, requestReady: result.requestReady,
+          requestMissing: requestChecked && !requestChecked.ok ? requestChecked.missing : null,
           reply: guardReply(result.reply, result.handoff),
           facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit), knowledge: facts.knowledge?.length ?? 0 },
         });

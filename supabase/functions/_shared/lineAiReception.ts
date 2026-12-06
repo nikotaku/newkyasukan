@@ -19,6 +19,24 @@ export interface ReceptionReservation {
   note: string | null;
 }
 
+/** 予約の変更・キャンセルの依頼と、求人の応募（AIは聞き取るだけ。スタッフが対応する） */
+export const REQUEST_KINDS = ["cancel", "change", "recruit"] as const;
+export type RequestKind = (typeof REQUEST_KINDS)[number];
+
+export interface ReceptionRequest {
+  kind: RequestKind | null;
+  phone: string | null;
+  reservationDate: string | null; // 今のご予約の日（営業日）
+  newDate: string | null; // 変更の希望（営業日）
+  newTime: string | null; // 変更の希望（24:00〜29:59 も可）
+  name: string | null; // 求人：お名前（呼び名）
+  age: number | null;
+  experience: string | null; // 求人：経験（あり・なし など）
+  workStyle: string | null; // 求人：在籍・出稼ぎ など
+  preferredDate: string | null; // 求人：面接・体験入店の希望日（自由な書き方）
+  note: string | null;
+}
+
 export interface ReceptionResult {
   reply: string;
   intent: ReceptionIntent;
@@ -26,6 +44,8 @@ export interface ReceptionResult {
   handoffReason: string | null;
   reservation: ReceptionReservation | null;
   reservationReady: boolean;
+  request: ReceptionRequest | null;
+  requestReady: boolean;
 }
 
 export interface AvailabilityFact {
@@ -110,15 +130,26 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・全部そろい、お客様が予約を希望していたら reservation_ready を true にする。返事の文はこちらで差し替えるので短い一言でよい",
     "・予約を確定したとは絶対に言わない（スタッフが確認して確定する）",
     "・日付は営業日（朝6時切り替え）で YYYY-MM-DD、時刻は HH:MM。深夜は 24:00〜29:59 で書く（例：日付の夜中1時 → 25:00）",
+    "【予約の変更・キャンセル（request の kind を change / cancel）】",
+    "・AIは予約を変えたり取り消したりしない。聞き取って依頼として残し、スタッフが確認して連絡する",
+    "・1回に1つずつ聞く：ご予約のときの携帯電話番号 → ご予約の日にち →（変更なら）ご希望の新しい日にちと時刻",
+    "・そろったら request_ready を true にする。返事の文はこちらで差し替えるので短い一言でよい",
+    "・「キャンセルしました」「変更しました」とは絶対に言わない。予約の中身（時間・セラピスト・名前）をお客様に読み上げない",
+    "【求人の応募（request の kind を recruit）】",
+    "・お仕事の内容・待遇の質問は参照データの求人の情報だけで答える",
+    "・応募したい方には1回に1つずつ聞く：お名前（呼び名でよい）→ 年齢 → このお仕事の経験（あり・なし）→ 希望の働き方（在籍・出稼ぎ）→ 携帯電話番号 → 面接のご希望日（任意）",
+    "・18歳未満（高校生を含む）は応募できない。年齢を聞いてそうなら丁寧にお断りし、それ以上は聞かない",
+    "・そろったら request_ready を true にする",
     "【スタッフへの引き継ぎ（handoff を true）】",
-    "・予約の変更・キャンセル、クレーム・体調・トラブル、キャンセル料・返金、求人への応募、参照データで答えられない質問、判断に迷うこと",
+    "・クレーム・体調・トラブル、返金、参照データやナレッジで答えられない質問、判断に迷うこと",
     "・そのときの返事は「確認して折り返しご連絡いたします」という趣旨にする。handoff_reason にスタッフ向けの要点（日本語・80字まで）",
     "【返事が要らないとき】",
     "・スタンプだけ・お礼だけなど返事が要らないなら intent を none、reply を空にする",
     "【出力】次のJSONだけを出す（前後に文字を付けない）:",
     '{"reply":"お客様への返事","intent":"faq|reservation|change|cancel|recruit|complaint|other|none","handoff":false,"handoff_reason":null,' +
-      '"reservation":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null,"name":null,"phone":null,"note":null},"reservation_ready":false}',
-    "予約の話でなければ reservation は null でよい。",
+      '"reservation":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null,"name":null,"phone":null,"note":null},"reservation_ready":false,' +
+      '"request":{"kind":"cancel|change|recruit","phone":null,"reservation_date":null,"new_date":null,"new_time":null,"name":null,"age":null,"experience":null,"work_style":null,"preferred_date":null,"note":null},"request_ready":false}',
+    "予約の話でなければ reservation は null、変更・キャンセル・求人の応募でなければ request は null でよい。日付は YYYY-MM-DD（営業日）、時刻は HH:MM。",
     facts.instructions ? `\n【お店からの追加の指示】\n${facts.instructions}` : "",
   ].filter(Boolean).join("\n");
 
@@ -171,6 +202,24 @@ export function parseReceptionResult(raw: string): ReceptionResult | null {
       note: str(r.note, 300),
     }
     : null;
+  const q = data.request && typeof data.request === "object" ? data.request as Record<string, unknown> : null;
+  const kind = q && REQUEST_KINDS.includes(q.kind as RequestKind) ? q.kind as RequestKind : null;
+  const age = q ? Number(String(q.age ?? "").normalize("NFKC").match(/\d{1,2}/)?.[0] ?? NaN) : NaN;
+  const request: ReceptionRequest | null = q && kind
+    ? {
+      kind,
+      phone: str(q.phone, 20),
+      reservationDate: str(q.reservation_date ?? q.reservationDate, 10),
+      newDate: str(q.new_date ?? q.newDate, 10),
+      newTime: str(q.new_time ?? q.newTime, 5),
+      name: str(q.name, 40),
+      age: Number.isFinite(age) ? age : null,
+      experience: str(q.experience, 60),
+      workStyle: str(q.work_style ?? q.workStyle, 60),
+      preferredDate: str(q.preferred_date ?? q.preferredDate, 60),
+      note: str(q.note, 300),
+    }
+    : null;
   return {
     reply: str(data.reply, 1500) ?? "",
     intent,
@@ -178,6 +227,8 @@ export function parseReceptionResult(raw: string): ReceptionResult | null {
     handoffReason: str(data.handoff_reason, 300),
     reservation,
     reservationReady: data.reservation_ready === true,
+    request,
+    requestReady: data.request_ready === true && request !== null,
   };
 }
 
@@ -256,15 +307,142 @@ export function nextReservationQuestion(missing: string[]) {
   return (first && NEXT_QUESTION[first]) || "ご予約の内容を教えていただけますか。";
 }
 
+// ===== 予約の変更・キャンセルの依頼と、求人の応募 =====
+
+export interface RequestCheckInput {
+  kind: RequestKind;
+  phone: string;
+  reservationDate: string | null; // 営業日
+  newDate: string | null; // 暦日（DB用はここでは使わない。表示は newLabel）
+  newLabel: string | null; // 変更の希望「12/8(火) 21:00〜」
+  applicant: { name: string; age: number; experience: string; workStyle: string; preferredDate: string | null } | null;
+  underage: boolean;
+  note: string | null;
+}
+
+const businessTimeOk = (value: string | null) => {
+  const m = value ? half(value).match(/^(\d{1,2}):(\d{2})$/) : null;
+  return m && Number(m[1]) <= 29 && Number(m[2]) <= 59 ? `${m[1].padStart(2, "0")}:${m[2]}` : null;
+};
+const dateOk = (value: string | null, from: string, to: string) => {
+  const d = value && /^\d{4}-\d{2}-\d{2}$/.test(half(value)) ? half(value) : null;
+  return d && d >= from && d <= to ? d : null;
+};
+
+/** 依頼の項目を確かめる。足りない・おかしい項目は missing に入れる（聞く順） */
+export function normalizeRequest(req: ReceptionRequest | null, today: string): { ok: true; value: RequestCheckInput } | { ok: false; kind: RequestKind | null; missing: string[] } {
+  if (!req?.kind) return { ok: false, kind: null, missing: ["種類"] };
+  const missing: string[] = [];
+  const phone = half(req.phone ?? "").replace(/^\+81/, "0").replace(/[^0-9]/g, "");
+  const phoneOk = /^0[789]0\d{8}$/.test(phone);
+  if (req.kind === "recruit") {
+    const name = req.name?.trim() ?? "";
+    if (!name) missing.push("お名前");
+    const age = req.age;
+    if (age === null || age < 10 || age > 80) missing.push("年齢");
+    else if (age < 18) {
+      return { ok: true, value: { kind: "recruit", phone, reservationDate: null, newDate: null, newLabel: null, applicant: null, underage: true, note: null } };
+    }
+    if (!req.experience?.trim()) missing.push("経験");
+    if (!req.workStyle?.trim()) missing.push("働き方");
+    if (!phoneOk) missing.push("携帯電話番号");
+    if (missing.length) return { ok: false, kind: "recruit", missing };
+    return {
+      ok: true,
+      value: {
+        kind: "recruit", phone, reservationDate: null, newDate: null, newLabel: null, underage: false, note: req.note,
+        applicant: { name, age: age!, experience: req.experience!.trim(), workStyle: req.workStyle!.trim(), preferredDate: req.preferredDate?.trim() || null },
+      },
+    };
+  }
+  if (!phoneOk) missing.push("携帯電話番号");
+  const reservationDate = dateOk(req.reservationDate, addDays(today, -1), addDays(today, 60));
+  if (!reservationDate) missing.push("ご予約の日");
+  let newDate: string | null = null;
+  let newLabel: string | null = null;
+  if (req.kind === "change") {
+    newDate = dateOk(req.newDate, today, addDays(today, 30));
+    const newTime = businessTimeOk(req.newTime);
+    if (!newDate || !newTime) missing.push("変更後の日時");
+    else newLabel = `${dayLabel(newDate)} ${newTime}〜`;
+  }
+  if (missing.length) return { ok: false, kind: req.kind, missing };
+  return { ok: true, value: { kind: req.kind, phone, reservationDate, newDate, newLabel, applicant: null, underage: false, note: req.note } };
+}
+
+const REQUEST_QUESTION: Record<string, string> = {
+  携帯電話番号: "ご予約のときの携帯電話番号（11桁）を教えていただけますか。",
+  ご予約の日: "ご予約の日にちを教えていただけますか。",
+  変更後の日時: "ご希望の新しい日にちと開始時刻を教えていただけますか。",
+  お名前: "ご応募ありがとうございます。お名前（呼び名で大丈夫です）を教えていただけますか。",
+  年齢: "年齢を教えていただけますか。",
+  経験: "メンズエステのお仕事のご経験はありますか？",
+  働き方: "ご希望の働き方を教えていただけますか？（在籍・出稼ぎ）",
+};
+const RECRUIT_PHONE_QUESTION = "ご連絡用の携帯電話番号（11桁）を教えていただけますか。";
+
+/** 依頼の項目が足りないとき、次に聞く1つだけの質問（1問1投） */
+export function nextRequestQuestion(kind: RequestKind | null, missing: string[]) {
+  const first = missing[0];
+  if (kind === "recruit" && first === "携帯電話番号") return RECRUIT_PHONE_QUESTION;
+  return (first && REQUEST_QUESTION[first]) || "ご用件を教えていただけますか。";
+}
+
+export const UNDERAGE_REPLY = "ご応募ありがとうございます。申し訳ございませんが、18歳未満（高校生を含む）の方はご応募いただけません。ご理解いただけますと幸いです。";
+
+/** 依頼を受け付けたときのお客様への返事（決まった文面。キャンセル・変更をしたとは言わない） */
+export function requestAcceptedReply(v: RequestCheckInput, today: string) {
+  if (v.kind === "recruit") {
+    return "ご応募ありがとうございます。内容を確認のうえ、担当者から面接のご案内をいたします。少々お待ちください。";
+  }
+  if (v.kind === "change") {
+    return `ご予約の変更のご依頼を承りました。ご希望の日時（${v.newLabel}）でご案内できるか、スタッフが確認してご連絡いたします。変更が決まるまでは今のご予約のままとなりますので、少々お待ちください。`;
+  }
+  return [
+    "キャンセルのご依頼を承りました。スタッフがご予約を確認し、あらためてご連絡いたします。",
+    v.reservationDate === today ? "なお、ご予約の当日のキャンセルは、ご予約料金の全額をキャンセル料としていただいております。" : "",
+  ].filter(Boolean).join("\n");
+}
+
+/** スタッフ向けの要点（引き継ぎの理由・通知の見出し） */
+export function requestSummary(v: RequestCheckInput, matchCount: number) {
+  if (v.kind === "recruit") {
+    const a = v.applicant!;
+    return `求人の応募：${a.name}さん ${a.age}歳・経験${a.experience}・${a.workStyle}${a.preferredDate ? `・面接希望 ${a.preferredDate}` : ""}`;
+  }
+  const what = v.kind === "cancel" ? "キャンセルの依頼" : `変更の依頼（希望 ${v.newLabel}）`;
+  const found = matchCount === 1 ? "予約1件が見つかりました" : matchCount > 1 ? `予約が${matchCount}件あります` : "電話番号と日付で予約が見つかりません";
+  return `${what}：${v.reservationDate ? dayLabel(v.reservationDate) : ""}のご予約／${found}`;
+}
+
+/** オーナーの個人LINEへの通知文（電話は末尾4桁だけ） */
+export function ownerRequestText(input: {
+  accountLabel: string; value: RequestCheckInput; matchCount: number;
+  match: { date?: string; time?: string; cast?: string | null; customer?: string | null } | null; threadId: string; siteUrl: string;
+}) {
+  const v = input.value;
+  const head = v.kind === "recruit" ? `🌸 LINEで求人の応募（${input.accountLabel}）` : v.kind === "cancel" ? `🗑 LINEでキャンセルの依頼（${input.accountLabel}）` : `🔁 LINEで予約変更の依頼（${input.accountLabel}）`;
+  const lines = [head, requestSummary(v, input.matchCount)];
+  if (input.match?.date) lines.push(`該当：${dayLabel(input.match.date)} ${input.match.time ?? ""}〜 ${input.match.cast ?? ""}${input.match.customer ? `／${input.match.customer}様` : ""}`);
+  lines.push(`電話 ${maskPhone(v.phone)}`);
+  lines.push(`${input.siteUrl}/line-inbox?thread=${input.threadId}`);
+  return lines.join("\n");
+}
+
 /** 予約が確定したかのように読める返事は送らない（AIは確定しない） */
 const CONFIRMED_PATTERN = /(ご?予約).{0,10}(確定|完了|お取り(いた)?しました|取れました|お受けしました)|確定(いた)?しました/;
 export const SAFE_RESERVATION_REPLY = "ありがとうございます。空き状況を確認のうえ、スタッフより確定のご連絡をいたします。少々お待ちください。";
 export const DEFAULT_HANDOFF_REPLY = "お問い合わせありがとうございます。担当のスタッフが確認して、折り返しご連絡いたします。少々お待ちください。";
 
+/** キャンセル・変更をしたかのように読める返事も送らない（AIは予約を変えない） */
+const CHANGED_PATTERN = /(キャンセル|変更)(の手続き)?(が|を)?(完了|いたしました|致しました|しました|済み)/;
+export const SAFE_REQUEST_REPLY = "ありがとうございます。スタッフがご予約を確認し、あらためてご連絡いたします。少々お待ちください。";
+
 export function guardReply(reply: string, handoff: boolean) {
   const text = reply.replace(/\r/g, "").trim();
   if (!text) return handoff ? DEFAULT_HANDOFF_REPLY : "";
   if (CONFIRMED_PATTERN.test(text)) return SAFE_RESERVATION_REPLY;
+  if (CHANGED_PATTERN.test(text)) return SAFE_REQUEST_REPLY;
   return text.length > 900 ? `${text.slice(0, 899)}…` : text;
 }
 
