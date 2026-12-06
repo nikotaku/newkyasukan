@@ -196,6 +196,15 @@ try {
     // ログインに失敗した・画面が壊れた・魂セラピストの画面に入ったときは、次の作業のために開き直す
     const resetAdmin=async () => { await adminContext?.close().catch(()=>{}); adminContext=undefined; adminPage=undefined; };
     const firstLine=(error: unknown, secrets: unknown[]) => scrubSecrets(error instanceof Error?error.message.split('\n')[0]:String(error),secrets.filter((value): value is string => typeof value==='string' && value.length>0)).slice(0,300);
+    // 画面の結果（JSON）の中の文字から、ログイン情報を消す。長さは切らない（受け口が作業ごとに切りそろえる）
+    const scrubDeep=(value: unknown, secrets: unknown[]): unknown => {
+      const list=secrets.filter((secret): secret is string => typeof secret==='string' && secret.length>=3);
+      const walk=(item: unknown): unknown => typeof item==='string' ? list.reduce((text,secret)=>text.split(secret).join('***'),item)
+        : Array.isArray(item) ? item.map(walk)
+        : item && typeof item==='object' ? Object.fromEntries(Object.entries(item).map(([key,child])=>[key,walk(child)]))
+        : item;
+      return walk(JSON.parse(JSON.stringify(value ?? {})));
+    };
     // 終わった画面（履歴用）。大きすぎて送れないときは見えている範囲だけにする
     const screenshot=async (page: Page | undefined, fullPage: boolean) => {
       if(!page || page.isClosed()) return undefined;
@@ -239,7 +248,7 @@ try {
             submitting=true;
             await request({action:'submitting',...current});
           }});
-          await finish({action:'finish_profile',...current,outcome,screenshot:await screenshot(adminPage,true)});
+          await finish({action:'finish_profile',...current,outcome:scrubDeep(outcome,[work.adminLogin?.mail,work.adminLogin?.password,work.plan?.soulLogin?.password]),screenshot:await screenshot(adminPage,true)});
         } catch(error) {
           ok=false;
           const uncertain=submitting || (error instanceof Error && error.name==='EstamaSubmissionUncertainError');
@@ -279,7 +288,7 @@ try {
           const payload={token:work.token,mode:work.mode,batchId:work.batchId,paths:work.paths,selectors:work.selectors,scriptKeywords:work.scriptKeywords};
           if(work.mode==='therapist-appeal') await therapistAppealHandler({method:'POST',body:{token:work.token},query:{}},res);
           else await handleEstamaScoutRequest({method:'POST',body:payload},res);
-          await request({action:'finish_task',...current,httpStatus,body:JSON.parse(scrubSecrets(JSON.stringify(body ?? {}),secrets.filter((value): value is string => typeof value==='string' && value.length>0)))});
+          await request({action:'finish_task',...current,httpStatus,body:scrubDeep(body,secrets)});
         } catch(error) {
           ok=false;
           await request({action:'finish_task',...current,error:firstLine(error,secrets)}).catch(()=>{leaseLost=true;});
