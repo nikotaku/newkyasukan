@@ -167,9 +167,9 @@ async function buildEvent(event: string, id: string, resubmitted = false): Promi
     const [message] = await sb(`line_customer_messages?id=eq.${id}&select=id,store_id,thread_id,text,direction`);
     if (!message || message.direction !== "in") return null;
     const [thread] = await sb(`line_customer_threads?id=eq.${message.thread_id}&select=id,display_name`);
-    const [settings] = await sb(`line_customer_settings?store_id=eq.${message.store_id}&select=auto_reply,wait_minutes,enabled`);
-    const autoMinutes = settings?.enabled && settings?.auto_reply ? settings.wait_minutes : null;
-    return { message: lineInboxMessage({ threadId: message.thread_id, displayName: thread?.display_name ?? null, text: message.text ?? "", autoMinutes }), storeId: message.store_id };
+    const [settings] = await sb(`line_customer_settings?store_id=eq.${message.store_id}&select=auto_reply,wait_minutes,wait_seconds,enabled`);
+    const autoSeconds = settings?.enabled && settings?.auto_reply ? (settings.wait_seconds ?? (settings.wait_minutes ?? 5) * 60) : null;
+    return { message: lineInboxMessage({ threadId: message.thread_id, displayName: thread?.display_name ?? null, text: message.text ?? "", autoSeconds }), storeId: message.store_id };
   }
   if (event === "line_inbox_failed") {
     const [thread] = await sb(`line_customer_threads?id=eq.${id}&select=id,store_id,display_name,error,status`);
