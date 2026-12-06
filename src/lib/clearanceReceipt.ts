@@ -81,10 +81,23 @@ function stepH(subLines: number): number {
  * 清算明細の画像を描く（管理画面の承認・ダウンロードと、セラピストのマイページで同じものを出す）。
  * Wセラピスト（「りりか&ももか」）は1人ずつの明細を2枚、横に並べる。
  */
-export function renderClearanceReceipt(data: ClearanceReceiptData): HTMLCanvasElement {
+export type ClearanceReceiptMode = "standard" | "referrer";
+
+// 実名は描画せず、名前と無関係な固定のモザイク模様を描く。
+function drawAnonymousName(ctx: CanvasRenderingContext2D, x: number, y: number, cell: number) {
+  const colors = ["#9ca3af", "#d1d5db", "#b4bac3", "#e5e7eb"];
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 12; col++) {
+      ctx.fillStyle = colors[(col * 3 + row * 2 + Math.floor(col / 3)) % colors.length];
+      ctx.fillRect(x + col * cell, y + row * cell, cell, cell);
+    }
+  }
+}
+
+export function renderClearanceReceipt(data: ClearanceReceiptData, mode: ClearanceReceiptMode = "standard"): HTMLCanvasElement {
   const names = splitPairNames(data.castName);
-  if (!names) return renderSingleReceipt(data);
-  const cards = names.map((name, index) => renderSingleReceipt(data, { name, index: index as 0 | 1 }));
+  if (!names) return renderSingleReceipt(data, undefined, mode);
+  const cards = names.map((name, index) => renderSingleReceipt(data, { name, index: index as 0 | 1 }, mode));
   const scale = 2;
   const gap = 12 * scale;
   const margin = 6 * scale;
@@ -108,7 +121,8 @@ export function renderClearanceReceipt(data: ClearanceReceiptData): HTMLCanvasEl
 }
 
 /** 1人分の明細。pair があれば金額を2人分と1人分の両方で出す（Wセラピスト） */
-function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; index: 0 | 1 }): HTMLCanvasElement {
+function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; index: 0 | 1 }, mode: ClearanceReceiptMode = "standard"): HTMLCanvasElement {
+  const anonymous = mode === "referrer";
   // Wセラピスト：料金・売上・現金は「2人分 (この人の分)」、給与・経費は「この人の分 (2人分)」
   const total = (value: number, sign = "") => (pair ? pairTotalFirst(value, pair.index, sign) : `${sign}${yen(value)}`);
   const share = (value: number, sign = "") => (pair ? pairShareFirst(value, pair.index, sign) : `${sign}${yen(value)}`);
@@ -120,7 +134,7 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
   const measureCanvas = document.createElement("canvas");
   const mctx = measureCanvas.getContext("2d")!;
   mctx.font = `13px ${FONT}`;
-  const methodLines = data.payoutMethod.trim()
+  const methodLines = !anonymous && data.payoutMethod.trim()
     ? wrapText(mctx, data.payoutMethod.trim(), contentW)
     : [];
   const deductionItems = data.deductionItems.filter((item) => item.amount > 0);
@@ -139,13 +153,14 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
   H += 24; // テーブルヘッダ
   H += data.reservations.length * 46; // 予約行
   H += 16; // 区切り
-  H += summaryRowCount * 26;
+  H += summaryRowCount * 26 + (anonymous ? 30 : 0);
   H += 12; // 区切り
   H += 16 + 3 * 32 + 8; // ❶現金預かり・❷店落ち・❸投函（3行）
   if (methodLines.length > 0) {
     H += 16 + 20 + methodLines.length * 20;
   }
-  // 精算フロー
+  // 通常版だけに精算フロー・発行日時を含める。
+  if (!anonymous) {
   H += 24; // gap
   H += 16; // 区切り線
   H += 54; // ヘッダーバナー(40) + gap(14)
@@ -154,6 +169,7 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
   H += stepH(1) + 8; // ❸ ポータル（1サブ行）
   H += 8 + 26 + 32;  // クロージングメッセージ
   H += 36; // フッター
+  }
   H += pad;
 
   const canvas = document.createElement("canvas");
@@ -191,7 +207,13 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
   // セラピスト名
   ctx.fillStyle = ink;
   ctx.font = `bold 18px ${FONT}`;
-  ctx.fillText(`${pair?.name ?? data.castName} 様`, pad, y + 18);
+  if (anonymous) {
+    drawAnonymousName(ctx, pad, y, 6);
+    ctx.fillStyle = ink;
+    ctx.fillText("様", pad + 80, y + 18);
+  } else {
+    ctx.fillText(`${pair?.name ?? data.castName} 様`, pad, y + 18);
+  }
   y += 32;
 
   // 区切り
@@ -221,7 +243,11 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
     ctx.fillText(timeStr, pad, y + 16);
     const timeW = ctx.measureText(timeStr).width;
     ctx.font = `13px ${FONT}`;
-    ctx.fillText(r.customer_name, pad + timeW + 10, y + 16);
+    if (anonymous) {
+      drawAnonymousName(ctx, pad + timeW + 10, y + 4, 4);
+    } else {
+      ctx.fillText(r.customer_name, pad + timeW + 10, y + 16);
+    }
     ctx.fillStyle = muted;
     ctx.font = `11px ${FONT}`;
     ctx.fillText(r.course_name, pad, y + 34);
@@ -268,12 +294,28 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
     summaryRow("交通費", share(data.transportationFee, "+ "));
   }
   for (const item of deductionItems) {
-    summaryRow(item.label || "その他控除", share(item.amount, "- "));
+    summaryRow(anonymous ? "その他控除" : item.label || "その他控除", share(item.amount, "- "));
   }
   for (const item of salaryAdjustmentItems) {
-    summaryRow(item.label || "給与不足分", share(item.amount, "+ "), { color: "#047857" });
+    summaryRow(anonymous ? "給与調整" : item.label || "給与不足分", share(item.amount, "+ "), { color: "#047857" });
   }
-  summaryRow("セラピスト給与", share(data.salary), { color: primary, bold: true });
+  if (anonymous) {
+    ctx.fillStyle = "#ecfdf5";
+    roundRect(ctx, pad, y, contentW, 50, 7);
+    ctx.fill();
+    ctx.fillStyle = "#047857";
+    ctx.fillRect(pad, y + 7, 4, 36);
+    ctx.textAlign = "left";
+    ctx.font = `bold 18px ${FONT}`;
+    ctx.fillText("セラピスト給与", pad + 14, y + 32);
+    ctx.textAlign = "right";
+    ctx.font = `bold 28px ${FONT}`;
+    ctx.fillText(share(data.salary), right - 12, y + 34, contentW - 190);
+    ctx.textAlign = "left";
+    y += 56;
+  } else {
+    summaryRow("セラピスト給与", share(data.salary), { color: primary, bold: true });
+  }
 
   // ❶❷❸ 3行サマリー
   ctx.strokeStyle = line;
@@ -315,6 +357,8 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
     payoutRow("❸", "投函金額", total(cashPayout), { highlight: true });
   }
   y += 8;
+
+  if (anonymous) return canvas;
 
   // 投函方法
   if (methodLines.length > 0) {
@@ -560,18 +604,19 @@ export function clearanceReceiptDataUrl(data: ClearanceReceiptData) {
   return renderClearanceReceipt(data).toDataURL("image/png");
 }
 
-export function downloadClearanceReceipt(data: ClearanceReceiptData): void {
-  const canvas = renderClearanceReceipt(data);
+export function downloadClearanceReceipt(data: ClearanceReceiptData, mode: ClearanceReceiptMode = "standard"): void {
+  const canvas = renderClearanceReceipt(data, mode);
   canvas.toBlob(async (blob) => {
     if (!blob) return;
-    const fileName = `清算明細_${data.castName}_${format(data.date, "yyyyMMdd")}.png`;
+    const dateKey = format(data.date, "yyyyMMdd");
+    const fileName = mode === "referrer" ? `紹介者用明細_${dateKey}.png` : `清算明細_${data.castName}_${dateKey}.png`;
 
     // iOS/Android: Web Share API でファイルを直接共有（blob URL が飛ばないようにする）
     if (typeof navigator.canShare === "function") {
       const file = new File([blob], fileName, { type: "image/png" });
       if (navigator.canShare({ files: [file] })) {
         try {
-          await navigator.share({ files: [file], title: `清算明細 ${data.castName}` });
+          await navigator.share({ files: [file], title: mode === "referrer" ? "清算明細" : `清算明細 ${data.castName}` });
           return;
         } catch (e) {
           if ((e as Error).name === "AbortError") return; // キャンセル

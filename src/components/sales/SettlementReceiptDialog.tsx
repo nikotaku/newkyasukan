@@ -16,6 +16,7 @@ interface SettlementReceiptDialogProps {
   approving: boolean;
   onApprove: () => void;
   onDownload: () => void;
+  onDownloadReferrer: () => void;
   onClose: () => void;
 }
 
@@ -27,6 +28,7 @@ export function SettlementReceiptDialog({
   approving,
   onApprove,
   onDownload,
+  onDownloadReferrer,
   onClose,
 }: SettlementReceiptDialogProps) {
   const imageUrl = useMemo(() => (receipt ? clearanceReceiptDataUrl(receipt) : null), [receipt]);
@@ -83,11 +85,14 @@ export function SettlementReceiptDialog({
           </div>
         )}
 
-        <div className="flex gap-2 pt-1">
+        <div className="flex flex-wrap gap-2 pt-1">
           <Button variant="outline" onClick={onDownload} disabled={!receipt}>
             <Download size={14} className="mr-1.5" />保存
           </Button>
-          <Button className="flex-1" onClick={onApprove} disabled={!receipt || approving}>
+          <Button variant="outline" onClick={onDownloadReferrer} disabled={!receipt}>
+            <Download size={14} className="mr-1.5" />紹介者用明細
+          </Button>
+          <Button className="flex-1 min-w-[140px]" onClick={onApprove} disabled={!receipt || approving}>
             {approving
               ? <Loader2 size={14} className="mr-2 animate-spin" />
               : <CheckCircle size={14} className="mr-2" />}

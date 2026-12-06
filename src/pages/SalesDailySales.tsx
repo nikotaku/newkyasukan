@@ -508,11 +508,11 @@ export default function SalesDailySales({ embedded = false }: { embedded?: boole
     }
   };
 
-  const handleDownloadReceipt = (group: CastGroup) => {
+  const handleDownloadReceipt = (group: CastGroup, forReferrer = false) => {
     const input = clearanceInputs[group.castId];
     if (!input) return;
-    downloadClearanceReceipt(buildReceiptData(selectedDate, group, input));
-    toast.success(`${group.castName} の清算明細をダウンロードしました`);
+    downloadClearanceReceipt(buildReceiptData(selectedDate, group, input), forReferrer ? "referrer" : "standard");
+    if (!forReferrer) toast.success(`${group.castName} の清算明細をダウンロードしました`);
   };
 
   const handleClear = async (group: CastGroup) => {
@@ -1308,7 +1308,7 @@ export default function SalesDailySales({ embedded = false }: { embedded?: boole
                         />
                       </div>
 
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         {/* 明細の画像を見てから「金額を承認」（承認すると明細がマイページに届く） */}
                         <Button
                           className="flex-1"
@@ -1329,6 +1329,9 @@ export default function SalesDailySales({ embedded = false }: { embedded?: boole
                           title="清算明細をダウンロード（セラピスト送付用）"
                         >
                           <Download size={14} className="mr-2" />明細
+                        </Button>
+                        <Button variant="outline" className="w-full sm:w-auto" onClick={() => handleDownloadReceipt(g, true)}>
+                          <Download size={14} className="mr-2" />紹介者用明細
                         </Button>
                       </div>
 
@@ -1364,6 +1367,7 @@ export default function SalesDailySales({ embedded = false }: { embedded?: boole
         approving={Boolean(receiptInput?.submitting)}
         onApprove={() => receiptGroup && handleClear(receiptGroup)}
         onDownload={() => receiptGroup && handleDownloadReceipt(receiptGroup)}
+        onDownloadReferrer={() => receiptGroup && handleDownloadReceipt(receiptGroup, true)}
         onClose={() => setReceiptCastId(null)}
       />
     </AdminPageShell>
