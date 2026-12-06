@@ -333,16 +333,20 @@
 - 送信は DBトリガー `trg_push_notify()` → Edge Function `push-notify`（`x-push-notify-secret` は Vault の `push_notify_internal_secret`）。購読がない店舗では呼ばない。暗号化とVAPID署名は `_shared/webPush.ts`（外部ライブラリなし）。VAPIDの鍵は Vault の `web_push_vapid_public_key` / `web_push_vapid_private_jwk`（公開鍵は `src/lib/adminPush.ts` にも載せている）
 - テスト: `npm run test:push-notify`
 
-## 公式LINEの見張り・自動応答（LINE対応 /line-inbox）
+## 公式LINEの見張り・AI受付（LINE対応 /line-inbox）
 
-- お客様用の公式LINE（艶華は @423clcez、`store_info.line_url`）に届いたメッセージを記録して管理画面アプリへスマホ通知（topic `line_inbox`）し、決めた時間（既定5分）のうちにスタッフが返信・「対応済み」にしなければ、AI（Claude、`claude-sonnet-5-5`）が一次対応の返事を送る。返事の最後に「（自動応答）スタッフが確認でき次第…」を付ける。予約の確定・空きの約束・住所の詳細はAIに言わせない（プロンプトは `supabase/functions/_shared/lineCustomerReply.ts`）
-- **LINE公式アカウントのアプリ（チャット）で手で返信したことはAPIで分からない**。アプリで返したら「LINE対応」で「対応済み」を押す。管理画面から返信すると自動で対応済みになる（AIの下書きボタンあり）
-- つなぎ方：「LINE対応」の「設定」（店長・オーナー）でチャネルID・チャネルシークレット（Vault `line_customer_channel:<store_id>`）を保存 → 出てくる Webhook URL（`line-customer-webhook?k=<line_customer_settings.webhook_key>`）を LINE Developers に貼り Webhook オン → Official Account Manager の応答設定で チャット・Webhook ともオン。トークンは Channel ID / secret から15分のステートレストークンを都度発行（長期トークンは発行し直さない）
-- 表：`line_customer_settings` / `line_customer_threads`（status: waiting → replying → auto_replied / handled / failed）/ `line_customer_messages`（direction: in / staff / ai）。RPC `record_line_customer_message` / `claim_line_auto_reply`（二重送信防止）/ `finish_line_customer_reply` / `mark_line_thread_handled`
-- 流れ：Webhook → `line-customer-webhook` が記録（返事はしない）→ DBトリガー `trg_push_notify` → push-notify。pg_cron `line-customer-auto-reply-every-minute` → `private.dispatch_line_auto_replies()`（時間を過ぎた返事待ちがあるときだけ。12時間より古いものは対象外）→ Edge Function `line-customer-reply`（`x-line-customer-secret` は Vault の `line_customer_internal_secret`）。送れなかったら failed にしてスマホ通知
-- AIに渡す事実：店舗情報・コース料金（`get_public_back_rates`）・指名料・オプション・今日と明日の出勤。設定の「AIへの追加の指示」で足せる。Anthropic の鍵は既存の Edge Function Secret `ANTHROPIC_API_KEY`
-- 自動応答はプッシュメッセージなので、LINE公式アカウントの月の送信数（無料枠）を使う
-- テスト: `npm run test:line-customer`
+- 計画は `docs/line-ai-automation-implementation.md`（2026-12-07〜）。お客様用の公式LINEは **メイン・サブの2アカウント**（`line_customer_channels`、account_key = main / sub。艶華のメインは @423clcez）。返事・ルール・AI受付の設定は店舗で共通（`line_customer_settings`）。メインは今までの設定（`line_customer_settings` の enabled・webhook_key・接続結果）をトリガー `trg_sync_main_line_channel` で写すので、Webhook URL は変わらない。認証情報は Vault の `line_customer_channel:<store_id>`（メイン）／`line_customer_channel:<store_id>:sub`（サブ、RPC `save_line_customer_sub_channel`）。Lハーネスへの転送はメインだけ
+- 会話（`line_customer_threads`）はアカウントごと（一意は channel_id × line_user_id。同じプロバイダーだと userId が同じになるため）。記録は RPC `record_line_customer_message_v2(p_channel_id, …)`、Edge は `get_line_customer_channel_v2(p_webhook_key | p_channel_id)`
+- 届いたメッセージを記録して管理画面アプリへスマホ通知（topic `line_inbox`）。決めた時間（既定5分）のうちにスタッフが返信・「対応済み」にしなければ、**AI受付**（`supabase/functions/_shared/lineAiReception.ts`、AIは `_shared/aiJson.ts`＝Gemini（Vault `gemini_api_key`）→ 混んでいれば Claude）が返事をする。**自動応答（`auto_reply`）は設定画面でオンにするまで動かない**（2026-12-07 時点でオフ。テスト・スタッフ確認のあとでオンにする）
+- AIは返事の文と「意図（faq / reservation / change / cancel / recruit / complaint / other / none）・引き継ぎ・予約の項目」をJSONで返すだけで、`line-customer-reply` が確かめてから動く。事実は毎回艶華OSから読む（店舗情報・コース・オプション・指名料・クーポン（`discounts` の公開分）・キャンペーン（`campaigns`）・今日と明日の出勤と「最短◯時〜」（RPC `line_ai_availability` ＝ HPと同じ `private.pr_slot`）・求人（`pr_desk_settings.job_text`）・設定の「AIへの追加の指示」）。過去の会話は話し方の参考だけ。AIであることは強調しないが、直接聞かれたら自動の受付だと正直に答える
+- **予約はAIが確定しない**：日時・セラピスト（またはフリー）・コース（分）・お名前・携帯電話（11桁）がそろったら、RPC `create_line_reservation_request` がえすたま仮予約と同じ表 `estama_reservation_requests`（`source = 'line'`・`line_thread_id`）に入れ、同じ判定（`private.check_estama_request`：出勤なし・時間外・休憩・重なり・新規のコース上限）を付ける。お客様には決まった文（`provisionalReply`「仮予約としてお預かりしました…確定のご連絡をいたします」）、判定が ok / free 以外なら「確認して折り返します」＋引き継ぎ。承認は予約一覧の「仮予約（えすたま・LINE）」タブの「予約表に登録」（`/admin-schedule?estama=<id>`、緑の LINE の札）。確定と読める返事は `guardReply` が差し替える。深夜は営業日＋24時台で聞き、暦日に直して保存
+- **引き継ぎ**：予約の変更・キャンセル・クレーム・体調・返金・求人の応募・答えられない質問は「確認して折り返します」と返し、会話を返事待ちにしてその会話のAIを止める（`handoff_at`・`handoff_reason`・`ai_suspended_until = infinity`、RPC `set_line_thread_ai_result`）。スタッフが返信・「対応済み」にしても24時間はAIを止める（引き継ぎ中はずっと）。受信箱の「AIに戻す」（RPC `resume_line_thread_ai`）で戻す
+- **オーナーの個人LINEへの通知**：設定の「通知先を登録する」（RPC `create_line_owner_code`、6桁・30分・5回まで）→ オーナーが個人LINEから公式アカウント（メインかサブ）へ「通知登録 123456」と送る → Webhook が `line_owner_contacts` に登録（userId は画面・ログに出さない、会話には残さない）。引き継ぎ・仮予約・送信失敗は `line_ai_events`（dedupe_key で1回だけ）に残し、登録したLINEへプッシュ（`get_line_owner_targets`、結果は `owner_status` / `last_error`）。管理画面アプリへのスマホ通知は 引き継ぎ・失敗＝push-notify の `line_ai`（topic `line_inbox`）、仮予約＝ `estama_reserve`（「LINEの仮予約」、topic `web_booking`）。通知先が無い・送れないときもスマホ通知は出る
+- LINE公式アカウントのアプリ（チャット）で手で返信したことはAPIで分からない。アプリで返したら「LINE対応」で「対応済み」を押す。管理画面から返信すると自動で対応済み（AIの下書きボタンあり、`LINE_AI_RECEPTION_ENABLED`）
+- つなぎ方：「LINE対応」の「設定」（店長・オーナー）でチャネルID・チャネルシークレットを保存 → 出てくる Webhook URL（`line-customer-webhook?k=<アカウントの webhook_key>`）を LINE Developers に貼り Webhook オン → Official Account Manager の応答設定で チャット・Webhook ともオン。サブは同じ画面の「サブのアカウント」。トークンは Channel ID / secret から15分のステートレストークンを都度発行
+- 流れ：pg_cron `line-customer-auto-reply-every-minute` → `private.dispatch_line_auto_replies()`（アカウントが受信中・自動応答オン・AIを止めていない・12時間以内の返事待ちだけ）→ Edge Function `line-customer-reply`（`x-line-customer-secret` は Vault の `line_customer_internal_secret`）。送れなかったら failed にしてスマホ通知
+- 自動応答・オーナーへの通知はプッシュメッセージなので、LINE公式アカウントの月の送信数（無料枠）を使う（通知登録の返事は replyToken で無料）
+- テスト: `npm run test:line-customer`（`tests/lineAiReception.test.ts` を含む）。Edge Function の型は `deno check`（npx deno）
 
 ## セラピストへの予約通知（マイページのスマホ通知に一本化）
 

@@ -1,15 +1,18 @@
-// お客様用LINE公式アカウントの Webhook（LINE対応）。
-// LINE Developers の Webhook URL に https://<project>.supabase.co/functions/v1/line-customer-webhook?k=<店舗の鍵> を設定する。
+// お客様用LINE公式アカウントの Webhook（LINE対応）。メイン・サブの2アカウント（line_customer_channels）。
+// LINE Developers の Webhook URL に https://<project>.supabase.co/functions/v1/line-customer-webhook?k=<アカウントの鍵> を設定する。
+// オーナーが個人LINEから「通知登録 123456」（管理画面で出したコード）を送ると、そのLINEをオーナーの通知先に登録する（会話には残さない）。
 // お客様（1対1のトーク）から届いたメッセージを記録して返事待ちにし、スマホ通知はDBトリガー（push-notify の line_inbox）が送る。
 // 返事はしない（LINE公式アカウントの管理画面のチャット・自動応答はそのまま使える）。5分たっても返事が無ければ line-customer-reply が一次対応する。
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { messageToText, verifyLineSignature } from "../_shared/lineCustomerReply.ts";
-import { getLineProfile, issueLineToken, isHarnessRelay } from "../_shared/lineCustomerApi.ts";
+import { getLineProfile, issueLineToken, isHarnessRelay, replyLineMessage } from "../_shared/lineCustomerApi.ts";
+import { parseOwnerRegistration } from "../_shared/lineAiReception.ts";
 
 interface LineEvent {
   type?: string;
   mode?: string;
   webhookEventId?: string;
+  replyToken?: string;
   unsend?: { messageId?: string };
   deliveryContext?: { isRedelivery?: boolean };
   source?: { type?: string; userId?: string };
@@ -20,7 +23,7 @@ import { fetchLineImage, LINE_MEDIA_BUCKET } from "../_shared/lineCustomerMedia.
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
-type Channel = { storeId: string; enabled: boolean; channelId: string | null; channelSecret: string | null; forwardWebhook?: string | null };
+type Channel = { id: string; storeId: string; label: string; enabled: boolean; channelId: string | null; channelSecret: string | null; forwardWebhook?: string | null };
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("ok");
@@ -28,9 +31,9 @@ Deno.serve(async (req) => {
   if (!/^[0-9a-f]{32}$/.test(key)) return new Response("not found", { status: 404 });
 
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-  const { data, error } = await sb.rpc("get_line_customer_channel", { p_webhook_key: key });
+  const { data, error } = await sb.rpc("get_line_customer_channel_v2", { p_webhook_key: key });
   const channel = data as Channel | null;
-  if (error || !channel?.storeId || !channel.channelSecret) return new Response("not found", { status: 404 });
+  if (error || !channel?.id || !channel.channelSecret) return new Response("not found", { status: 404 });
 
   const raw = await req.text();
   if (!(await verifyLineSignature(raw, req.headers.get("x-line-signature"), channel.channelSecret))) {
@@ -58,7 +61,7 @@ Deno.serve(async (req) => {
   for (const ev of events) {
     if (ev.type === "unsend" && ev.unsend?.messageId && ev.source?.userId) {
       const { data: thread } = await sb.from("line_customer_threads").select("id")
-        .eq("store_id", channel.storeId).eq("line_user_id", ev.source.userId).maybeSingle();
+        .eq("channel_id", channel.id).eq("line_user_id", ev.source.userId).maybeSingle();
       if (thread) {
         const { data: message } = await sb.from("line_customer_messages").select("id,media_path,text")
           .eq("thread_id", thread.id).eq("line_message_id", ev.unsend.messageId).maybeSingle();
@@ -75,6 +78,28 @@ Deno.serve(async (req) => {
     if (ev.type !== "message" || ev.mode === "standby" || ev.source?.type !== "user" || !ev.source.userId) continue;
     const text = messageToText(ev.message);
     if (text === null) continue;
+    // オーナーの通知先の登録（管理画面で出したコード）。合っていれば会話には残さない
+    const code = ev.message?.type === "text" ? parseOwnerRegistration(ev.message.text) : null;
+    if (code) {
+      try {
+        token ??= channel.channelId ? await issueLineToken(channel.channelId, channel.channelSecret) : null;
+        const owner = token ? await getLineProfile(token, ev.source.userId) : null;
+        const { data: registered } = await sb.rpc("register_line_owner_contact", {
+          p_channel_id: channel.id, p_line_user_id: ev.source.userId, p_display_name: owner?.displayName ?? null, p_code: code,
+        });
+        const result = registered as { ok?: boolean; reason?: string } | null;
+        if (result?.ok || result?.reason === "wrong_code") {
+          if (token && ev.replyToken) {
+            await replyLineMessage(token, ev.replyToken, result.ok
+              ? `このLINEを艶華OSの通知先（${channel.label}）に登録しました。引き継ぎ・仮予約のお知らせをここに送ります。`
+              : "登録コードが違うか、期限が切れています。管理画面でコードを出し直してください。");
+          }
+          continue;
+        }
+      } catch (err) {
+        console.error("line-customer-webhook owner", err instanceof Error ? err.message : String(err));
+      }
+    }
     let profile: { displayName?: string; pictureUrl?: string } | null = null;
     try {
       token ??= channel.channelId ? await issueLineToken(channel.channelId, channel.channelSecret) : null;
@@ -82,8 +107,8 @@ Deno.serve(async (req) => {
     } catch (err) {
       console.error("line-customer-webhook profile", err instanceof Error ? err.message : String(err));
     }
-    const { error: recordError } = await sb.rpc("record_line_customer_message", {
-      p_store_id: channel.storeId,
+    const { error: recordError } = await sb.rpc("record_line_customer_message_v2", {
+      p_channel_id: channel.id,
       p_line_user_id: ev.source.userId,
       p_display_name: profile?.displayName ?? null,
       p_picture_url: profile?.pictureUrl ?? null,

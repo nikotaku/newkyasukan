@@ -22,12 +22,14 @@ import {
   mergeLineMessages,
   filterLineThreads,
   STATUS_LABEL,
+  aiPaused,
+  INTENT_LABEL,
   needsStaff,
   waitingInfo,
   type LineMessage,
   type LineThread,
 } from "@/lib/lineInbox";
-import { AI_GENERATION_ENABLED } from "@/lib/aiFeatures";
+import { LINE_AI_RECEPTION_ENABLED } from "@/lib/aiFeatures";
 
 // LINE対応：お客様用の公式LINEに届いたメッセージを見て、ここから返信するか「対応済み」にする。
 // LINE公式アカウントのアプリで返信したことはシステムから分からないので、そちらで返したら「対応済み」を押す。
@@ -74,6 +76,17 @@ export default function LineInbox() {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
+
+  // メイン・サブのアカウント名（2つ以上あるときだけ会話に出す）
+  const [channelLabels, setChannelLabels] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (!storeId) return;
+    void untyped("line_customer_channels").select("id,label").eq("store_id", storeId)
+      .then(({ data }: { data: Array<{ id: string; label: string }> | null }) => {
+        const rows = data ?? [];
+        setChannelLabels(rows.length > 1 ? Object.fromEntries(rows.map((r) => [r.id, r.label])) : {});
+      });
+  }, [storeId]);
 
   const loadThreads = useCallback(async () => {
     if (!storeId) return;
@@ -209,6 +222,15 @@ export default function LineInbox() {
     }
   };
 
+  const resumeAi = async () => {
+    if (!current) return;
+    const { error } = await (supabase.rpc as unknown as (n: string, a: Record<string, unknown>) => Promise<{ error: { message: string } | null }>)(
+      "resume_line_thread_ai", { p_thread_id: current.id },
+    );
+    if (error) toast.error(error.message);
+    else { toast.success("この会話はまたAIが受付します"); void loadThreads(); }
+  };
+
   const markHandled = async () => {
     if (!current) return;
     setBusy("handled");
@@ -296,9 +318,11 @@ export default function LineInbox() {
                         <p className="text-xs truncate text-muted-foreground mt-0.5">{t.last_message_text}</p>
                         <div className="mt-1 flex items-center gap-1.5">
                           <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium", badge.className)}>{badge.label}</span>
+                          {t.handoff_at && aiPaused(t, now) && <span className="rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-medium text-orange-800">引き継ぎ</span>}
+                          {t.channel_id && channelLabels[t.channel_id] && <span className="rounded-full border px-1.5 py-0.5 text-[10px] text-muted-foreground">{channelLabels[t.channel_id]}</span>}
                           {wait && (
                             <span className="text-[10px] text-muted-foreground">
-                              {wait.elapsed}分経過{wait.remaining !== null && wait.remaining > 0 && `・あと${wait.remaining}分で自動応答`}
+                              {wait.elapsed}分経過{wait.remaining !== null && wait.remaining > 0 && !aiPaused(t, now) && `・あと${wait.remaining}分でAIが受付`}
                             </span>
                           )}
                         </div>
@@ -324,8 +348,18 @@ export default function LineInbox() {
                     <p className="text-[11px] text-muted-foreground">
                       {STATUS_LABEL[current.status].label}
                       {current.error && `：${current.error}`}
+                      {current.ai_intent && INTENT_LABEL[current.ai_intent] && `・用件：${INTENT_LABEL[current.ai_intent]}`}
+                      {current.channel_id && channelLabels[current.channel_id] && `・${channelLabels[current.channel_id]}`}
                     </p>
+                    {current.handoff_at && current.handoff_reason && aiPaused(current, now) && (
+                      <p className="text-[11px] text-orange-800">🙋 AIから引き継ぎ：{current.handoff_reason}</p>
+                    )}
                   </div>
+                  {aiPaused(current, now) && (
+                    <Button size="sm" variant="ghost" onClick={() => void resumeAi()} disabled={busy !== null} title="この会話をまたAIが受付するようにする">
+                      AIに戻す
+                    </Button>
+                  )}
                   {needsStaff(current) && (
                     <Button size="sm" variant="outline" onClick={() => void markHandled()} disabled={busy !== null}>
                       {busy === "handled" ? <Loader2 size={14} className="mr-1 animate-spin" /> : <CheckCircle2 size={14} className="mr-1" />}対応済み
@@ -398,7 +432,7 @@ export default function LineInbox() {
                     className="min-h-[44px] resize-none"
                   />
                   <div className="flex flex-col gap-1 shrink-0">
-                    {AI_GENERATION_ENABLED && (
+                    {LINE_AI_RECEPTION_ENABLED && (
                       <Button variant="outline" size="sm" onClick={() => void makeDraft()} disabled={busy !== null} title="AIで下書き" aria-label="AIで下書き">
                         {busy === "draft" ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
                       </Button>

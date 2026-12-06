@@ -1,5 +1,5 @@
 // 管理画面を「ホーム画面に追加」したアプリへのプッシュ通知（LINE通知と並行して送る試験運用）。
-//  - { event: "web_booking" | "sms_reply" | "sms_failed" | "sms_retry_delivered" | "sms_balance" | "estama_scout" | "estama_login" | "daily_sales" | "settlement_transfer" | "line_inbox" | "line_inbox_failed" | "estama_reserve" | "subscription" | "promotion_task", id, resubmitted? } … DBトリガーから（x-push-notify-secret）
+//  - { event: "web_booking" | "sms_reply" | "sms_failed" | "sms_retry_delivered" | "sms_balance" | "estama_scout" | "estama_login" | "daily_sales" | "settlement_transfer" | "line_inbox" | "line_inbox_failed" | "line_ai" | "estama_reserve" | "subscription" | "promotion_task", id, resubmitted? } … DBトリガーから（x-push-notify-secret）
 //  - { action: "test" } … ログイン中のスタッフが自分の端末にテスト通知を送る（JWT）
 // 購読（push_subscriptions）の topics に含まれる通知だけを、その店舗の端末へ送る。SMS残高は全店舗の購読へ。
 // 送れなくなった購読（アプリ削除・通知オフ）は消す。VAPIDの鍵は Vault（RPC get_web_push_vapid）。
@@ -9,6 +9,7 @@ import {
   dailySalesMessage,
   estamaLoginMessage,
   estamaReserveMessage,
+  lineAiEventMessage,
   estamaScoutMessage,
   lineInboxFailedMessage,
   lineInboxMessage,
@@ -175,9 +176,15 @@ async function buildEvent(event: string, id: string, resubmitted = false): Promi
     if (!thread || thread.status !== "failed") return null;
     return { message: lineInboxFailedMessage(thread), storeId: thread.store_id, topic: "line_inbox" };
   }
+  if (event === "line_ai") {
+    const [row] = await sb(`line_ai_events?id=eq.${id}&select=id,store_id,thread_id,kind,summary`);
+    if (!row || row.kind === "reservation") return null;
+    const [thread] = row.thread_id ? await sb(`line_customer_threads?id=eq.${row.thread_id}&select=display_name`) : [null];
+    return { message: lineAiEventMessage(row, thread?.display_name ?? null), storeId: row.store_id, topic: "line_inbox" };
+  }
   if (event === "estama_reserve") {
     const [request] = await sb(
-      `estama_reservation_requests?id=eq.${id}&select=id,store_id,hope_date,hope_time,nomination_label,is_free,course_minutes,customer_name,check_status,check_note,status`,
+      `estama_reservation_requests?id=eq.${id}&select=id,store_id,hope_date,hope_time,nomination_label,is_free,course_minutes,customer_name,check_status,check_note,status,source`,
     );
     if (!request || request.status !== "new") return null;
     // WEB予約と同じ通知の種類（web_booking）を受け取っている端末へ
