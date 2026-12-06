@@ -19,6 +19,7 @@ import { DEFAULT_RESERVATION_INTERVAL_MINUTES, isAvailabilitySlotOpen } from "..
 import { shiftBreaks } from "../src/lib/shiftBreak.js";
 import { formatMinutes } from "../src/lib/shiftOpenSlots.js";
 import { canonicalRoomName } from "../src/lib/storeRooms.js";
+import { processO2StoreAvailabilityPost } from "./o2-store-availability.js";
 
 const API_VERSION = "1.0.0";
 const ENKA_STORE_ID = "404499ab-5350-490f-9608-5814faffda6f";
@@ -1566,7 +1567,6 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       );
     }
     if (target === "o2_availability") {
-      const { processO2StoreAvailabilityPost } = await import("./o2-store-availability.js");
       const result = await processO2StoreAvailabilityPost(admin(), store.id, { triggerSource: "manual" });
       return { ok: true, target, result };
     }
