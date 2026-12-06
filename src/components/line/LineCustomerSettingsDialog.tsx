@@ -130,6 +130,31 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
     }
   };
 
+  // AI受付のオン・オフはスイッチを押した時点で保存する（「保存」を探さなくてよいように）
+  const toggleAutoReply = async (on: boolean) => {
+    setForm((prev) => ({ ...prev, autoReply: on }));
+    setBusy("save");
+    try {
+      const { error } = await rpc("save_line_customer_settings", {
+        p_store_id: storeId,
+        p_enabled: form.enabled,
+        p_auto_reply: on,
+        p_wait_minutes: Number(form.waitMinutes) || 5,
+        p_instructions: form.instructions,
+        p_channel_id: form.channelId,
+        p_channel_secret: "",
+      });
+      if (error) throw new Error(error.message);
+      toast.success(on ? `AI受付をオンにしました（${Number(form.waitMinutes) || 5}分返事が無ければAIが返します）` : "AI受付をオフにしました");
+      onSaved();
+    } catch (err) {
+      setForm((prev) => ({ ...prev, autoReply: !on }));
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const copy = async (text: string) => {
     await navigator.clipboard.writeText(text);
     toast.success("コピーしました");
@@ -178,9 +203,14 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
               <Switch checked={form.enabled} onCheckedChange={(on) => setForm({ ...form, enabled: on })} />
             </label>
             {LINE_AI_RECEPTION_ENABLED && (<>
-            <label className="flex items-center justify-between gap-3">
-              <span>返事が無ければAIが受付する（メイン・サブ共通）</span>
-              <Switch checked={form.autoReply} onCheckedChange={(on) => setForm({ ...form, autoReply: on })} />
+            <label className={`flex items-center justify-between gap-3 rounded-md border p-3 ${form.autoReply ? "border-emerald-300 bg-emerald-50" : "bg-muted/40"}`}>
+              <span>
+                <span className="block font-semibold">AI受付（メイン・サブ共通）</span>
+                <span className={`text-xs ${form.autoReply ? "text-emerald-700" : "text-muted-foreground"}`}>
+                  {form.autoReply ? "オン：返事が無ければAIが受付します" : "オフ：AIは返事をしません（右のスイッチでオン）"}
+                </span>
+              </span>
+              <Switch checked={form.autoReply} disabled={busy !== null || !settings?.configured} onCheckedChange={(on) => void toggleAutoReply(on)} />
             </label>
             <div className="flex items-center gap-2">
               <Input className="w-20" type="number" min={1} max={60} value={form.waitMinutes} onChange={(e) => setForm({ ...form, waitMinutes: e.target.value })} />
@@ -212,7 +242,7 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
               {busy === "connect" && <Loader2 size={14} className="mr-1 animate-spin" />}HPで受信を開始（Lハーネスにも転送）
             </Button>
             <p className="text-[11px] text-muted-foreground">初めて受信を開始するとき、自動返信はオフで開始します。HPからの返信はLINEの配信通数に含まれます。</p>
-            <div className="flex justify-between gap-2">
+            <div className="sticky bottom-0 z-10 -mx-6 flex justify-between gap-2 border-t bg-background px-6 py-3">
               <Button variant="outline" onClick={() => void runVerify()} disabled={busy !== null || !settings?.configured}>
                 {busy === "verify" ? <Loader2 size={14} className="mr-1 animate-spin" /> : <RefreshCw size={14} className="mr-1" />}接続を確認
               </Button>
