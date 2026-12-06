@@ -1,8 +1,11 @@
 import { runPrTask } from '../server/estama-pr-desk.js';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
-import { auditPreparedEstamaDiaryOnPage, runEstamaAvailabilityOnPage, runPreparedEstamaDiaryOnPage, runShiftJobOnPage, type PreparedEstamaDiary } from '../server/estama-automation.js';
+import { auditPreparedEstamaDiaryOnPage, runEstamaAvailabilityOnPage, runPreparedEstamaDiaryOnPage, runProfileJobOnPage, runShiftJobOnPage, useLocalEstamaBrowser, type PreparedEstamaDiary } from '../server/estama-automation.js';
 import { assertUploadedPhotoCount } from '../server/estama-photo-upload.js';
 import { loginEstamaAdmin, scrubSecrets } from '../server/estama-relogin.js';
+import { postEstamaStoreNewsOnPage } from '../server/estama-store-news.js';
+import { handleEstamaScoutRequest } from '../server/estama-scout.js';
+import therapistAppealHandler from '../api/cron/estama-appeal.js';
 
 const endpoint='https://enka-salon.jp/api/automations/estama-direct-runner';
 const mode=process.env.ESTAMA_RUN_MODE==='relogin'?'relogin':process.env.ESTAMA_RUN_MODE==='pr'?'pr':process.env.ESTAMA_RUN_MODE==='work'?'work':process.env.ESTAMA_RUN_MODE==='availability'?'availability':'audit';
@@ -176,8 +179,37 @@ try {
       } finally { await context.close().catch(()=>{}); }
     }
   } else {
-    // 写メ日記は10件まで（セラピストごとに新しい画面）。出勤同期は店舗の管理画面に1回ログインして続けて処理する（12分まで）
+    // 写メ日記は10件まで（セラピストごとに新しい画面）。出勤同期・プロフィール同期・ニュース・アピールなどは
+    // 店舗の管理画面に1回ログインして続けて処理する（12分まで）
     let adminContext: BrowserContext | undefined, adminPage: Page | undefined;
+    const adminSession=async (login: {mail:string;password:string}) => {
+      browser ||= await chromium.launch({headless:true,args:['--disable-blink-features=AutomationControlled']});
+      if(!adminContext || !adminPage || adminPage.isClosed()) {
+        await adminContext?.close().catch(()=>{});
+        adminContext=await openContext(browser);
+        adminPage=await adminContext.newPage(); adminPage.setDefaultTimeout(15000); adminPage.setDefaultNavigationTimeout(35000);
+        const result=await loginEstamaAdmin(adminPage,login.mail,login.password);
+        if(!result.ok) { await resetAdmin(); throw new Error(result.error); }
+      }
+      return {context:adminContext!,page:adminPage!};
+    };
+    // ログインに失敗した・画面が壊れた・魂セラピストの画面に入ったときは、次の作業のために開き直す
+    const resetAdmin=async () => { await adminContext?.close().catch(()=>{}); adminContext=undefined; adminPage=undefined; };
+    const firstLine=(error: unknown, secrets: unknown[]) => scrubSecrets(error instanceof Error?error.message.split('\n')[0]:String(error),secrets.filter((value): value is string => typeof value==='string' && value.length>0)).slice(0,300);
+    // 終わった画面（履歴用）。大きすぎて送れないときは見えている範囲だけにする
+    const screenshot=async (page: Page | undefined, fullPage: boolean) => {
+      if(!page || page.isClosed()) return undefined;
+      try {
+        let image=await page.screenshot({type:'jpeg',quality:50,fullPage,timeout:15000});
+        if(image.length>2_000_000) image=await page.screenshot({type:'jpeg',quality:40,timeout:15000});
+        return image.length<=2_000_000 ? image.toString('base64') : undefined;
+      } catch { return undefined; }
+    };
+    // 結果の送信は、画像が大きくて断られたときに画像なしでもう一度送る
+    const finish=async (body: Record<string,unknown>) => {
+      try { return await request(body); }
+      catch(error) { if(!body.screenshot) throw error; const {screenshot:_omit,...rest}=body; return request(rest); }
+    };
     while(processed<80 && Date.now()-started<12*60000 && !leaseLost) {
       const {work}=await request({action:'claim'});
       if(!work) break;
@@ -185,22 +217,74 @@ try {
       if(work.type==='shift') {
         const secrets=[work.adminLogin?.mail,work.adminLogin?.password];
         try {
-          browser ||= await chromium.launch({headless:true,args:['--disable-blink-features=AutomationControlled']});
-          if(!adminPage) {
-            adminContext=await openContext(browser);
-            adminPage=await adminContext.newPage(); adminPage.setDefaultTimeout(15000); adminPage.setDefaultNavigationTimeout(35000);
-            const login=await loginEstamaAdmin(adminPage,work.adminLogin.mail,work.adminLogin.password);
-            if(!login.ok) throw new Error(login.error);
-          }
-          const outcome=await runShiftJobOnPage(adminPage,work.plan);
+          const {page}=await adminSession(work.adminLogin);
+          const outcome=await runShiftJobOnPage(page,work.plan);
           await request({action:'finish_shift',...current,outcome});
         } catch(error) {
           ok=false;
-          const message=scrubSecrets(error instanceof Error?error.message.split('\n')[0]:String(error),secrets).slice(0,300);
-          await request({action:'finish_shift',...current,error:message}).catch(()=>{leaseLost=true;});
-          // ログインに失敗した・画面が壊れたときは、次の作業のために開き直す
-          await adminContext?.close().catch(()=>{}); adminContext=undefined; adminPage=undefined;
+          await request({action:'finish_shift',...current,error:firstLine(error,secrets)}).catch(()=>{leaseLost=true;});
+          await resetAdmin();
         } finally { current=undefined; }
+        processed++;
+        continue;
+      }
+      if(work.type==='profile') {
+        // プロフィール同期（登録・更新・非表示・表示・魂セラピストの初回登録）。新規登録は保存を押す前に印を付ける（二重登録を防ぐ）
+        const secrets=[work.adminLogin?.mail,work.adminLogin?.password,work.plan?.soulLogin?.password,work.plan?.soulLogin?.loginId];
+        let submitting=false;
+        try {
+          const {page}=await adminSession(work.adminLogin);
+          const outcome=await runProfileJobOnPage(page,work.plan,{beforeNewRegistrationSave:async()=>{
+            if(leaseLost) throw new Error('lease_lost');
+            submitting=true;
+            await request({action:'submitting',...current});
+          }});
+          await finish({action:'finish_profile',...current,outcome,screenshot:await screenshot(adminPage,true)});
+        } catch(error) {
+          ok=false;
+          const uncertain=submitting || (error instanceof Error && error.name==='EstamaSubmissionUncertainError');
+          await finish({action:'finish_profile',...current,error:firstLine(error,secrets),uncertain,screenshot:await screenshot(adminPage,true)}).catch(()=>{leaseLost=true;});
+          await resetAdmin();
+        } finally { current=undefined; }
+        if(work.plan?.soulLogin) await resetAdmin();
+        processed++;
+        continue;
+      }
+      if(work.type==='news') {
+        // エステ魂のニュース（HPのニュースの同時投稿）。送信ボタンを押す前に印を付ける（結果が分からないときに二重投稿しない）
+        const secrets=[work.adminLogin?.mail,work.adminLogin?.password];
+        try {
+          const {page}=await adminSession(work.adminLogin);
+          const result=await postEstamaStoreNewsOnPage(page,work.article,work.publicUrl,async()=>{
+            if(leaseLost) throw new Error('lease_lost');
+            await request({action:'submitting',...current});
+          });
+          await request({action:'finish_news',...current,result});
+        } catch(error) {
+          ok=false;
+          await request({action:'finish_news',...current,error:firstLine(error,secrets)}).catch(()=>{leaseLost=true;});
+          await resetAdmin();
+        } finally { current=undefined; }
+        processed++;
+        continue;
+      }
+      if(work.type==='task') {
+        // スカウト・カバー画像・連絡先・セラピストアピール：Vercel と同じ処理を、ログイン済みのブラウザの新しいタブで動かす
+        const secrets=[work.adminLogin?.mail,work.adminLogin?.password];
+        try {
+          const {context}=await adminSession(work.adminLogin);
+          useLocalEstamaBrowser({openPage:async()=>{ const page=await context.newPage(); return {page,close:()=>page.close()}; }});
+          let httpStatus=0, body: unknown=null;
+          const res={ status(code:number){ httpStatus=code; return res; }, json(value:unknown){ body=value; }, setHeader(){} };
+          const payload={token:work.token,mode:work.mode,batchId:work.batchId,paths:work.paths,selectors:work.selectors,scriptKeywords:work.scriptKeywords};
+          if(work.mode==='therapist-appeal') await therapistAppealHandler({method:'POST',body:{token:work.token},query:{}},res);
+          else await handleEstamaScoutRequest({method:'POST',body:payload},res);
+          await request({action:'finish_task',...current,httpStatus,body:JSON.parse(scrubSecrets(JSON.stringify(body ?? {}),secrets.filter((value): value is string => typeof value==='string' && value.length>0)))});
+        } catch(error) {
+          ok=false;
+          await request({action:'finish_task',...current,error:firstLine(error,secrets)}).catch(()=>{leaseLost=true;});
+          await resetAdmin();
+        } finally { useLocalEstamaBrowser(null); current=undefined; }
         processed++;
         continue;
       }

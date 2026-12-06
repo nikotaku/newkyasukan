@@ -2,6 +2,8 @@ import { supabase } from "@/integrations/supabase/client";
 
 export type EstamaRunResult = {
   skipped?: boolean;
+  /** GitHub Actions の直接実行の店舗：作業に積んだだけ（ランナーが数分で処理する） */
+  queued?: boolean;
   reason?: string;
   results: Array<{
     id: string;

@@ -57,7 +57,7 @@ async function invokeCastPost(postId: string, accessToken: string, target: "o2" 
 
 async function processOldestCastPost(admin: AdminClient) {
   const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60_000).toISOString();
-  const [{ data, error }, { data: readyConnections, error: connectionError }] = await Promise.all([
+  const [{ data, error }, { data: readyConnections, error: connectionError }, { data: directStores, error: directError }] = await Promise.all([
     admin.from("cast_posts")
       .select("id,cast_id,store_id,o2_status,o2_error,o2_attempts,esutama_status,esutama_error,esutama_attempts")
       .gte("created_at", cutoff)
@@ -69,10 +69,13 @@ async function processOldestCastPost(admin: AdminClient) {
       .eq("provider", "estama")
       .eq("status", "ready")
       .not("browserbase_context_id", "is", null),
+    // 写メ日記を GitHub Actions の直接実行で送る店舗は、Browserbase の接続の状態に関係なく送り直せる
+    admin.from("automation_runner_settings").select("store_id").eq("diary_enabled", true),
   ]);
   if (error) throw error;
   if (connectionError) throw connectionError;
-  const readyStoreIds = new Set((readyConnections || []).map((connection) => connection.store_id));
+  if (directError) throw directError;
+  const readyStoreIds = new Set([...(readyConnections || []), ...(directStores || [])].map((connection) => connection.store_id));
 
   const post = ((data || []) as CastPost[]).find((candidate) =>
     isRetryableCrossPost(candidate.o2_status, candidate.o2_error, candidate.o2_attempts)

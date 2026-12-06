@@ -434,6 +434,14 @@
 - Edge Function は `src/lib/` のファイルを相対パスで読むので、デプロイするときは `src/lib/xPostContext.ts`・`xAutoPost.ts`・`xDailyPosts.ts`・`availability.ts`・`bookingUrl.ts`・`xOperationsPlan.ts`・`shiftBreak.ts` も一緒に送る（entrypoint は `supabase/functions/x-auto-post/index.ts`）
 - テスト: `npm run test:x-auto-post`
 
+## エステ魂の自動化は GitHub Actions の直接実行（Browserbase は使わない、2026-12-07〜）
+
+- 艶華はエステ魂の作業をすべて GitHub Actions の直接実行（`estama-direct-runner` の mode `work`）で行う。`automation_runner_settings` の `diary_enabled`（写メ日記）・`shift_enabled`（出勤同期）・`availability_enabled`（今すぐご案内）・`relogin_enabled`（再ログインの確認）に加えて、`profile_enabled`（プロフィール同期 `estama_register_cast`：登録・更新・非表示・表示・魂セラピストの初回登録）と `tasks_enabled`（そのほかの作業）をオン（`20261207110000_estama_browserbase_free.sql`）。オフに戻した店舗は今まで通り Browserbase
+- **そのほかの作業**は作業の種類 `estama_task`（`payload.mode`、一覧は `server/estama-direct-tasks.ts` の `DIRECT_TASK_MODES`）：`store-news`（HPのニュースの同時投稿。`publishStoreNews` が積んで「受け付けました」を返す）／`therapist-appeal`／`cover-banners`／`store-contact`・`o2-contact`／`collect`・`send`（スカウト）／`inspect-urls` など。起動役（pg_cron）は今まで Vercel を呼んでいたところで作業を積むだけ（`private.estama_scout_call`・`dispatch_estama_therapist_appeal`）。`estama_task` は送り直さない（`max_attempts = 1`。起動役が次の回に積み直す）。直接実行は 時間に意味のある作業 → 写メ日記 → プロフィール → 出勤同期 の順に取る
+- ランナーには管理鍵を渡さない。DB の読み書きは Vercel の受け口（`server/estama-direct-runner-handler.ts`）：プロフィールは `prepareProfileJob`（受け口）→ `runProfileJobOnPage`（ランナー、画面だけ）→ `finishProfileJob`（受け口、`finish_profile`）。準備の中身は `automation_jobs.result.plan`（魂セラピストのパスワードは残さない）。そのほかの作業は受け口が一回限りのトークン（スカウト系 `estama-scout:<店舗>`、アピール `therapist-appeal:<店舗>`）を発行し、ランナーが Vercel と同じ処理（`handleEstamaScoutRequest`・アピールの関数）を動かして結果を `finish_task` で返す。ニュースは受け口が記事を投稿中にして渡し（`finish_news`、記事の状態は `finish_estama_direct_job` が書く）。ランナーから来た結果は `server/estama-direct-tasks.ts` で切りそろえてから書く（テスト `npm run test:estama`）
+- ランナーの中では `useLocalEstamaBrowser` で、`createBrowserSession` / `connectSession` がログイン済みの管理画面のブラウザに新しいタブを開くだけになる（スカウト・カバー画像・連絡先・アピールの処理はそのまま）。実行ごとに1回ログインして続けて処理する
+- 「エステ魂の自動化が動けるか」は `private.estama_automation_ready`（`tasks_enabled` なら常に可、それ以外は Browserbase の接続が ready）。Browserbase の保存済みブラウザへの再ログイン（Vercel `estama-relogin`）は `tasks_enabled` の店舗では行わない
+
 ## エスたまへの反映（バックグラウンド）
 
 - セラピストのプロフィール変更は、まずキャスカン（HP）に保存される。エスたまへの同期ジョブ（`automation_jobs` の `estama_register_cast`）は、**管理画面を開いていなくても裏で反映する**

@@ -632,6 +632,7 @@ export default function Staff() {
           });
           const completed = (result.results || []).some((item) => item.status === "completed");
           if (completed) toast({ title: "エスたまへ自動登録しました" });
+          else if (result.queued) toast({ title: "エスたまへの自動登録を始めました", description: "数分で反映します（エスたま自動化履歴で確認できます）" });
           else toast({ title: "エスたま登録を待機中です", description: (result.results || [])[0]?.error || "自動化設定を確認してください" });
         } catch (automationError) {
           toast({
