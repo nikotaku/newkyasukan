@@ -15,6 +15,7 @@ import {
   DEFAULT_HANDOFF_REPLY,
   guardReply,
   NEEDS_CHECK_REPLY,
+  nextReservationQuestion,
   normalizeReservation,
   OK_CHECKS,
   ownerFailedText,
@@ -23,6 +24,7 @@ import {
   parseReceptionResult,
   provisionalReply,
   type ReceptionFacts,
+  usableKnowledge,
 } from "../_shared/lineAiReception.ts";
 import { generateJson } from "../_shared/aiJson.ts";
 import { getLineBotInfo, getLineWebhookEndpoint, setLineWebhookEndpoint, isHarnessRelay, issueLineToken, pushLineMessage, pushLineMessages, type LineOutgoingMessage } from "../_shared/lineCustomerApi.ts";
@@ -92,7 +94,7 @@ async function connectInbox(storeId: string, accountKey: unknown) {
 async function loadFacts(storeId: string, instructions: string | null, accountLabel: string): Promise<ReceptionFacts> {
   const clock = tokyoClock();
   const [{ data: info }, { data: store }, { data: courses }, { data: options }, { data: nominations }, { data: shifts },
-    { data: availability }, { data: discounts }, { data: campaigns }, { data: pr }] = await Promise.all([
+    { data: availability }, { data: discounts }, { data: campaigns }, { data: pr }, { data: knowledge }] = await Promise.all([
     sb.from("store_info").select("name,hours,holiday,address,phone").eq("store_id", storeId).maybeSingle(),
     sb.from("stores").select("name,settings").eq("id", storeId).maybeSingle(),
     sb.rpc("get_public_back_rates", { p_store_id: storeId }),
@@ -106,6 +108,8 @@ async function loadFacts(storeId: string, instructions: string | null, accountLa
     sb.from("discounts").select("name,discount_value,min_advance_days").eq("store_id", storeId).eq("is_active", true).eq("public_booking_enabled", true).order("display_order"),
     sb.from("campaigns").select("name,details,start_date,end_date,archived_at").eq("store_id", storeId).is("archived_at", null),
     sb.from("pr_desk_settings").select("job_text").eq("store_id", storeId).maybeSingle(),
+    // ナレッジ「LINE受付Q&A」（管理画面のナレッジで直せる）。【要記入】の記事は usableKnowledge が除く
+    sb.from("knowledge_articles").select("title,content").eq("store_id", storeId).eq("category", "LINE受付Q&A").order("created_at"),
   ]);
   const settings = (store?.settings ?? {}) as { public_url?: string };
   type ShiftRow = { shift_date: string; start_time: string | null; end_time: string | null; status: string | null; approval_status: string | null; casts: { name: string; is_active: boolean; is_visible: boolean } | null };
@@ -136,6 +140,7 @@ async function loadFacts(storeId: string, instructions: string | null, accountLa
       .map((c) => ({ name: c.name, content: c.details, until: c.end_date })),
     recruit: (pr?.job_text as string | null | undefined)?.trim() || null,
     accountLabel,
+    knowledge: usableKnowledge((knowledge ?? []) as Array<{ title: string | null; content: string | null }>),
   };
 }
 
@@ -238,7 +243,7 @@ async function autoReply(threadIds: string[]) {
             detail: { status: req.status, note: req.note },
           };
         } else {
-          text = guardReply(result.reply, false) || `ご予約のため、${checked.missing.join("・")}を教えていただけますか。`;
+          text = guardReply(result.reply, false) || nextReservationQuestion(checked.missing);
         }
       } else {
         text = guardReply(result.reply, handoff);
@@ -345,7 +350,7 @@ Deno.serve(async (req) => {
           ms: Date.now() - started, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason,
           reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
           reply: guardReply(result.reply, result.handoff),
-          facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit) },
+          facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit), knowledge: facts.knowledge?.length ?? 0 },
         });
       }
       const channel = await loadChannel(await channelRowId(storeId, body.accountKey));
