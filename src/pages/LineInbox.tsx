@@ -21,6 +21,7 @@ import {
   MAX_LINE_IMAGE_BYTES,
   mergeLineMessages,
   filterLineThreads,
+  lastActivityAt,
   STATUS_LABEL,
   aiPaused,
   INTENT_LABEL,
@@ -301,6 +302,7 @@ export default function LineInbox() {
                 sorted.map((t) => {
                   const wait = waitingInfo(t, now, autoMinutes);
                   const badge = STATUS_LABEL[t.status];
+                  const at = new Date(lastActivityAt(t));
                   return (
                     <button
                       key={t.id}
@@ -315,7 +317,7 @@ export default function LineInbox() {
                         <div className="flex items-center justify-between gap-2">
                           <span className={cn("text-sm truncate", needsStaff(t) ? "font-bold" : "font-medium")}>{nameOf(t)}</span>
                           <span className="text-[10px] text-muted-foreground shrink-0">
-                            {isToday(new Date(t.last_message_at)) ? format(new Date(t.last_message_at), "HH:mm") : format(new Date(t.last_message_at), "M/d")}
+                            {isToday(at) ? format(at, "HH:mm") : format(at, "M/d")}
                           </span>
                         </div>
                         <p className="text-xs truncate text-muted-foreground mt-0.5">{t.last_message_text}</p>

@@ -79,6 +79,8 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
   }, [open, settings]);
 
   const webhookUrl = settings?.webhookKey ? lineWebhookUrl(import.meta.env.VITE_SUPABASE_URL ?? "", settings.webhookKey) : null;
+  // AI受付・サブ・通知先はメインとサブで共通。どちらかがつながっていれば設定できる（メインだけ未接続のこともある）
+  const anyConfigured = Boolean(settings?.configured || settings?.channels?.some((c) => c.configured));
 
   const runVerify = async () => {
     setBusy("verify");
@@ -188,7 +190,12 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
           <DialogHeader><DialogTitle>公式LINEの接続・AI受付</DialogTitle></DialogHeader>
           <div className="space-y-4 text-sm">
             <div className="rounded-md bg-muted/50 p-3 text-xs space-y-1">
-              <p className="font-semibold">メインのアカウントのつなぎ方（最初の1回だけ）</p>
+              <p className="font-semibold">
+                メインのアカウント：{settings?.configured && settings.botName
+                  ? `${settings.botName}（${settings.botBasicId ?? ""}）`
+                  : "まだつながっていません（HPに載せている公式LINEの Channel ID・secret を入れてください）"}
+              </p>
+              <p className="font-semibold pt-1">つなぎ方（最初の1回だけ）</p>
               <p>1. LINE Developers（developers.line.biz）でお客様用の公式アカウントの Messaging API チャネルを開き、「チャネル基本設定」の <b>チャネルID</b> と <b>チャネルシークレット</b> を下に貼って保存</p>
               <p>登録済みのLハーネスは、下の「HPで受信を開始」から接続すると転送を維持できます。URLを手動で変更する場合は既存の受信先に注意してください。</p>
               <p>2. 「Messaging API設定」の Webhook URL に下のURLを貼り、「Webhookの利用」をオン</p>
@@ -228,7 +235,7 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
                   {form.autoReply ? "オン：返事が無ければAIが受付します" : "オフ：AIは返事をしません（右のスイッチでオン）"}
                 </span>
               </span>
-              <Switch checked={form.autoReply} disabled={busy !== null || !settings?.configured} onCheckedChange={(on) => void toggleAutoReply(on)} />
+              <Switch checked={form.autoReply} disabled={busy !== null || !anyConfigured} onCheckedChange={(on) => void toggleAutoReply(on)} />
             </label>
             <div className="space-y-1">
               <Label>AIが返事をするまで待つ時間</Label>
@@ -236,7 +243,7 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
                 {(AUTO_REPLY_WAIT_CHOICES.includes(form.waitSeconds as (typeof AUTO_REPLY_WAIT_CHOICES)[number])
                   ? AUTO_REPLY_WAIT_CHOICES : [...AUTO_REPLY_WAIT_CHOICES, form.waitSeconds].sort((a, b) => a - b)).map((sec) => (
                   <Button key={sec} type="button" size="sm" variant={form.waitSeconds === sec ? "default" : "outline"}
-                    disabled={busy !== null || !settings?.configured} onClick={() => void changeWait(sec)}>
+                    disabled={busy !== null || !anyConfigured} onClick={() => void changeWait(sec)}>
                     {waitLabel(sec)}
                   </Button>
                 ))}
@@ -279,7 +286,7 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
                 {busy === "save" && <Loader2 size={14} className="mr-1 animate-spin" />}保存
               </Button>
             </div>
-            {settings?.configured && (
+            {settings && anyConfigured && (
               <>
                 <LineSubAccountSection storeId={storeId} sub={settings.channels?.find((c) => c.accountKey === "sub") ?? null} onSaved={onSaved} />
                 <LineOwnerNotifySection storeId={storeId} owners={settings.owners ?? []} onSaved={onSaved} />

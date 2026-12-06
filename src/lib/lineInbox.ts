@@ -113,17 +113,15 @@ export function waitingInfo(
   return { elapsed, remaining };
 }
 
-const ORDER: Record<LineThreadStatus, number> = { waiting: 0, failed: 1, replying: 2, auto_replied: 3, handled: 4 };
+/** その会話で最後にやり取りした時刻（お客様・スタッフ・AIのどれか。AIの返事は last_message_at を動かさないので auto_replied_at も見る） */
+export function lastActivityAt(thread: Pick<LineThread, "last_message_at" | "auto_replied_at">) {
+  const ai = thread.auto_replied_at ? Date.parse(thread.auto_replied_at) : NaN;
+  return !Number.isNaN(ai) && ai > Date.parse(thread.last_message_at) ? thread.auto_replied_at! : thread.last_message_at;
+}
 
-/** 返事待ち（古い順）→ 失敗 → 自動応答 → 対応済み（新しい順） */
-export function sortThreads<T extends Pick<LineThread, "status" | "waiting_since" | "last_message_at">>(threads: T[]) {
-  return [...threads].sort((a, b) => {
-    if (ORDER[a.status] !== ORDER[b.status]) return ORDER[a.status] - ORDER[b.status];
-    if (a.status === "waiting" && b.status === "waiting") {
-      return Date.parse(a.waiting_since ?? a.last_message_at) - Date.parse(b.waiting_since ?? b.last_message_at);
-    }
-    return Date.parse(b.last_message_at) - Date.parse(a.last_message_at);
-  });
+/** LINEのトーク一覧と同じく、最後にやり取りした会話が上（新しい順） */
+export function sortThreads<T extends Pick<LineThread, "last_message_at" | "auto_replied_at">>(threads: T[]) {
+  return [...threads].sort((a, b) => Date.parse(lastActivityAt(b)) - Date.parse(lastActivityAt(a)));
 }
 
 /** LINE Developers に設定する Webhook URL */

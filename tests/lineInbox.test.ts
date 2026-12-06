@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lineWebhookUrl, needsStaff, sortThreads, waitingInfo } from "../src/lib/lineInbox.ts";
+import { lastActivityAt, lineWebhookUrl, needsStaff, sortThreads, waitingInfo } from "../src/lib/lineInbox.ts";
 
 test("返事待ちの経過と自動応答までの残り", () => {
   const now = Date.parse("2026-10-11T10:07:30Z");
@@ -10,15 +10,17 @@ test("返事待ちの経過と自動応答までの残り", () => {
   assert.equal(waitingInfo({ status: "handled", waiting_since: null }, now, 5), null);
 });
 
-test("並び順：返事待ち（古い順）→ 失敗 → 自動 → 対応済み", () => {
+test("並び順：LINEと同じく最後にやり取りした会話が上（AIの返事も数える）", () => {
   const sorted = sortThreads([
-    { id: "h", status: "handled" as const, waiting_since: null, last_message_at: "2026-10-11T10:09:00Z" },
-    { id: "w2", status: "waiting" as const, waiting_since: "2026-10-11T10:06:00Z", last_message_at: "2026-10-11T10:06:00Z" },
-    { id: "a", status: "auto_replied" as const, waiting_since: null, last_message_at: "2026-10-11T10:00:00Z" },
-    { id: "w1", status: "waiting" as const, waiting_since: "2026-10-11T10:01:00Z", last_message_at: "2026-10-11T10:08:00Z" },
-    { id: "f", status: "failed" as const, waiting_since: "2026-10-11T09:00:00Z", last_message_at: "2026-10-11T09:00:00Z" },
+    { id: "h", status: "handled" as const, last_message_at: "2026-10-11T10:09:00Z", auto_replied_at: null },
+    { id: "w2", status: "waiting" as const, last_message_at: "2026-10-11T10:06:00Z", auto_replied_at: null },
+    { id: "a", status: "auto_replied" as const, last_message_at: "2026-10-11T10:00:00Z", auto_replied_at: "2026-10-11T10:10:00Z" },
+    { id: "w1", status: "waiting" as const, last_message_at: "2026-10-11T10:08:00Z", auto_replied_at: "2026-10-11T09:30:00Z" },
+    { id: "old", status: "waiting" as const, last_message_at: "2026-11-01T10:00:00+00:00", auto_replied_at: null },
   ]);
-  assert.deepEqual(sorted.map((t) => t.id), ["w1", "w2", "f", "a", "h"]);
+  assert.deepEqual(sorted.map((t) => t.id), ["old", "a", "h", "w1", "w2"]);
+  assert.equal(lastActivityAt({ last_message_at: "2026-10-11T10:00:00Z", auto_replied_at: "2026-10-11T10:10:00Z" }), "2026-10-11T10:10:00Z");
+  assert.equal(lastActivityAt({ last_message_at: "2026-10-11T10:20:00Z", auto_replied_at: "2026-10-11T10:10:00Z" }), "2026-10-11T10:20:00Z");
   assert.equal(needsStaff({ status: "auto_replied" }), true);
   assert.equal(needsStaff({ status: "handled" }), false);
 });

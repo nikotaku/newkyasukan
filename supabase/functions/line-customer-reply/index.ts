@@ -71,12 +71,22 @@ async function connectInbox(storeId: string, accountKey: unknown) {
   const channel = await loadChannel(await channelRowId(storeId, accountKey));
   const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
   const expected = `${SUPABASE_URL}/functions/v1/line-customer-webhook?k=${channel.webhookKey}`;
-  const endpoint = await getLineWebhookEndpoint(token);
+  const [endpoint, botInfo] = await Promise.all([getLineWebhookEndpoint(token), getLineBotInfo(token)]);
   if (!endpoint) throw new Error("現在のLINE受信先を確認できません");
+  // 同じ公式LINEをメインとサブの両方に入れない（2026-12 にメインの枠へサブのアカウントが入っていて、本当のメインがつながっていなかった）
+  if (botInfo.basicId) {
+    const { data: same } = await sb.from("line_customer_channels").select("label").eq("store_id", storeId)
+      .eq("bot_basic_id", botInfo.basicId).neq("id", channel.id).limit(1).maybeSingle();
+    if (same) throw new Error(`この公式LINE（${botInfo.displayName ?? botInfo.basicId}）は「${same.label}」の枠でつながっています。${channel.label}の枠には、${channel.label}のアカウントの Channel ID・Channel secret を入れてください`);
+  }
   if (endpoint.endpoint && endpoint.endpoint !== expected) {
-    // 今のLハーネスへの転送はメインだけ。ほかの受信先が入っているときは上書きしない
-    if (channel.accountKey !== "main" || !isHarnessRelay(endpoint.endpoint)) throw new Error("既存の受信先を維持する設定が必要です。設定を確認してください");
-    const { error } = await sb.rpc("set_line_customer_relay", { p_store_id: storeId, p_endpoint: endpoint.endpoint });
+    // 今の受信先がLハーネスなら、そのアカウントの転送先として残す。ほかの受信先が入っているときは上書きしない
+    if (!isHarnessRelay(endpoint.endpoint)) {
+      let host = "";
+      try { host = new URL(endpoint.endpoint).hostname; } catch { /* 表示だけ */ }
+      throw new Error(`この公式LINEの Webhook URL には別の受信先${host ? `（${host}）` : ""}が入っています。そちらの連携を止めてよいか確かめてから、LINE Developers で Webhook URL を消して、もう一度接続してください`);
+    }
+    const { error } = await sb.rpc("set_line_channel_relay", { p_channel_id: channel.id, p_endpoint: endpoint.endpoint });
     if (error) throw new Error("既存の受信先を保存できません");
   }
   // LINEの検証リクエストを受ける前に有効化する。メインを初めて有効にするときは自動応答をオフにしておく。
@@ -89,10 +99,10 @@ async function connectInbox(storeId: string, accountKey: unknown) {
     if (enableError) throw new Error("受信保存を有効にできません");
   }
   if (endpoint.endpoint !== expected) await setLineWebhookEndpoint(token, expected);
-  const [info, after] = await Promise.all([getLineBotInfo(token), getLineWebhookEndpoint(token)]);
-  await sb.rpc("set_line_channel_verified", { p_channel_id: channel.id, p_basic_id: info.basicId ?? null, p_name: info.displayName ?? null,
+  const after = await getLineWebhookEndpoint(token);
+  await sb.rpc("set_line_channel_verified", { p_channel_id: channel.id, p_basic_id: botInfo.basicId ?? null, p_name: botInfo.displayName ?? null,
     p_error: after?.endpoint === expected && after.active ? null : "LINE DevelopersでWebhookの利用をオンにしてください" });
-  return { ok: after?.endpoint === expected && after.active === true, name: info.displayName,
+  return { ok: after?.endpoint === expected && after.active === true, name: botInfo.displayName,
     webhookSet: after?.endpoint === expected, webhookActive: after?.active,
     relayPreserved: Boolean(channel.forwardWebhook || (endpoint.endpoint && isHarnessRelay(endpoint.endpoint))) };
 }
@@ -501,6 +511,11 @@ Deno.serve(async (req) => {
         const channel = await loadChannel(rowId);
         const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
         const [info, endpoint] = await Promise.all([getLineBotInfo(token), getLineWebhookEndpoint(token)]);
+        if (info.basicId) {
+          const { data: same } = await sb.from("line_customer_channels").select("label").eq("store_id", storeId)
+            .eq("bot_basic_id", info.basicId).neq("id", rowId).limit(1).maybeSingle();
+          if (same) throw new Error(`この公式LINE（${info.displayName ?? info.basicId}）は「${same.label}」の枠でつながっています。別のアカウントの Channel ID・Channel secret を入れてください`);
+        }
         await sb.rpc("set_line_channel_verified", { p_channel_id: rowId, p_basic_id: info.basicId ?? null, p_name: info.displayName ?? null, p_error: null });
         return json({
           ok: true,
