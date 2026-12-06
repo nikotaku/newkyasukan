@@ -90,3 +90,18 @@ export function isHarnessRelay(endpoint: string) {
   try { const u = new URL(endpoint); return u.protocol === "https:" && u.hostname === "line-harness.saito-crow.workers.dev" && !u.username && !u.password && (!u.port || u.port === "443"); }
   catch { return false; }
 }
+
+// Webhook の replyToken で返す（無料・月の送信数を使わない）。届かなくても気にしない用途だけ
+export async function replyLineMessage(token: string, replyToken: string, text: string) {
+  try {
+    const r = await fetch("https://api.line.me/v2/bot/message/reply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ replyToken, messages: [{ type: "text", text }] }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}

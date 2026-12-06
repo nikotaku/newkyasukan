@@ -329,16 +329,28 @@ export function estamaReserveMessage(request: {
   customer_name: string | null;
   check_status: string;
   check_note: string | null;
+  source?: string | null;
 }): PushMessage {
   const when = businessWhen(request.hope_date, request.hope_time);
   const what = [request.is_free ? "フリー" : request.nomination_label, request.course_minutes ? `${request.course_minutes}分` : ""].filter(Boolean).join(" ");
   const warn = ESTAMA_CHECK_TITLE[request.check_status];
   return {
-    title: `📩 エステ魂の仮予約${warn ? `（${warn}）` : ""}`,
+    title: `📩 ${request.source === "line" ? "LINE" : "エステ魂"}の仮予約${warn ? `（${warn}）` : ""}`,
     body: [[when, what].filter(Boolean).join(" "), request.customer_name ? `${request.customer_name}様` : "", request.check_note ? clip(request.check_note, 80) : ""]
       .filter(Boolean).join("\n"),
     url: "/schedule-dashboard?tab=reservations&source=estama",
     tag: `estama-reserve-${request.id}`,
+  };
+}
+
+// LINEのAI受付：スタッフへの引き継ぎ・自動応答を送れなかった（仮予約は estamaReserveMessage）
+export function lineAiEventMessage(event: { id: string; thread_id: string | null; kind: string; summary: string }, displayName: string | null): PushMessage {
+  const who = displayName ? `${displayName}様` : "お客様";
+  return {
+    title: event.kind === "failed" ? `⚠️ LINEの自動応答を送れませんでした：${who}` : `🙋 LINEの対応をお願いします：${who}`,
+    body: clip(event.summary, 120),
+    url: event.thread_id ? `/line-inbox?thread=${event.thread_id}` : "/line-inbox",
+    tag: event.thread_id ? `line-${event.thread_id}` : `line-ai-${event.id}`,
   };
 }
 

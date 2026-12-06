@@ -49,7 +49,7 @@ const BOOKING_SOURCES: { value: BookingSource; label: string }[] = [
   { value: "web_form", label: "WEBフォーム" },
   { value: "cast_form", label: "セラピストフォーム" },
   { value: "staff", label: "スタッフ受付" },
-  { value: "estama", label: "えすたま仮予約" },
+  { value: "estama", label: "仮予約（えすたま・LINE）" },
 ];
 const isBookingSource = (value: string | null): value is BookingSource =>
   BOOKING_SOURCES.some((item) => item.value === value);
@@ -506,7 +506,7 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
               <h1 className="text-2xl font-bold tracking-tight">予約一覧</h1>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
-              WEBフォーム・セラピストフォーム・スタッフ受付・えすたま仮予約に分けて、予約の対応を管理します。
+              WEBフォーム・セラピストフォーム・スタッフ受付・仮予約（えすたま・公式LINEのAI受付）に分けて、予約の対応を管理します。
             </p>
           </div>
           {bookingSource === "web_form" || bookingSource === "cast_form" ? (

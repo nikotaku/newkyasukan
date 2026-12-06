@@ -13,6 +13,9 @@ export type EstamaCheckStatus =
 
 export interface EstamaReservationRequest {
   id: string;
+  /** estama = エステ魂の「お店への予約」／line = 公式LINEのAI受付で聞き取った仮予約 */
+  source?: "estama" | "line" | null;
+  line_thread_id?: string | null;
   received_at: string | null;
   hope_date: string;
   hope_time: string;
@@ -43,7 +46,7 @@ export interface EstamaReservationRequest {
 }
 
 export const ESTAMA_REQUEST_COLUMNS =
-  "id,received_at,hope_date,hope_time,nomination_label,is_free,cast_name,cast_id,course_label,course_minutes,course_price,option_label,nomination_fee,total_price,coupon,request_note,visit_kind,member_label,customer_name,customer_phone,customer_email,check_status,check_note,status,reservation_id,response_status,response_status_updated_at,response_status_updated_by";
+  "id,source,line_thread_id,received_at,hope_date,hope_time,nomination_label,is_free,cast_name,cast_id,course_label,course_minutes,course_price,option_label,nomination_fee,total_price,coupon,request_note,visit_kind,member_label,customer_name,customer_phone,customer_email,check_status,check_note,status,reservation_id,response_status,response_status_updated_at,response_status_updated_by";
 
 export const CHECK_LABEL: Record<
   EstamaCheckStatus,
@@ -83,7 +86,7 @@ export function prefillFromRequest(request: EstamaReservationRequest) {
     request.cast_id &&
     !["dummy", "unknown_cast"].includes(request.check_status);
   const notes = [
-    "【エステ魂の仮予約】",
+    request.source === "line" ? "【公式LINEの仮予約（AI受付）】" : "【エステ魂の仮予約】",
     `指名：${request.nomination_label ?? (request.is_free ? "フリー" : "")}`,
     request.course_label
       ? `コース：${request.course_label}${request.course_minutes ? `（${request.course_minutes}分）` : ""}${request.course_price ? ` ${request.course_price.toLocaleString("ja-JP")}円` : ""}`

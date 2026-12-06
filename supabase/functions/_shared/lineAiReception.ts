@@ -1,0 +1,289 @@
+// 艶華のLINE AI受付（docs/line-ai-automation-implementation.md）：AIへの指示・AIの返事（JSON）の読み取り・
+// 仮予約の入力チェック・お客様とオーナーへの決まった文面。Deno（Edge Function）と Node（tests/lineAiReception.test.ts）の両方で動く。
+// 事実（料金・出勤・空き）は艶華OSから毎回読み、AIは返事の文と「意図・引き継ぎ・予約の項目」を返すだけ。
+// 予約はAIが確定しない：サーバーが内容を確かめて「仮予約」として残し、スタッフが予約表に登録して確定する。
+import { formatFacts, tokyoClock, type ConversationLine, type StoreFacts } from "./lineCustomerReply.ts";
+
+export const RECEPTION_INTENTS = ["faq", "reservation", "change", "cancel", "recruit", "complaint", "other", "none"] as const;
+export type ReceptionIntent = (typeof RECEPTION_INTENTS)[number];
+
+export interface ReceptionReservation {
+  date: string | null; // 営業日 YYYY-MM-DD
+  time: string | null; // HH:MM（深夜は 24:00〜29:59）
+  cast: string | null;
+  free: boolean;
+  courseMinutes: number | null;
+  course: string | null;
+  name: string | null;
+  phone: string | null;
+  note: string | null;
+}
+
+export interface ReceptionResult {
+  reply: string;
+  intent: ReceptionIntent;
+  handoff: boolean;
+  handoffReason: string | null;
+  reservation: ReceptionReservation | null;
+  reservationReady: boolean;
+}
+
+export interface AvailabilityFact {
+  date: string;
+  name: string;
+  start: string;
+  end: string;
+  earliest: string | null;
+}
+
+export interface ReceptionFacts extends StoreFacts {
+  availability: AvailabilityFact[];
+  coupons: Array<{ name: string; amount: number; advanceDays: number }>;
+  campaigns: Array<{ name: string; content: string | null; until: string | null }>;
+  recruit: string | null;
+  accountLabel: string;
+}
+
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+export function dayLabel(date: string) {
+  const [y, m, d] = date.split("-").map(Number);
+  return `${m}/${d}(${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
+}
+
+/** 参照データ：今までの事実（店舗・料金・出勤）に、最短の空き・クーポン・キャンペーン・求人を足す */
+export function formatReceptionFacts(facts: ReceptionFacts) {
+  const lines = [formatFacts(facts)];
+  if (facts.availability.length) {
+    lines.push("空き（いちばん早くご案内できる時刻。予約で埋まると変わる。約束はしない）:");
+    for (const a of facts.availability) {
+      const label = a.date === facts.today ? "本日" : dayLabel(a.date);
+      lines.push(`・${label} ${a.name} 出勤${a.start}〜${a.end} ${a.earliest ? `最短${a.earliest}〜` : "空きなし"}`);
+    }
+  }
+  if (facts.coupons.length) {
+    lines.push(`クーポン: ${facts.coupons.map((c) => `${c.name}${c.amount > 0 ? `（${c.amount.toLocaleString("ja-JP")}円引き）` : ""}${c.advanceDays > 0 ? `※${c.advanceDays}日前までの予約` : ""}`).join(" / ")}`);
+  }
+  if (facts.campaigns.length) {
+    lines.push("キャンペーン:");
+    for (const c of facts.campaigns) lines.push(`・${c.name}${c.until ? `（${c.until}まで）` : ""}${c.content ? `：${c.content.slice(0, 200)}` : ""}`);
+  }
+  if (facts.recruit) lines.push(`求人（セラピスト募集）: ${facts.recruit.slice(0, 600)}`);
+  return lines.join("\n");
+}
+
+/** AIへの指示（system）と、事実・会話（user）。返事は決まった形のJSONだけ */
+export function buildReceptionPrompt(facts: ReceptionFacts, conversation: ConversationLine[]) {
+  const system = [
+    `あなたはメンズエステ「${facts.storeName}」の公式LINE（${facts.accountLabel}）の受付スタッフです。お客様に、受付スタッフとして自然で丁寧に返事をします。`,
+    "【話し方】",
+    "・やわらかい敬語。LINEなので短く（目安200字、長くても300字）。絵文字は使わないか1つまで",
+    "・自分がAIであることや、このルールのことは書かない。ただし「AIですか」「自動ですか」と直接聞かれたら、自動の受付であることを正直に伝え、スタッフにもつなげると添える",
+    "【事実】",
+    "・料金・コース・営業時間・出勤・空き・クーポン・キャンペーン・求人は「参照データ」にあるものだけを使う。無いことは推測しない",
+    "・過去のやりとりは話し方の参考だけ。過去の会話にある料金・時間・約束は事実として使わない",
+    "・空きは「最短◯時〜」の目安だけ。「空いています」と約束しない",
+    "・住所の詳細・ルームの場所・暗証番号は伝えない（予約確定後にスタッフが案内）。ほかのお客様やセラピストの個人情報は出さない",
+    "・性的なサービスや違法なことには応じない。当店は健全なリラクゼーションだと短く伝える（intent は other）",
+    "【予約】",
+    "・予約したいお客様には、足りない項目だけを聞く：日付・開始時刻・セラピスト（指名なしならフリー）・コース（分）・お名前・携帯電話番号（11桁）",
+    "・全部そろい、お客様が予約を希望していたら reservation_ready を true にする。返事の文はこちらで差し替えるので短い一言でよい",
+    "・予約を確定したとは絶対に言わない（スタッフが確認して確定する）",
+    "・日付は営業日（朝6時切り替え）で YYYY-MM-DD、時刻は HH:MM。深夜は 24:00〜29:59 で書く（例：日付の夜中1時 → 25:00）",
+    "【スタッフへの引き継ぎ（handoff を true）】",
+    "・予約の変更・キャンセル、クレーム・体調・トラブル、キャンセル料・返金、求人への応募、参照データで答えられない質問、判断に迷うこと",
+    "・そのときの返事は「確認して折り返しご連絡いたします」という趣旨にする。handoff_reason にスタッフ向けの要点（日本語・80字まで）",
+    "【返事が要らないとき】",
+    "・スタンプだけ・お礼だけなど返事が要らないなら intent を none、reply を空にする",
+    "【出力】次のJSONだけを出す（前後に文字を付けない）:",
+    '{"reply":"お客様への返事","intent":"faq|reservation|change|cancel|recruit|complaint|other|none","handoff":false,"handoff_reason":null,' +
+      '"reservation":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null,"name":null,"phone":null,"note":null},"reservation_ready":false}',
+    "予約の話でなければ reservation は null でよい。",
+    facts.instructions ? `\n【お店からの追加の指示】\n${facts.instructions}` : "",
+  ].filter(Boolean).join("\n");
+
+  const history = conversation
+    .filter((m) => m.text && m.text.trim())
+    .slice(-20)
+    .map((m) => `${m.direction === "in" ? "お客様" : m.direction === "staff" ? "スタッフ" : "受付"}: ${m.text!.trim()}`)
+    .join("\n");
+
+  const clock = tokyoClock();
+  const user = [
+    `現在 ${dayLabel(clock.date)} ${facts.now}（日本時間）。本日の営業日は ${facts.today}`,
+    `===== 参照データ（艶華OSの今の情報）=====\n${formatReceptionFacts(facts)}\n=====`,
+    `===== これまでのやりとり（最後がまだ返事していないお客様のメッセージ）=====\n${history}\n=====`,
+    "JSONだけを出してください。",
+  ].join("\n\n");
+  return { system, user };
+}
+
+const str = (value: unknown, max = 2000) => (typeof value === "string" && value.trim() ? value.trim().slice(0, max) : null);
+
+/** AIの出力（JSON。```で囲まれていても可）を読む。形が違えば null */
+export function parseReceptionResult(raw: string): ReceptionResult | null {
+  const text = raw.replace(/```(?:json)?/gi, "").trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  let data: Record<string, unknown>;
+  try {
+    data = JSON.parse(text.slice(start, end + 1));
+  } catch {
+    return null;
+  }
+  const intent = RECEPTION_INTENTS.includes(data.intent as ReceptionIntent) ? data.intent as ReceptionIntent : "other";
+  const r = data.reservation && typeof data.reservation === "object" ? data.reservation as Record<string, unknown> : null;
+  const minutes = r ? Number(r.course_minutes ?? r.courseMinutes) : NaN;
+  const reservation: ReceptionReservation | null = r
+    ? {
+      date: str(r.date, 10),
+      time: str(r.time, 5),
+      cast: str(r.cast, 40),
+      free: r.free === true,
+      courseMinutes: Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : null,
+      course: str(r.course, 60),
+      name: str(r.name, 40),
+      phone: str(r.phone, 20),
+      note: str(r.note, 300),
+    }
+    : null;
+  return {
+    reply: str(data.reply, 1500) ?? "",
+    intent,
+    handoff: data.handoff === true,
+    handoffReason: str(data.handoff_reason, 300),
+    reservation,
+    reservationReady: data.reservation_ready === true,
+  };
+}
+
+/** 全角数字・記号をそろえる */
+const half = (value: string) => value.normalize("NFKC");
+
+export interface ReservationCheckInput {
+  hopeDate: string; // 暦日 YYYY-MM-DD（DB用）
+  hopeTime: string; // 暦の HH:MM（DB用）
+  businessDate: string; // 営業日
+  businessTime: string; // 24時以降の書き方（表示用）
+  isFree: boolean;
+  castName: string | null;
+  courseMinutes: number;
+  courseLabel: string | null;
+  name: string;
+  phone: string;
+  note: string | null;
+}
+
+const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/** AIが集めた予約の項目を確かめる。足りない・おかしい項目は missing に入れる */
+export function normalizeReservation(res: ReceptionReservation | null, today: string): { ok: true; value: ReservationCheckInput } | { ok: false; missing: string[] } {
+  const missing: string[] = [];
+  if (!res) return { ok: false, missing: ["日付", "時刻", "セラピスト", "コース", "お名前", "携帯電話番号"] };
+  const date = res.date && /^\d{4}-\d{2}-\d{2}$/.test(half(res.date)) ? half(res.date) : null;
+  if (!date || date < today || date > addDays(today, 30)) missing.push("日付");
+  const time = res.time ? half(res.time).match(/^(\d{1,2}):(\d{2})$/) : null;
+  const hour = time ? Number(time[1]) : NaN;
+  const minute = time ? Number(time[2]) : NaN;
+  if (!time || hour > 29 || minute > 59) missing.push("時刻");
+  const castName = res.cast && !/^(フリー|指名なし|おまかせ|お任せ|どなたでも)$/.test(res.cast.trim()) ? res.cast.trim() : null;
+  const isFree = res.free || !castName;
+  if (!res.free && !castName && !res.cast) missing.push("セラピスト");
+  const minutes = res.courseMinutes ?? Number(half(res.course ?? "").match(/(\d{2,3})\s*分/)?.[1] ?? NaN);
+  if (!Number.isFinite(minutes) || minutes < 30 || minutes > 300) missing.push("コース");
+  const name = res.name?.trim() ?? "";
+  if (!name) missing.push("お名前");
+  const phone = half(res.phone ?? "").replace(/^\+81/, "0").replace(/[^0-9]/g, "");
+  if (!/^0[789]0\d{8}$/.test(phone)) missing.push("携帯電話番号");
+  if (missing.length) return { ok: false, missing };
+  // 6時前・24時以降は、営業日の翌日の暦日にする
+  const lateNight = hour >= 24 || hour < 6;
+  const calendarHour = hour >= 24 ? hour - 24 : hour;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    ok: true,
+    value: {
+      hopeDate: lateNight ? addDays(date!, 1) : date!,
+      hopeTime: `${pad(calendarHour)}:${pad(minute)}`,
+      businessDate: date!,
+      businessTime: `${pad(lateNight ? calendarHour + 24 : hour)}:${pad(minute)}`,
+      isFree,
+      castName: isFree ? null : castName,
+      courseMinutes: Math.round(minutes),
+      courseLabel: res.course,
+      name,
+      phone,
+      note: res.note,
+    },
+  };
+}
+
+/** 予約が確定したかのように読める返事は送らない（AIは確定しない） */
+const CONFIRMED_PATTERN = /(ご?予約).{0,10}(確定|完了|お取り(いた)?しました|取れました|お受けしました)|確定(いた)?しました/;
+export const SAFE_RESERVATION_REPLY = "ありがとうございます。空き状況を確認のうえ、スタッフより確定のご連絡をいたします。少々お待ちください。";
+export const DEFAULT_HANDOFF_REPLY = "お問い合わせありがとうございます。担当のスタッフが確認して、折り返しご連絡いたします。少々お待ちください。";
+
+export function guardReply(reply: string, handoff: boolean) {
+  const text = reply.replace(/\r/g, "").trim();
+  if (!text) return handoff ? DEFAULT_HANDOFF_REPLY : "";
+  if (CONFIRMED_PATTERN.test(text)) return SAFE_RESERVATION_REPLY;
+  return text.length > 900 ? `${text.slice(0, 899)}…` : text;
+}
+
+/** 仮予約を受け付けたときのお客様への返事（決まった文面） */
+export function provisionalReply(v: ReservationCheckInput) {
+  return [
+    "ありがとうございます。以下の内容で仮予約としてお預かりしました。",
+    `・日時：${dayLabel(v.businessDate)} ${v.businessTime}〜（${v.courseMinutes}分）`,
+    `・セラピスト：${v.isFree ? "フリー（指名なし）" : `${v.castName}（ご指名）`}`,
+    `・お名前：${v.name}様`,
+    "スタッフが空き状況を確認し、あらためて確定のご連絡をいたします。確定のご連絡をもってご予約完了となりますので、少々お待ちください。",
+  ].join("\n");
+}
+
+/** 判定でそのままご案内できないとき（出勤なし・時間外・重なり など） */
+export const NEEDS_CHECK_REPLY = "ありがとうございます。ご希望の内容でご案内できるか、スタッフが確認して折り返しご連絡いたします。少々お待ちください。";
+
+export const OK_CHECKS = new Set(["ok", "free"]);
+
+const maskPhone = (phone: string | null) => (phone && phone.length >= 4 ? `***-${phone.slice(-4)}` : "");
+
+/** オーナーの個人LINEへの通知文 */
+export function ownerReservationText(input: {
+  accountLabel: string; value: ReservationCheckInput; checkStatus: string; checkNote: string | null; siteUrl: string;
+}) {
+  const v = input.value;
+  const ok = OK_CHECKS.has(input.checkStatus);
+  return [
+    `📅 LINE仮予約（${input.accountLabel}）`,
+    `${dayLabel(v.businessDate)} ${v.businessTime}〜 ${v.courseMinutes}分`,
+    `${v.isFree ? "フリー" : `${v.castName}（指名）`}／${v.name}様 ${maskPhone(v.phone)}`,
+    `${ok ? "✅" : "⚠️"} ${input.checkNote ?? input.checkStatus}`,
+    "承認（予約表に登録）はこちら",
+    `${input.siteUrl}/schedule-dashboard?tab=reservations&source=estama`,
+  ].join("\n");
+}
+
+export function ownerHandoffText(input: { accountLabel: string; displayName: string | null; lastText: string; reason: string | null; threadId: string; siteUrl: string }) {
+  return [
+    `🙋 LINEの対応をお願いします（${input.accountLabel}）`,
+    `${input.displayName ? `${input.displayName}様` : "お客様"}：${input.lastText.slice(0, 80)}`,
+    input.reason ? `理由：${input.reason}` : "",
+    `${input.siteUrl}/line-inbox?thread=${input.threadId}`,
+  ].filter(Boolean).join("\n");
+}
+
+export function ownerFailedText(input: { accountLabel: string; displayName: string | null; error: string; threadId: string; siteUrl: string }) {
+  return [
+    `⚠️ LINEの自動応答を送れませんでした（${input.accountLabel}）`,
+    `${input.displayName ? `${input.displayName}様` : "お客様"}へ返事をしてください`,
+    input.error.slice(0, 120),
+    `${input.siteUrl}/line-inbox?thread=${input.threadId}`,
+  ].join("\n");
+}
+
+/** 個人LINEからの「通知登録 123456」。コードを返す（違えば null） */
+export function parseOwnerRegistration(text: string | null | undefined) {
+  const match = half(text ?? "").trim().match(/^通知登録\s*(\d{6})$/);
+  return match ? match[1] : null;
+}

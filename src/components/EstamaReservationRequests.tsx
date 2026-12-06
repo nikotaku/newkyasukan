@@ -262,6 +262,9 @@ export function EstamaReservationRequests() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-semibold">
+                        {row.source === "line" && (
+                          <span className="mr-1 rounded bg-[#06c755] px-1.5 py-0.5 align-middle text-[10px] font-bold text-white">LINE</span>
+                        )}
                         {whenLabel(row.hope_date, row.hope_time)}〜{" "}
                         {row.course_minutes ? `${row.course_minutes}分` : ""}
                       </p>

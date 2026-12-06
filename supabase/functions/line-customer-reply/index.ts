@@ -1,17 +1,30 @@
-// お客様用LINE（LINE対応）の返信。
+// お客様用LINE（LINE対応）の返信。メイン・サブの2アカウント（会話の channel_id のアカウントから送る）。
 //  - { action: "auto", threadIds } … pg_cron（private.dispatch_line_auto_replies）から。x-line-customer-secret
-//      決めた時間（既定5分）返事が無い会話に、Claude が考えた一次対応の返事を送る
+//      決めた時間（既定5分）返事が無い会話に、AI受付（_shared/lineAiReception.ts）が返事をする。
+//      AIは返事・意図・引き継ぎ・予約の項目をJSONで返し、ここで確かめてから動く：
+//        予約の項目がそろった → 仮予約（estama_reservation_requests の source = line）を作り、決まった文で「仮予約」と返す
+//        引き継ぎ → 「確認して折り返します」と返して会話のAIを止める
+//      引き継ぎ・仮予約・送信失敗はオーナーの個人LINE（line_owner_contacts）と管理画面アプリ（line_ai_events）に知らせる
 //  - { action: "send", threadId, text } … 管理画面から返信（ログイン中のスタッフ・その店舗だけ）
 //  - { action: "draft", threadId } … 返信の下書きをAIで作る（送らない）
 //  - { action: "verify", storeId } … LINEにつながるか確かめる（店長・オーナー）
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { type ConversationLine, tokyoClock } from "../_shared/lineCustomerReply.ts";
 import {
-  buildAutoReplyPrompt,
-  type ConversationLine,
-  finalizeReply,
-  type StoreFacts,
-  tokyoClock,
-} from "../_shared/lineCustomerReply.ts";
+  buildReceptionPrompt,
+  DEFAULT_HANDOFF_REPLY,
+  guardReply,
+  NEEDS_CHECK_REPLY,
+  normalizeReservation,
+  OK_CHECKS,
+  ownerFailedText,
+  ownerHandoffText,
+  ownerReservationText,
+  parseReceptionResult,
+  provisionalReply,
+  type ReceptionFacts,
+} from "../_shared/lineAiReception.ts";
+import { generateJson } from "../_shared/aiJson.ts";
 import { getLineBotInfo, getLineWebhookEndpoint, setLineWebhookEndpoint, isHarnessRelay, issueLineToken, pushLineMessage, pushLineMessages, type LineOutgoingMessage } from "../_shared/lineCustomerApi.ts";
 
 import { decodeLineImage, fetchLineImage, LINE_MEDIA_BUCKET } from "../_shared/lineCustomerMedia.ts";
@@ -22,51 +35,64 @@ const corsHeaders = {
 };
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const sb = createClient(SUPABASE_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-const MODEL = "claude-sonnet-5-5";
 
-type Channel = { storeId: string; enabled: boolean; autoReply: boolean; instructions: string | null; forwardWebhook?: string | null; channelId: string | null; channelSecret: string | null };
-type Thread = { id: string; store_id: string; line_user_id: string; display_name: string | null; status: string };
+type Channel = { id: string; storeId: string; accountKey: "main" | "sub"; label: string; webhookKey: string; enabled: boolean; autoReply: boolean; instructions: string | null; forwardWebhook?: string | null; channelId: string | null; channelSecret: string | null };
+type Thread = { id: string; store_id: string; channel_id: string; line_user_id: string; display_name: string | null; status: string };
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
-async function loadChannel(storeId: string) {
-  const { data, error } = await sb.rpc("get_line_customer_channel", { p_store_id: storeId });
+/** アカウント（line_customer_channels の id）の認証情報と共通の設定 */
+async function loadChannel(rowId: string) {
+  const { data, error } = await sb.rpc("get_line_customer_channel_v2", { p_channel_id: rowId });
   if (error) throw new Error(error.message);
   const channel = data as Channel | null;
-  if (!channel?.channelId || !channel.channelSecret) throw new Error("お客様用LINEの Channel ID・Channel secret が未登録です");
+  if (!channel?.channelId || !channel.channelSecret) throw new Error(`お客様用LINE（${channel?.label ?? "アカウント"}）の Channel ID・Channel secret が未登録です`);
   return channel;
 }
 
-async function connectInbox(storeId: string) {
-  const channel = await loadChannel(storeId);
+/** 店舗のアカウント（main / sub）の id */
+async function channelRowId(storeId: string, accountKey: unknown) {
+  const key = accountKey === "sub" ? "sub" : "main";
+  const { data } = await sb.from("line_customer_channels").select("id").eq("store_id", storeId).eq("account_key", key).maybeSingle();
+  if (!data?.id) throw new Error(key === "sub" ? "サブのアカウントがまだ登録されていません" : "LINEのアカウントが見つかりません");
+  return data.id as string;
+}
+
+async function connectInbox(storeId: string, accountKey: unknown) {
+  const channel = await loadChannel(await channelRowId(storeId, accountKey));
   const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
-  const { data: settings, error } = await sb.from("line_customer_settings").select("webhook_key").eq("store_id", storeId).single();
-  if (error || !settings?.webhook_key) throw new Error("LINE設定を読み込めません");
-  const expected = `${SUPABASE_URL}/functions/v1/line-customer-webhook?k=${settings.webhook_key}`;
+  const expected = `${SUPABASE_URL}/functions/v1/line-customer-webhook?k=${channel.webhookKey}`;
   const endpoint = await getLineWebhookEndpoint(token);
   if (!endpoint) throw new Error("現在のLINE受信先を確認できません");
   if (endpoint.endpoint && endpoint.endpoint !== expected) {
-    if (!isHarnessRelay(endpoint.endpoint)) throw new Error("既存の受信先を維持する設定が必要です。設定を確認してください");
+    // 今のLハーネスへの転送はメインだけ。ほかの受信先が入っているときは上書きしない
+    if (channel.accountKey !== "main" || !isHarnessRelay(endpoint.endpoint)) throw new Error("既存の受信先を維持する設定が必要です。設定を確認してください");
     const { error } = await sb.rpc("set_line_customer_relay", { p_store_id: storeId, p_endpoint: endpoint.endpoint });
     if (error) throw new Error("既存の受信先を保存できません");
   }
-  // LINEの検証リクエストを受ける前に有効化する。既に有効な自動応答の設定は維持する。
-  const { error: enableError } = await sb.from("line_customer_settings").update({ enabled: true,
-    auto_reply: channel.enabled ? channel.autoReply : false, updated_at: new Date().toISOString() }).eq("store_id", storeId);
-  if (enableError) throw new Error("受信保存を有効にできません");
+  // LINEの検証リクエストを受ける前に有効化する。メインを初めて有効にするときは自動応答をオフにしておく。
+  if (channel.accountKey === "main") {
+    const { error: enableError } = await sb.from("line_customer_settings").update({ enabled: true,
+      auto_reply: channel.enabled ? channel.autoReply : false, updated_at: new Date().toISOString() }).eq("store_id", storeId);
+    if (enableError) throw new Error("受信保存を有効にできません");
+  } else {
+    const { error: enableError } = await sb.rpc("set_line_channel_enabled", { p_channel_id: channel.id, p_enabled: true });
+    if (enableError) throw new Error("受信保存を有効にできません");
+  }
   if (endpoint.endpoint !== expected) await setLineWebhookEndpoint(token, expected);
   const [info, after] = await Promise.all([getLineBotInfo(token), getLineWebhookEndpoint(token)]);
-  await sb.rpc("set_line_customer_verified", { p_store_id: storeId, p_basic_id: info.basicId ?? null, p_name: info.displayName ?? null,
+  await sb.rpc("set_line_channel_verified", { p_channel_id: channel.id, p_basic_id: info.basicId ?? null, p_name: info.displayName ?? null,
     p_error: after?.endpoint === expected && after.active ? null : "LINE DevelopersでWebhookの利用をオンにしてください" });
   return { ok: after?.endpoint === expected && after.active === true, name: info.displayName,
     webhookSet: after?.endpoint === expected, webhookActive: after?.active,
     relayPreserved: Boolean(channel.forwardWebhook || (endpoint.endpoint && isHarnessRelay(endpoint.endpoint))) };
 }
 
-async function loadFacts(storeId: string, instructions: string | null): Promise<StoreFacts> {
+async function loadFacts(storeId: string, instructions: string | null, accountLabel: string): Promise<ReceptionFacts> {
   const clock = tokyoClock();
-  const [{ data: info }, { data: store }, { data: courses }, { data: options }, { data: nominations }, { data: shifts }] = await Promise.all([
+  const [{ data: info }, { data: store }, { data: courses }, { data: options }, { data: nominations }, { data: shifts },
+    { data: availability }, { data: discounts }, { data: campaigns }, { data: pr }] = await Promise.all([
     sb.from("store_info").select("name,hours,holiday,address,phone").eq("store_id", storeId).maybeSingle(),
     sb.from("stores").select("name,settings").eq("id", storeId).maybeSingle(),
     sb.rpc("get_public_back_rates", { p_store_id: storeId }),
@@ -76,9 +102,14 @@ async function loadFacts(storeId: string, instructions: string | null): Promise<
       .select("shift_date,start_time,end_time,status,approval_status,casts(name,is_active,is_visible)")
       .eq("store_id", storeId)
       .in("shift_date", [clock.businessDate, clock.tomorrow]),
+    sb.rpc("line_ai_availability", { p_store_id: storeId }),
+    sb.from("discounts").select("name,discount_value,min_advance_days").eq("store_id", storeId).eq("is_active", true).eq("public_booking_enabled", true).order("display_order"),
+    sb.from("campaigns").select("name,content,start_date,end_date,archived_at").eq("store_id", storeId).is("archived_at", null),
+    sb.from("pr_desk_settings").select("job_text").eq("store_id", storeId).maybeSingle(),
   ]);
   const settings = (store?.settings ?? {}) as { public_url?: string };
   type ShiftRow = { shift_date: string; start_time: string | null; end_time: string | null; status: string | null; approval_status: string | null; casts: { name: string; is_active: boolean; is_visible: boolean } | null };
+  const today = clock.date;
   return {
     storeName: info?.name || store?.name || "当店",
     hours: info?.hours ?? null,
@@ -97,54 +128,127 @@ async function loadFacts(storeId: string, instructions: string | null): Promise<
     today: clock.businessDate,
     now: clock.time,
     instructions,
+    availability: Array.isArray(availability) ? availability as ReceptionFacts["availability"] : [],
+    coupons: ((discounts ?? []) as Array<{ name: string; discount_value: number | null; min_advance_days: number | null }>)
+      .map((d) => ({ name: d.name, amount: Number(d.discount_value ?? 0), advanceDays: Number(d.min_advance_days ?? 0) })),
+    campaigns: ((campaigns ?? []) as Array<{ name: string; content: string | null; start_date: string | null; end_date: string | null }>)
+      .filter((c) => (!c.start_date || c.start_date <= today) && (!c.end_date || c.end_date >= today))
+      .map((c) => ({ name: c.name, content: c.content, until: c.end_date })),
+    recruit: (pr?.job_text as string | null | undefined)?.trim() || null,
+    accountLabel,
   };
 }
 
 async function conversationOf(threadId: string) {
   const { data } = await sb.from("line_customer_messages")
-    .select("direction,text,created_at")
+    .select("id,direction,text,created_at,line_message_id")
     .eq("thread_id", threadId)
     .order("created_at", { ascending: false })
-    .limit(20);
-  return ((data ?? []) as ConversationLine[]).reverse();
+    .limit(30);
+  return ((data ?? []) as Array<ConversationLine & { id: string; line_message_id: string | null }>).reverse();
 }
 
-async function generateReply(threadId: string, storeId: string, instructions: string | null) {
-  const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
-  if (!apiKey) throw new Error("ANTHROPIC_API_KEY が未設定です");
-  const [facts, conversation] = await Promise.all([loadFacts(storeId, instructions), conversationOf(threadId)]);
-  const { system, user } = buildAutoReplyPrompt(facts, conversation);
-  const response = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
-    body: JSON.stringify({ model: MODEL, max_tokens: 700, system, messages: [{ role: "user", content: user }] }),
-    signal: AbortSignal.timeout(60_000),
-  });
-  if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new Error(`AIで返事を作れませんでした（${response.status}）${detail.slice(0, 200)}`);
+/** AI受付：事実と会話から、返事・意図・引き継ぎ・予約の項目を作る（送らない） */
+async function runReception(threadId: string, storeId: string, channel: Channel) {
+  const [facts, conversation] = await Promise.all([loadFacts(storeId, channel.instructions, channel.label), conversationOf(threadId)]);
+  const { system, user } = buildReceptionPrompt(facts, conversation);
+  const raw = await generateJson(sb, system, user);
+  const result = parseReceptionResult(raw);
+  if (!result) throw new Error("AIの返事を読み取れませんでした");
+  const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
+  return { facts, conversation, result, lastIn };
+}
+
+type EventInput = { storeId: string; channel: Channel; threadId: string; kind: "handoff" | "reservation" | "failed"; summary: string; ownerText: string; dedupe: string; requestId?: string | null; detail?: Record<string, unknown> };
+
+/** AIの出来事を残し（管理画面アプリへのスマホ通知はDBトリガー）、オーナーの個人LINEへ送る */
+async function recordEvent(input: EventInput) {
+  const { data: event, error } = await sb.from("line_ai_events").insert({
+    store_id: input.storeId, channel_id: input.channel.id, thread_id: input.threadId, kind: input.kind,
+    summary: input.summary.slice(0, 300), detail: input.detail ?? {}, request_id: input.requestId ?? null, dedupe_key: input.dedupe,
+  }).select("id").maybeSingle();
+  if (error || !event) return; // 同じ出来事（dedupe_key）はもう知らせている
+  const { data: targets } = await sb.rpc("get_line_owner_targets", { p_store_id: input.storeId });
+  const list = (Array.isArray(targets) ? targets : []) as Array<{ id: string; channelId: string; lineUserId: string }>;
+  if (!list.length) {
+    await sb.from("line_ai_events").update({ owner_status: "no_target" }).eq("id", event.id);
+    return;
   }
-  const body = await response.json() as { content?: Array<{ type: string; text?: string }> };
-  return (body.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("").trim();
+  let sent = 0;
+  const errors: string[] = [];
+  for (const target of list) {
+    try {
+      const ch = target.channelId === input.channel.id ? input.channel : await loadChannel(target.channelId);
+      const token = await issueLineToken(ch.channelId!, ch.channelSecret!);
+      const result = await pushLineMessage(token, target.lineUserId, input.ownerText, crypto.randomUUID());
+      await sb.rpc("set_line_owner_contact_result", { p_id: target.id, p_ok: result.ok, p_error: result.ok ? null : result.error });
+      if (result.ok) sent += 1;
+      else errors.push(result.error);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      errors.push(message);
+      await sb.rpc("set_line_owner_contact_result", { p_id: target.id, p_ok: false, p_error: message });
+    }
+  }
+  await sb.from("line_ai_events").update({ owner_status: sent ? "sent" : "failed", owner_error: errors.join(" / ").slice(0, 500) || null }).eq("id", event.id);
 }
 
 async function autoReply(threadIds: string[]) {
   const results: Array<{ threadId: string; result: string }> = [];
   for (const threadId of threadIds.slice(0, 20)) {
     const { data: claimed } = await sb.rpc("claim_line_auto_reply", { p_thread_id: threadId });
-    const claim = claimed as { threadId: string; storeId: string; lineUserId: string } | null;
+    const claim = claimed as { threadId: string; storeId: string; channelId: string; lineUserId: string; displayName: string | null } | null;
     if (!claim) {
       results.push({ threadId, result: "skipped" });
       continue;
     }
+    let channel: Channel | null = null;
     try {
-      const channel = await loadChannel(claim.storeId);
-      const raw = await generateReply(threadId, claim.storeId, channel.instructions);
-      const text = finalizeReply(raw);
+      channel = await loadChannel(claim.channelId);
+      const { facts, result, lastIn } = await runReception(threadId, claim.storeId, channel);
+      const dedupeBase = lastIn?.line_message_id ?? lastIn?.id ?? new Date().toISOString();
+      let text = "";
+      let handoff = result.handoff;
+      let reason = result.handoffReason;
+      let reservationEvent: Omit<EventInput, "storeId" | "channel" | "threadId"> | null = null;
+
+      if (result.reservationReady) {
+        const checked = normalizeReservation(result.reservation, facts.today);
+        if (checked.ok) {
+          const v = checked.value;
+          const { data: created, error } = await sb.rpc("create_line_reservation_request", {
+            p_thread_id: threadId, p_dedupe: dedupeBase, p_hope_date: v.hopeDate, p_hope_time: v.hopeTime, p_is_free: v.isFree,
+            p_cast_name: v.castName, p_course_label: v.courseLabel ?? `${v.courseMinutes}分`, p_course_minutes: v.courseMinutes,
+            p_customer_name: v.name, p_customer_phone: v.phone, p_request_note: ["LINEのAI受付で聞き取り", v.note].filter(Boolean).join("：") || null,
+          });
+          if (error) throw new Error(`仮予約を作れませんでした：${error.message}`);
+          const req = created as { id: string | null; created: boolean; status: string; note: string | null };
+          const ok = OK_CHECKS.has(req.status);
+          text = ok ? provisionalReply(v) : NEEDS_CHECK_REPLY;
+          if (!ok) {
+            handoff = true;
+            reason = `仮予約の確認が必要：${req.note ?? req.status}`;
+          }
+          reservationEvent = {
+            kind: "reservation",
+            summary: `${v.businessDate} ${v.businessTime} ${v.isFree ? "フリー" : v.castName} ${v.courseMinutes}分（${req.status}）`,
+            ownerText: ownerReservationText({ accountLabel: channel.label, value: v, checkStatus: req.status, checkNote: req.note, siteUrl: facts.siteUrl }),
+            dedupe: `reservation:${threadId}:${dedupeBase}`,
+            requestId: req.id,
+            detail: { status: req.status, note: req.note },
+          };
+        } else {
+          text = guardReply(result.reply, false) || `ご予約のため、${checked.missing.join("・")}を教えていただけますか。`;
+        }
+      } else {
+        text = guardReply(result.reply, handoff);
+      }
+      if (handoff && !text) text = DEFAULT_HANDOFF_REPLY;
+
       if (!text) {
         // スタンプ・お礼だけなど、返事が要らないと判断したもの
         await sb.from("line_customer_threads")
-          .update({ status: "auto_replied", auto_replied_at: new Date().toISOString(), error: "返事が要らないメッセージと判断したので送っていません" })
+          .update({ status: "auto_replied", auto_replied_at: new Date().toISOString(), error: null, ai_intent: result.intent })
           .eq("id", threadId).eq("status", "replying");
         results.push({ threadId, result: "no_reply_needed" });
         continue;
@@ -154,7 +258,25 @@ async function autoReply(threadIds: string[]) {
       await sb.rpc("finish_line_customer_reply", {
         p_thread_id: threadId, p_direction: "ai", p_ok: sent.ok, p_text: text, p_error: sent.ok ? null : sent.error, p_user_id: null,
       });
-      results.push({ threadId, result: sent.ok ? "sent" : "failed" });
+      await sb.rpc("set_line_thread_ai_result", { p_thread_id: threadId, p_intent: result.intent, p_handoff: handoff, p_reason: reason ?? null });
+      if (reservationEvent) await recordEvent({ ...reservationEvent, storeId: claim.storeId, channel, threadId });
+      if (handoff) {
+        await recordEvent({
+          storeId: claim.storeId, channel, threadId, kind: "handoff",
+          summary: reason ?? "スタッフの対応が必要です",
+          ownerText: ownerHandoffText({ accountLabel: channel.label, displayName: claim.displayName, lastText: lastIn?.text ?? "", reason, threadId, siteUrl: facts.siteUrl }),
+          dedupe: `handoff:${threadId}:${dedupeBase}`,
+          detail: { intent: result.intent },
+        });
+      }
+      if (!sent.ok) {
+        await recordEvent({
+          storeId: claim.storeId, channel, threadId, kind: "failed", summary: sent.error,
+          ownerText: ownerFailedText({ accountLabel: channel.label, displayName: claim.displayName, error: sent.error, threadId, siteUrl: facts.siteUrl }),
+          dedupe: `failed:${threadId}:${dedupeBase}`,
+        });
+      }
+      results.push({ threadId, result: sent.ok ? (handoff ? "handoff" : reservationEvent ? "reservation" : "sent") : "failed" });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       await sb.rpc("finish_line_customer_reply", { p_thread_id: threadId, p_direction: "ai", p_ok: false, p_text: null, p_error: message, p_user_id: null });
@@ -178,7 +300,7 @@ async function storeRole(userId: string, storeId: string) {
 }
 
 async function threadForStaff(userId: string, threadId: string) {
-  const { data: thread } = await sb.from("line_customer_threads").select("id,store_id,line_user_id,display_name,status").eq("id", threadId).maybeSingle();
+  const { data: thread } = await sb.from("line_customer_threads").select("id,store_id,channel_id,line_user_id,display_name,status").eq("id", threadId).maybeSingle();
   if (!thread || !(await storeRole(userId, (thread as Thread).store_id))) {
     throw Object.assign(new Error("この会話を見る権限がありません"), { status: 403 });
   }
@@ -210,14 +332,11 @@ Deno.serve(async (req) => {
       const { data: ok } = secret ? await sb.rpc("verify_line_customer_secret", { candidate: secret }) : { data: false };
       if (!ok) return json({ error: "Unauthorized" }, 401);
       const storeId = String(body.storeId ?? "");
-      if (body.action === "connect_inbox") return json(await connectInbox(storeId));
-      const channel = await loadChannel(storeId);
+      if (body.action === "connect_inbox") return json(await connectInbox(storeId, body.accountKey));
+      const channel = await loadChannel(await channelRowId(storeId, body.accountKey));
       const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
-      const [info, endpoint, { data: settings }] = await Promise.all([
-        getLineBotInfo(token), getLineWebhookEndpoint(token),
-        sb.from("line_customer_settings").select("webhook_key").eq("store_id", storeId).single(),
-      ]);
-      const expected = `${SUPABASE_URL}/functions/v1/line-customer-webhook?k=${settings?.webhook_key}`;
+      const [info, endpoint] = await Promise.all([getLineBotInfo(token), getLineWebhookEndpoint(token)]);
+      const expected = `${SUPABASE_URL}/functions/v1/line-customer-webhook?k=${channel.webhookKey}`;
       return json({ name: info.displayName, enabled: channel.enabled, autoReply: channel.autoReply,
         webhookSet: endpoint?.endpoint === expected, webhookActive: endpoint?.active,
         relayPreserved: Boolean(channel.forwardWebhook), webhookHost: endpoint?.endpoint ? new URL(endpoint.endpoint).hostname : null });
@@ -226,17 +345,17 @@ Deno.serve(async (req) => {
     if (body.action === "connect") {
       const storeId = String(body.storeId ?? "");
       if (!["owner", "manager"].includes((await storeRole(user.id, storeId)) ?? "")) return json({ error: "管理者だけが接続できます" }, 403);
-      return json(await connectInbox(storeId));
+      return json(await connectInbox(storeId, body.accountKey));
     }
     if (body.action === "media") {
       const { data: message } = await sb.from("line_customer_messages").select("id,thread_id,store_id,message_type,line_message_id,media_path,direction")
         .eq("id", String(body.messageId ?? "")).maybeSingle();
       if (!message) return json({ error: "画像が見つかりません" }, 404);
-      await threadForStaff(user.id, message.thread_id);
+      const mediaThread = await threadForStaff(user.id, message.thread_id);
       if (message.message_type !== "image") return json({ error: "画像ではありません" }, 400);
       let path = message.media_path;
       if (!path && message.direction === "in" && message.line_message_id) {
-        const channel = await loadChannel(message.store_id);
+        const channel = await loadChannel(mediaThread.channel_id);
         const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
         const image = await fetchLineImage(token, message.line_message_id);
         path = `${message.store_id}/${message.thread_id}/in-${message.line_message_id}.${image.extension}`;
@@ -262,7 +381,7 @@ Deno.serve(async (req) => {
         return json({ error: "送信IDが不正です" }, 400);
       }
       const thread = await threadForStaff(user.id, String(body.threadId ?? ""));
-      const channel = await loadChannel(thread.store_id);
+      const channel = await loadChannel(thread.channel_id);
       const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
       const hashInput = new TextEncoder().encode(`${text}\n${typeof body.image === "string" ? body.image : ""}`);
       const payloadHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", hashInput)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -314,24 +433,25 @@ Deno.serve(async (req) => {
     }
     if (body.action === "draft") {
       const thread = await threadForStaff(user.id, String(body.threadId ?? ""));
-      const channel = await loadChannel(thread.store_id);
-      const raw = await generateReply(thread.id, thread.store_id, channel.instructions);
-      // 下書きには自動応答の一文を付けない（スタッフが送るため）
-      const draft = finalizeReply(raw)?.replace(/\n\n（自動応答）[^\n]*$/, "") ?? "";
-      return json({ draft, noReplyNeeded: !draft });
+      const channel = await loadChannel(thread.channel_id);
+      // 下書きだけ（送らない・仮予約も作らない）。スタッフが直して送る
+      const { result } = await runReception(thread.id, thread.store_id, channel);
+      const draft = result.intent === "none" ? "" : guardReply(result.reply, result.handoff);
+      return json({ draft, noReplyNeeded: !draft, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason });
     }
     if (body.action === "verify") {
       const storeId = String(body.storeId ?? "");
       if (!["owner", "manager"].includes((await storeRole(user.id, storeId)) ?? "")) {
         return json({ error: "店長・オーナーだけが確認できます" }, 403);
       }
-      const { data: settings } = await sb.from("line_customer_settings").select("webhook_key").eq("store_id", storeId).maybeSingle();
-      const expectedUrl = settings?.webhook_key ? `${SUPABASE_URL}/functions/v1/line-customer-webhook?k=${settings.webhook_key}` : null;
+      const rowId = await channelRowId(storeId, body.accountKey);
+      const { data: row } = await sb.from("line_customer_channels").select("webhook_key").eq("id", rowId).maybeSingle();
+      const expectedUrl = row?.webhook_key ? `${SUPABASE_URL}/functions/v1/line-customer-webhook?k=${row.webhook_key}` : null;
       try {
-        const channel = await loadChannel(storeId);
+        const channel = await loadChannel(rowId);
         const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
         const [info, endpoint] = await Promise.all([getLineBotInfo(token), getLineWebhookEndpoint(token)]);
-        await sb.rpc("set_line_customer_verified", { p_store_id: storeId, p_basic_id: info.basicId ?? null, p_name: info.displayName ?? null, p_error: null });
+        await sb.rpc("set_line_channel_verified", { p_channel_id: rowId, p_basic_id: info.basicId ?? null, p_name: info.displayName ?? null, p_error: null });
         return json({
           ok: true,
           basicId: info.basicId,
@@ -343,7 +463,7 @@ Deno.serve(async (req) => {
         });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        await sb.rpc("set_line_customer_verified", { p_store_id: storeId, p_basic_id: null, p_name: null, p_error: message });
+        await sb.rpc("set_line_channel_verified", { p_channel_id: rowId, p_basic_id: null, p_name: null, p_error: message });
         return json({ ok: false, error: message, webhookUrl: expectedUrl }, 200);
       }
     }

@@ -129,7 +129,7 @@ export default function InquiryStats() {
           .select("date, page_views")
           .eq("store_id", storeId)
           .gte("date", fromDateKey),
-        supabase.from("estama_reservation_requests" as any).select("received_at").eq("store_id", storeId).gte("received_at", fromIso).order("received_at").limit(5000),
+        supabase.from("estama_reservation_requests" as any).select("received_at").eq("store_id", storeId).eq("source", "estama").gte("received_at", fromIso).order("received_at").limit(5000),
       ]);
 
       const queryErrors = [inqRes.error, webRes.error, reportRes.error, hpRes.error, requestRes.error].filter(Boolean);

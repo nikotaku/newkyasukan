@@ -9,7 +9,8 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { lineWebhookUrl } from "@/lib/lineInbox";
-import { AI_GENERATION_ENABLED } from "@/lib/aiFeatures";
+import { LINE_AI_RECEPTION_ENABLED } from "@/lib/aiFeatures";
+import { LineOwnerNotifySection, LineSubAccountSection, type LineChannelSummary, type LineOwnerContact } from "./LineAccountsSections";
 
 // お客様用の公式LINEの見張りの設定（店長・オーナー）。Channel secret は Vault に入り、画面には「登録済み」しか返らない。
 
@@ -25,6 +26,9 @@ export type LineCustomerSettings = {
   lastError: string | null;
   channelId: string | null;
   configured: boolean;
+  ownerCodePending?: boolean;
+  channels?: LineChannelSummary[];
+  owners?: LineOwnerContact[];
 };
 
 type VerifyResult = { ok: boolean; error?: string; basicId?: string; name?: string; chatMode?: string; webhookUrl?: string | null; webhookSet?: boolean; webhookActive?: boolean | null };
@@ -108,7 +112,7 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
       const { error } = await rpc("save_line_customer_settings", {
         p_store_id: storeId,
         p_enabled: form.enabled,
-        p_auto_reply: AI_GENERATION_ENABLED && form.autoReply,
+        p_auto_reply: LINE_AI_RECEPTION_ENABLED && form.autoReply,
         p_wait_minutes: Number(form.waitMinutes) || 5,
         p_instructions: form.instructions,
         p_channel_id: form.channelId,
@@ -138,10 +142,10 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
-          <DialogHeader><DialogTitle>公式LINEの接続・自動応答</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>公式LINEの接続・AI受付</DialogTitle></DialogHeader>
           <div className="space-y-4 text-sm">
             <div className="rounded-md bg-muted/50 p-3 text-xs space-y-1">
-              <p className="font-semibold">つなぎ方（最初の1回だけ）</p>
+              <p className="font-semibold">メインのアカウントのつなぎ方（最初の1回だけ）</p>
               <p>1. LINE Developers（developers.line.biz）でお客様用の公式アカウントの Messaging API チャネルを開き、「チャネル基本設定」の <b>チャネルID</b> と <b>チャネルシークレット</b> を下に貼って保存</p>
               <p>登録済みのLハーネスは、下の「HPで受信を開始」から接続すると転送を維持できます。URLを手動で変更する場合は既存の受信先に注意してください。</p>
               <p>2. 「Messaging API設定」の Webhook URL に下のURLを貼り、「Webhookの利用」をオン</p>
@@ -173,20 +177,20 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
               <span>受信・会話を保存する（新着通知）</span>
               <Switch checked={form.enabled} onCheckedChange={(on) => setForm({ ...form, enabled: on })} />
             </label>
-            {AI_GENERATION_ENABLED && (<>
+            {LINE_AI_RECEPTION_ENABLED && (<>
             <label className="flex items-center justify-between gap-3">
-              <span>返事が無ければ自動で一次対応する</span>
+              <span>返事が無ければAIが受付する（メイン・サブ共通）</span>
               <Switch checked={form.autoReply} onCheckedChange={(on) => setForm({ ...form, autoReply: on })} />
             </label>
             <div className="flex items-center gap-2">
               <Input className="w-20" type="number" min={1} max={60} value={form.waitMinutes} onChange={(e) => setForm({ ...form, waitMinutes: e.target.value })} />
-              <span>分たってもスタッフが返事（または「対応済み」）しなければ、AIが返事を送る</span>
+              <span>分たってもスタッフが返事（または「対応済み」）しなければ、AIが受付として返事をする</span>
             </div>
             <div className="space-y-1">
               <Label>AIへの追加の指示（任意）</Label>
               <Textarea rows={4} value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })}
                 placeholder={"例：駐車場はありません。近くのコインパーキングをご案内\n例：当日予約は電話が確実です"} />
-              <p className="text-[11px] text-muted-foreground">料金・営業時間・今日と明日の出勤はシステムから自動で渡します。予約の確定・空きの約束はしません。</p>
+              <p className="text-[11px] text-muted-foreground">料金・コース・クーポン・キャンペーン・今日と明日の出勤と最短の空き・求人はシステムから毎回渡します。予約の確定はしません：日時・セラピスト・コース・お名前・携帯番号がそろうと「仮予約」として予約一覧（仮予約タブ）に入り、スタッフが予約表に登録して確定します。変更・キャンセル・クレームなど判断が要る話は「確認して折り返します」と返してスタッフに引き継ぎ、その会話のAIは止まります。</p>
             </div>
             </>)}
 
@@ -216,6 +220,12 @@ export function LineCustomerSettingsDialog({ storeId, settings, onSaved }: { sto
                 {busy === "save" && <Loader2 size={14} className="mr-1 animate-spin" />}保存
               </Button>
             </div>
+            {settings?.configured && (
+              <>
+                <LineSubAccountSection storeId={storeId} sub={settings.channels?.find((c) => c.accountKey === "sub") ?? null} onSaved={onSaved} />
+                <LineOwnerNotifySection storeId={storeId} owners={settings.owners ?? []} onSaved={onSaved} />
+              </>
+            )}
           </div>
         </DialogContent>
       </Dialog>

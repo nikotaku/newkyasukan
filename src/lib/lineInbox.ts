@@ -16,6 +16,11 @@ export interface LineThread {
   handled_at: string | null;
   auto_replied_at: string | null;
   error: string | null;
+  channel_id?: string | null;
+  ai_intent?: string | null;
+  handoff_at?: string | null;
+  handoff_reason?: string | null;
+  ai_suspended_until?: string | null;
 }
 
 export interface LineMessage {
@@ -31,7 +36,20 @@ export interface LineMessage {
 }
 
 export const LINE_THREAD_COLUMNS =
-  "id,store_id,line_user_id,display_name,picture_url,status,waiting_since,last_message_at,last_message_text,handled_at,auto_replied_at,error";
+  "id,store_id,line_user_id,display_name,picture_url,status,waiting_since,last_message_at,last_message_text,handled_at,auto_replied_at,error,channel_id,ai_intent,handoff_at,handoff_reason,ai_suspended_until";
+
+/** その会話のAI受付が止まっているか（スタッフが対応した・引き継いだ） */
+export function aiPaused(thread: Pick<LineThread, "ai_suspended_until">, now: number = Date.now()) {
+  if (!thread.ai_suspended_until) return false;
+  if (thread.ai_suspended_until === "infinity") return true;
+  const until = Date.parse(thread.ai_suspended_until);
+  return Number.isNaN(until) || until > now;
+}
+
+/** AIが読み取ったお客様の用件 */
+export const INTENT_LABEL: Record<string, string> = {
+  faq: "質問", reservation: "予約", change: "予約の変更", cancel: "キャンセル", recruit: "求人", complaint: "クレーム", other: "その他", none: "",
+};
 
 export const STATUS_LABEL: Record<LineThreadStatus, { label: string; className: string }> = {
   waiting: { label: "返事待ち", className: "bg-rose-500 text-white" },
