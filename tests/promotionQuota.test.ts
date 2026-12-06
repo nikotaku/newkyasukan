@@ -255,3 +255,31 @@ test("本人投稿を分ける前に保存した決まりには、本人のX・O
   assert.equal(old.tiers[1].targets.self_o2_post, 6);
   assert.equal(old.newcomerBonus.self_x_post, 1);
 });
+
+test("本人投稿：手で記録したものも数え、同じ日の企画の本人の投稿とは二重に数えない", () => {
+  const rows = buildQuotaBoard({
+    month: "2026-12",
+    today: "2026-12-07",
+    config,
+    casts: [{ id: "k", name: "天音かれん", join_date: null }],
+    shifts: [{ cast_id: "k", shift_date: "2026-12-02", status: "scheduled", approval_status: "approved" }],
+    exposures: [
+      { id: "m1", cast_id: "k", channel_key: "self_x_post", exposed_on: "2026-12-03", note: "出勤告知", url: "https://x.com/k/status/1", plan_id: null },
+      { id: "m2", cast_id: "k", channel_key: "self_x_post", exposed_on: "2026-12-05", note: null, url: null, plan_id: null },
+      { id: "m3", cast_id: "k", channel_key: "self_o2_post", exposed_on: "2026-12-05", note: null, url: null, plan_id: null },
+    ],
+    plans: [{ id: "p", title: "企画", cast_ids: ["k"] }],
+    planTasks: [
+      { id: "t1", plan_id: "p", task_type: "posting", channel_key: "x_post", scheduled_on: "2026-12-03", is_completed: false, label: "本人X：出勤告知" },
+    ],
+    articles: [],
+    xPosts: [],
+  });
+  const cells = rows[0].cells;
+  assert.equal(cells.self_x_post.done, 2); // 12/3の記録と企画は1回・12/5の記録で2回
+  assert.equal(cells.self_x_post.planned, 0);
+  const matched = cells.self_x_post.items.find((item) => item.exposureId === "m1");
+  assert.equal(matched?.planId, "p");
+  assert.match(matched?.label ?? "", /出勤告知/);
+  assert.equal(cells.self_o2_post.done, 1);
+});

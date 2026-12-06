@@ -35,8 +35,8 @@ export interface QuotaChannel {
 }
 
 export const QUOTA_CHANNELS: QuotaChannel[] = [
-  { key: "self_x_post", group: "self", label: "本人のX投稿", short: "本人X", newcomerOnly: false, auto: "本人のXアカウントの投稿（X APIで読み取り）と、企画の本人のX投稿で本人が完了したもの" },
-  { key: "self_o2_post", group: "self", label: "本人のO2投稿", short: "本人O2", newcomerOnly: false, auto: "マイページの同時投稿でO2に出たものと、企画の本人のO2投稿・ストーリーで本人が完了したもの" },
+  { key: "self_x_post", group: "self", label: "本人のX投稿", short: "本人X", newcomerOnly: false, auto: "本人のXアカウントの投稿（X APIで読み取り）と、企画の本人のX投稿で本人が完了したもの。読み取れていない投稿はここから記録" },
+  { key: "self_o2_post", group: "self", label: "本人のO2投稿", short: "本人O2", newcomerOnly: false, auto: "マイページの同時投稿でO2に出たものと、企画の本人のO2投稿・ストーリーで本人が完了したもの。O2に直接投稿したものはここから記録" },
   { key: "hp_top_banner", group: "store", label: "HPトップバナー", short: "HPバナー", newcomerOnly: true, auto: "トップのセラピストのバナーに出た日（毎朝自動で記録）" },
   { key: "hp_news", group: "store", label: "HPニュース", short: "HPニュース", newcomerOnly: false, auto: "ニュース作成で選択してHPに公開した記事" },
   { key: "x_post", group: "store", label: "店舗のX投稿", short: "店舗X", newcomerOnly: false, auto: "X運用表で投稿した紹介・口コミなど（出勤・空き枠のまとめは除く）と、企画の店舗のX投稿" },
@@ -559,8 +559,10 @@ export function buildQuotaBoard(input: QuotaBoardInput): QuotaRow[] {
       if (!channel || !plan || !(plan.cast_ids ?? []).includes(cast.id)) continue;
       const label = `${plan.title}：${task.label}`;
       if (channel === "self_x_post" || channel === "self_o2_post") {
-        // 本人の投稿：同じ日の実際の投稿があれば、それを企画の分とみなす
-        const actual = items[channel].find((item) => !matchedActual.has(item) && (item.source === "cast_x" || item.source === "cast_post") && item.date === task.scheduled_on);
+        // 本人の投稿：同じ日の実際の投稿（手で記録したものも含む）があれば、それを企画の分とみなす
+        const actual = items[channel].find((item) => !matchedActual.has(item)
+          && (item.source === "cast_x" || item.source === "cast_post" || (item.source === "manual" && (!item.planId || item.planId === plan.id)))
+          && item.date === task.scheduled_on);
         if (actual) {
           matchedActual.add(actual);
           actual.label = `${label}（${actual.label}）`;
