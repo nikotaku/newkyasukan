@@ -104,13 +104,23 @@ Deno.serve(async (req) => {
     if (!claimed?.id) return json({ error: "Unauthorized" }, 401);
     claimedDispatcherId = claimed.id;
 
-    const { data: connections, error: connectionError } = await admin
+    // 出勤同期を GitHub Actions（直接実行）で流す店舗は、ジョブを積むだけ（Browserbase を使わない）
+    const { data: runnerSettings, error: runnerError } = await admin
+      .from("automation_runner_settings")
+      .select("store_id")
+      .eq("shift_enabled", true);
+    if (runnerError) throw runnerError;
+    const directStores = new Set((runnerSettings || []).map((row) => String(row.store_id)));
+
+    const { data: allConnections, error: connectionError } = await admin
       .from("automation_connections")
       .select("id,store_id,status,browserbase_context_id,shop_id,configuration")
-      .eq("provider", "estama")
-      .eq("status", "ready")
-      .not("browserbase_context_id", "is", null);
+      .eq("provider", "estama");
     if (connectionError) throw connectionError;
+    const connections = (allConnections || []).filter((connection) =>
+      directStores.has(String(connection.store_id))
+      || (connection.status === "ready" && connection.browserbase_context_id)
+    );
 
     const adminStartDate = estamaAdminDate();
     const startDate = [adminStartDate, estamaPublicDate()].sort().at(-1) || adminStartDate;
@@ -173,6 +183,67 @@ Deno.serve(async (req) => {
         if (!latestByCastDate.has(key)) latestByCastDate.set(key, shift);
       }
 
+      const missingProfileNames = (casts || []).filter((cast) =>
+        cast.is_active === true && cast.estama_listed === true && !profileByCast.has(cast.id)
+      ).map((cast) => cast.name);
+
+      if (directStores.has(String(connection.store_id))) {
+        // GitHub Actions：14日分の出勤同期を積むだけ。1件ずつ直接実行が反映し、結果はジョブに残る
+        // （private.dispatch_estama_direct_runner が待っているジョブを見て起動する）
+        const queuedNames = new Set<string>();
+        let queued = 0;
+        for (const shift of latestByCastDate.values()) {
+          const castId = String(shift.cast_id);
+          const cast = castById.get(castId);
+          if (!cast || !profileByCast.has(castId)) continue;
+          const action = cast.is_active === true && shift.approval_status === "approved" && shift.status !== "cancelled"
+            ? "upsert" : "delete";
+          const shiftId = String(shift.id);
+          const isDummy = shift.is_dummy === true;
+          const { error: jobError } = await admin.rpc("enqueue_estama_job", {
+            p_store_id: connection.store_id,
+            p_job_type: "estama_sync_shift",
+            p_cast_id: castId,
+            p_shift_id: isDummy ? null : shiftId,
+            p_dedupe_key: "estama:edge:" + (isDummy ? "dummy:" : "") + shiftId,
+            p_payload: {
+              source: "supabase_cron",
+              action,
+              ...(isDummy ? { dummy_shift_id: shiftId } : { shift_id: shiftId }),
+              shift_date: String(shift.shift_date).slice(0, 10),
+              start_time: String(shift.start_time),
+              end_time: String(shift.end_time),
+            },
+          });
+          if (jobError) throw jobError;
+          queued += 1;
+          queuedNames.add(String(cast.name));
+        }
+        await admin.from("automation_connections").update({
+          last_reconciled_at: new Date().toISOString(),
+          ...(missingProfileNames.length ? { last_error: "エスたま紐付け未完了: " + missingProfileNames.join("、") } : {}),
+        }).eq("id", connection.id);
+        const now = new Date().toISOString();
+        await admin.from("estama_sync_reports").insert({
+          store_id: connection.store_id,
+          shop_id: connection.shop_id ? String(connection.shop_id) : null,
+          status: missingProfileNames.length ? "warning" : "success",
+          started_at: new Date(startedAt).toISOString(),
+          finished_at: now,
+          total_count: queued,
+          success_count: 0,
+          cast_names: [...queuedNames],
+          summary: "⏳ エスたま 毎晩の出勤一括同期を開始しました（GitHub Actions）\n"
+            + `対象: ${queued}件（${startDate}〜${endDate}）\n`
+            + "1件ずつ反映し、公開ページで確かめた出勤は月別シフトに赤い✓が付きます。"
+            + (missingProfileNames.length ? "\nエスたま紐付け未完了: " + missingProfileNames.join("、") : ""),
+          results: [{ kind: "shift_reconcile", runner: "github_actions", queued }],
+          missing_profiles: missingProfileNames,
+        });
+        reports.push({ storeId: connection.store_id, attempted: queued, queued: true, runner: "github_actions", missingProfiles: missingProfileNames });
+        continue;
+      }
+
       const items: BatchItem[] = [];
       for (const shift of latestByCastDate.values()) {
         const castId = String(shift.cast_id);
@@ -227,9 +298,7 @@ Deno.serve(async (req) => {
         });
       }
 
-      const missingProfiles = (casts || []).filter((cast) =>
-        cast.is_active === true && cast.estama_listed === true && !profileByCast.has(cast.id)
-      ).map((cast) => cast.name);
+      const missingProfiles = missingProfileNames;
 
       if (!items.length) {
         const notificationToken = randomToken();
