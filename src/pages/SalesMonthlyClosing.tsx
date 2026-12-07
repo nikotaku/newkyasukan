@@ -17,6 +17,7 @@ import { downloadMonthlyReport } from "@/lib/monthlyClosingReport";
 import { splitClearanceExtraItems, splitSalaryAdjustments, sumClearanceExtraItems } from "@/lib/clearanceExtraItems";
 import { ENKA_STORE_ID } from "@/lib/storeSwitch";
 import { expenseSuggestions, type ExpenseSuggestion, type WatchForSuggestion } from "@/lib/expenseSuggestions";
+import { GasBillGuideLink } from "@/components/GasBillGuideLink";
 
 /**
  * 月別清算：毎月の締め作業。
@@ -1031,6 +1032,7 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
                             <div key={item} className="px-4 py-3 flex items-center gap-3 flex-wrap">
                               <div className="flex-1 min-w-[160px]">
                                 <span className="text-sm font-medium">{item}</span>
+                                {item === "ラズルームガス代" && <GasBillGuideLink />}
                                 {item === "ラズルーム水道代" && (
                                   <p className="text-xs text-muted-foreground">前回支払日 {previousWaterPayment ?? "記録なし"}</p>
                                 )}
