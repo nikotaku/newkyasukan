@@ -137,7 +137,10 @@ export default async function handler(req: Request, res: Response) {
         if (!job) { res.status(200).json({ work:null }); return; }
         if (job.job_type === 'estama_post_diary') { await claimDiary(job); return; }
         if (job.job_type === 'estama_register_cast' || job.job_type === 'estama_task') {
-          const work = job.job_type === 'estama_register_cast' ? await claimProfile(job) : await claimTask(job);
+          // 準備で失敗したら（トークンを作れない等）その場で失敗にして理由を残す（実行中のまま残さない）
+          let work;
+          try { work = job.job_type === 'estama_register_cast' ? await claimProfile(job) : await claimTask(job); }
+          catch (error) { await finishDirect(job, 'failed', {}, `作業の準備に失敗しました：${shortError(error)}`); continue; }
           if (!work) continue;
           res.status(200).json({ work }); return;
         }
