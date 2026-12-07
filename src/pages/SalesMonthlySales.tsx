@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -75,8 +74,7 @@ function AmountGrid({ data, bold = false }: { data: Omit<TherapistRow, "castName
   );
 }
 
-export default function SalesMonthlySales() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function SalesMonthlySales({ embedded = false }: { embedded?: boolean } = {}) {
   const [groups, setGroups] = useState<MonthGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedMonths, setExpandedMonths] = useState<Set<string>>(new Set());
@@ -160,11 +158,7 @@ export default function SalesMonthlySales() {
   };
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[240px] p-4">
+    <AdminPageShell embedded={embedded} mainClassName="p-4">
         <div className="max-w-3xl mx-auto">
           <div className="mb-5">
             <h1 className="text-2xl font-bold">月別サマリー</h1>
@@ -253,7 +247,6 @@ export default function SalesMonthlySales() {
             </div>
           )}
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }

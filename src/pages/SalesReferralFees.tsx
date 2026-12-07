@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -41,8 +40,7 @@ type AdjustmentMode = "add" | "subtract";
 const yen = (v: number) => `${v < 0 ? "−" : ""}¥${Math.abs(v).toLocaleString()}`;
 const signedYen = (v: number) => `${v >= 0 ? "+" : "−"}¥${Math.abs(v).toLocaleString()}`;
 
-export default function SalesReferralFees() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function SalesReferralFees({ embedded = false }: { embedded?: boolean } = {}) {
   const [selectedMonth, setSelectedMonth] = useState(startOfMonth(new Date()));
   const [rows, setRows] = useState<ReferralFeeRow[]>([]);
   const [adjustments, setAdjustments] = useState<Adjustment[]>([]);
@@ -275,11 +273,7 @@ export default function SalesReferralFees() {
   }, [rows, adjustments]); // eslint-disable-line
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[240px] p-6">
+    <AdminPageShell embedded={embedded} mainClassName="p-6">
         <div className="max-w-5xl mx-auto">
           <div className="mb-4 flex items-center justify-between">
             <div>
@@ -443,7 +437,6 @@ export default function SalesReferralFees() {
             </Card>
           )}
         </div>
-      </main>
 
       <Dialog open={!!editingRate} onOpenChange={(open) => { if (!open && !savingRate) setEditingRate(null); }}>
         <DialogContent className="max-w-sm">
@@ -532,6 +525,6 @@ export default function SalesReferralFees() {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminPageShell>
   );
 }

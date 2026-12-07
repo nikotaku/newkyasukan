@@ -59,7 +59,6 @@ import BookingReservation from "./pages/public/BookingReservation";
 import Agreement from "./pages/Agreement";
 import RoomSettings from "./pages/RoomSettings";
 import SchedulePage from "./pages/Schedule";
-import Expenses from "./pages/Expenses";
 import MonthlyShift from "./pages/MonthlyShift";
 import BusinessFlow from "./pages/BusinessFlow";
 import HpDashboard from "./pages/HpDashboard";
@@ -67,19 +66,7 @@ import HpXOperations from "./pages/HpXOperations";
 import HpKpiGoals from "./pages/HpKpiGoals";
 import SalesCustomerInfo from "./pages/SalesCustomerInfo";
 import SalesTherapistBreakdown from "./pages/SalesTherapistBreakdown";
-import SalesPriceAnalysis from "./pages/SalesPriceAnalysis";
-import SalesMonthlySales from "./pages/SalesMonthlySales";
-import SalesDailySales from "./pages/SalesDailySales";
-import SalesPendingReports from "./pages/SalesPendingReports";
-import SalesDeductionSummary from "./pages/SalesDeductionSummary";
-import SalesCardSales from "./pages/SalesCardSales";
-import SalesPayPaySales from "./pages/SalesPayPaySales";
 import SalesAdvertisingCost from "./pages/SalesAdvertisingCost";
-import SalesReferralFees from "./pages/SalesReferralFees";
-import SalesMonthlySalesTarget from "./pages/SalesMonthlySalesTarget";
-import SalesDailySalesTarget from "./pages/SalesDailySalesTarget";
-import SalesExpenseInput from "./pages/SalesExpenseInput";
-import SalesMonthlyClosing from "./pages/SalesMonthlyClosing";
 import TherapistDashboard from "./pages/TherapistDashboard";
 import SettingsDashboard from "./pages/SettingsDashboard";
 import SystemSMS from "./pages/SystemSMS";
@@ -222,7 +209,7 @@ const App = () => {
           <Route path="/salary" element={<Salary />} />
           <Route path="/pricing-management" element={<Pricing />} />
           <Route path="/shop" element={<Settings />} />
-          <Route path="/expenses" element={<Expenses />} />
+          <Route path="/expenses" element={<SalesTabRedirect tab="expense-list" />} />
           <Route path="/board" element={<Navigate to="/hp/dashboard" replace />} />
           <Route path="/admin-notices" element={<AdminNotices />} />
           <Route path="/knowledge/dashboard" element={<KnowledgeDashboard />} />
@@ -240,19 +227,19 @@ const App = () => {
           <Route path="/sales/customer-info" element={<SalesCustomerInfo />} />
           <Route path="/sales/closing" element={<SalesClosing />} />
           <Route path="/sales/therapist-breakdown" element={<SalesTherapistBreakdown />} />
-          <Route path="/sales/price-analysis" element={<SalesPriceAnalysis />} />
-          <Route path="/sales/monthly-sales" element={<SalesMonthlySales />} />
+          <Route path="/sales/price-analysis" element={<SalesTabRedirect tab="price" />} />
+          <Route path="/sales/monthly-sales" element={<SalesTabRedirect tab="monthly" />} />
           <Route path="/sales/daily-sales" element={<SalesTabRedirect tab="daily" />} />
-          <Route path="/sales/monthly-closing" element={<SalesMonthlyClosing />} />
-          <Route path="/sales/pending-reports" element={<SalesPendingReports />} />
-          <Route path="/sales/deduction-summary" element={<SalesDeductionSummary />} />
-          <Route path="/sales/card-sales" element={<SalesCardSales />} />
-          <Route path="/sales/paypay-sales" element={<SalesPayPaySales />} />
+          <Route path="/sales/monthly-closing" element={<SalesTabRedirect tab="closing" />} />
+          <Route path="/sales/pending-reports" element={<SalesTabRedirect tab="pending" />} />
+          <Route path="/sales/deduction-summary" element={<SalesTabRedirect tab="deduction" />} />
+          <Route path="/sales/card-sales" element={<SalesTabRedirect tab="card" />} />
+          <Route path="/sales/paypay-sales" element={<SalesTabRedirect tab="paypay" />} />
           <Route path="/sales/advertising-cost" element={<SalesAdvertisingCost />} />
-          <Route path="/sales/referral-fees" element={<SalesReferralFees />} />
-          <Route path="/sales/monthly-target" element={<SalesMonthlySalesTarget />} />
-          <Route path="/sales/daily-target" element={<SalesDailySalesTarget />} />
-          <Route path="/sales/expense-input" element={<SalesExpenseInput />} />
+          <Route path="/sales/referral-fees" element={<SalesTabRedirect tab="referral" />} />
+          <Route path="/sales/monthly-target" element={<SalesTabRedirect tab="monthly-target" />} />
+          <Route path="/sales/daily-target" element={<SalesTabRedirect tab="daily-target" />} />
+          <Route path="/sales/expense-input" element={<SalesTabRedirect tab="expense-input" />} />
           {/* システムの設定は設定ダッシュボード（/system/dashboard?tab=…）にまとめた。以前のURLは該当のタブへ */}
           <Route path="/system/dashboard" element={<SettingsDashboard />} />
           <Route path="/system/rate-master" element={<Navigate to="/system/dashboard?tab=all" replace />} />

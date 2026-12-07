@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate } from "react-router-dom";
@@ -16,8 +15,7 @@ interface CardSalesData {
   card_type: string;
 }
 
-export default function SalesCardSales() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function SalesCardSales({ embedded = false }: { embedded?: boolean } = {}) {
   const [cardSales, setCardSales] = useState<CardSalesData[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -59,11 +57,7 @@ export default function SalesCardSales() {
   const averageTransaction = totalTransactions > 0 ? totalAmount / totalTransactions : 0;
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[240px] p-6">
+    <AdminPageShell embedded={embedded} mainClassName="p-6">
         <div className="max-w-6xl mx-auto">
           <div className="mb-6">
             <h1 className="text-2xl font-bold">カード売上</h1>
@@ -161,7 +155,6 @@ export default function SalesCardSales() {
             </Card>
           )}
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }

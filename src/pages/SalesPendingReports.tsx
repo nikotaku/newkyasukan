@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -69,8 +68,7 @@ type Tab = "sales" | "cleaning" | "feedback";
 const yen = (v: number) => `¥${v.toLocaleString()}`;
 const fmtDate = (d: string) => format(parseISO(d), "M月d日(E)", { locale: ja });
 
-export default function SalesPendingReports() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function SalesPendingReports({ embedded = false }: { embedded?: boolean } = {}) {
   const [tab, setTab] = useState<Tab>("sales");
   const [salesRecords, setSalesRecords] = useState<SalesRecord[]>([]);
   const [cleaningRecords, setCleaningRecords] = useState<CleaningRecord[]>([]);
@@ -262,11 +260,7 @@ export default function SalesPendingReports() {
   );
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[240px] p-6">
+    <AdminPageShell embedded={embedded} mainClassName="p-6">
         <div className="max-w-4xl mx-auto">
           <div className="mb-6 flex items-center justify-between">
             <div>
@@ -500,7 +494,6 @@ export default function SalesPendingReports() {
             )
           )}
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }
