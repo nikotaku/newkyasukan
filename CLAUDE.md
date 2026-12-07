@@ -446,6 +446,7 @@
 - ランナーの中では `useLocalEstamaBrowser` で、`createBrowserSession` / `connectSession` がログイン済みの管理画面のブラウザに新しいタブを開くだけになる（スカウト・カバー画像・連絡先・アピールの処理はそのまま）。実行ごとに1回ログインして続けて処理する
 - 一回限りのトークンの種類は `estama_sync_tokens.purpose` の CHECK で決まっている。店舗ごとのアピール用 `therapist-appeal:<店舗>` が無く、12/7 13時〜のアピールが「実行環境が停止しました（送信前）」で失敗していた（`20261207140000_estama_sync_tokens_appeal_scoped.sql`）。受け口は作業の準備（トークン作成など）で失敗したら、その場で「作業の準備に失敗しました：…」で失敗にする（実行中のまま残さない）
 - スカウトの候補集めは GitHub の接続元がエステ魂に 403 で断られることがあるので、その日の候補集めが失敗して候補0件なら3分あけて3回まで集め直す（`dispatch_estama_scout`、回数は `estama_scout_batches.diagnostics.auto_retries`、`20261207150000_estama_scout_collect_retry.sql`）
+- スタッフ画面の「エスたま自動化」（`src/components/EstamaAutomationModal.tsx`）から Browserbase の接続の欄・「エステ魂へログイン」「ログイン完了を確認」「待機中の自動処理を今すぐ実行」を外した（2026-12-07、Browserbase 解約のため）。残っているのは直接実行の状態・エステ魂のログイン情報（`EstamaAutoReloginSettings`）・最近の実行
 - 「エステ魂の自動化が動けるか」は `private.estama_automation_ready`（`tasks_enabled` なら常に可、それ以外は Browserbase の接続が ready）。Browserbase の保存済みブラウザへの再ログイン（Vercel `estama-relogin`）は `tasks_enabled` の店舗では行わない
 
 ## エスたまへの反映（バックグラウンド）
