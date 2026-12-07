@@ -15,6 +15,7 @@ import { toast } from "sonner";
 
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { EstamaReservationRequests } from "@/components/EstamaReservationRequests";
+import { LiffPendingReservations } from "@/components/schedule/LiffPendingReservations";
 import { StaffReservations } from "@/components/schedule/StaffReservations";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -44,12 +45,13 @@ import {
 type WebBookingStatus = "unhandled" | "in_progress" | "handled";
 type StatusFilter = WebBookingStatus | "all";
 type BookingOrigin = "web_form" | "cast_form";
-type BookingSource = BookingOrigin | "staff" | "estama";
+type BookingSource = BookingOrigin | "staff" | "estama" | "liff";
 const BOOKING_SOURCES: { value: BookingSource; label: string }[] = [
   { value: "web_form", label: "WEBフォーム" },
   { value: "cast_form", label: "セラピストフォーム" },
   { value: "staff", label: "スタッフ受付" },
   { value: "estama", label: "仮予約（えすたま・LINE）" },
+  { value: "liff", label: "LINE内予約（仮受付）" },
 ];
 const isBookingSource = (value: string | null): value is BookingSource =>
   BOOKING_SOURCES.some((item) => item.value === value);
@@ -260,7 +262,7 @@ function OperationalStatusSelect({
 }
 
 // 予約一覧（スケジュールダッシュボードの「予約一覧」タブ）。以前の「WEB予約受付」をそのまま引き継ぎ、
-// WEBフォーム／セラピストフォーム／スタッフ受付／えすたま仮予約の4つに分けて見る。
+// WEBフォーム／セラピストフォーム／スタッフ受付／えすたま仮予約／LINE内仮受付の5つに分けて見る。
 export default function WebBookings({ embedded = false }: { embedded?: boolean } = {}) {
   const [bookings, setBookings] = useState<WebBooking[]>([]);
   // 新規のお客様のコース上限を超えた予約（例：望月せなさんは新規80分まで）
@@ -506,7 +508,7 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
               <h1 className="text-2xl font-bold tracking-tight">予約一覧</h1>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
-              WEBフォーム・セラピストフォーム・スタッフ受付・仮予約（えすたま・公式LINEのAI受付）に分けて、予約の対応を管理します。
+              WEBフォーム・セラピストフォーム・スタッフ受付・えすたま／公式LINEのテキスト受付・LINE内予約（仮受付）を分けて管理します。
             </p>
           </div>
           {bookingSource === "web_form" || bookingSource === "cast_form" ? (
@@ -533,7 +535,7 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
                 setBookingSource(value as BookingSource)
               }
             >
-              <TabsList className="grid h-auto w-full grid-cols-4 gap-1 p-1">
+              <TabsList className="grid h-auto w-full grid-cols-2 gap-1 p-1 sm:grid-cols-5">
                 {BOOKING_SOURCES.map((item) => {
                   const unhandled =
                     item.value === "web_form" || item.value === "cast_form"
@@ -563,7 +565,9 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
           </CardContent>
         </Card>
 
-        {bookingSource === "estama" ? (
+        {bookingSource === "liff" ? (
+          <LiffPendingReservations storeId={storeId} active={bookingSource === "liff"} />
+        ) : bookingSource === "estama" ? (
           <EstamaReservationRequests />
         ) : bookingSource === "staff" ? (
           <StaffReservations storeId={storeId} active={bookingSource === "staff"} />

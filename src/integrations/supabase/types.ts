@@ -4196,6 +4196,7 @@ export type Database = {
           extension_minutes: number | null
           id: string
           is_visible: boolean
+          liff_booking_enabled: boolean
           option_name: string
           shop_back: number | null
           store_id: string
@@ -4209,6 +4210,7 @@ export type Database = {
           extension_minutes?: number | null
           id?: string
           is_visible?: boolean
+          liff_booking_enabled?: boolean
           option_name: string
           shop_back?: number | null
           store_id?: string
@@ -4222,6 +4224,7 @@ export type Database = {
           extension_minutes?: number | null
           id?: string
           is_visible?: boolean
+          liff_booking_enabled?: boolean
           option_name?: string
           shop_back?: number | null
           store_id?: string
@@ -5274,6 +5277,8 @@ export type Database = {
         Row: {
           approval_comment: string | null
           approval_status: string
+          break_end: string | null
+          break_start: string | null
           cast_id: string
           created_at: string
           created_by: string | null
@@ -5295,6 +5300,8 @@ export type Database = {
         Insert: {
           approval_comment?: string | null
           approval_status?: string
+          break_end?: string | null
+          break_start?: string | null
           cast_id: string
           created_at?: string
           created_by?: string | null
@@ -5316,6 +5323,8 @@ export type Database = {
         Update: {
           approval_comment?: string | null
           approval_status?: string
+          break_end?: string | null
+          break_start?: string | null
           cast_id?: string
           created_at?: string
           created_by?: string | null
@@ -6544,6 +6553,24 @@ export type Database = {
             }[]
           }
       get_reservation_interval: { Args: never; Returns: number }
+      get_liff_pending_reservations: {
+        Args: { p_limit?: number; p_offset?: number; p_store_id: string }
+        Returns: {
+          cast_id: string | null
+          cast_name: string | null
+          course_name: string | null
+          created_at: string
+          customer_name: string
+          customer_phone: string
+          duration: number
+          id: string
+          price: number | null
+          reservation_date: string
+          room: string | null
+          start_time: string
+          status: string
+        }[]
+      }
       get_reservation_slots: {
         Args: { p_cast_id?: string; p_date: string; p_store_id?: string }
         Returns: {
@@ -6553,6 +6580,10 @@ export type Database = {
           reservation_date: string
           start_time: string
         }[]
+      }
+      review_liff_reservation: {
+        Args: { p_action: string; p_id: string }
+        Returns: undefined
       }
       get_site_connection_status_admin: {
         Args: { p_store_id: string }

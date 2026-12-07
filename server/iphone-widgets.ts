@@ -35,7 +35,11 @@ export async function widgetData(
   now = new Date(),
 ) {
   const jp = new Date(now.getTime() + 9 * 3600000);
-  const today = jp.toISOString().slice(0, 10);
+  const calendarToday = jp.toISOString().slice(0, 10);
+  const today =
+    kind === "today"
+      ? new Date(jp.getTime() - 6 * 3600000).toISOString().slice(0, 10)
+      : calendarToday;
   const period = month || today.slice(0, 7);
   const base = { today, updatedAt: now.toISOString() };
   if (kind === "publish") return { ...base, path: "/hp/dashboard?tab=editor" };
@@ -45,8 +49,7 @@ export async function widgetData(
   if (kind === "monthly") finish.setUTCMonth(start.getUTCMonth() + 1);
   else finish.setUTCDate(start.getUTCDate() + (kind === "weekly" ? 7 : 1));
   const rows = await read("shifts", {
-    select:
-      "shift_date,cast_id,start_time,end_time,break_start,break_end,casts!inner(name)",
+    select: "shift_date,cast_id,start_time,end_time,break_start,break_end,casts!inner(name)",
     store_id: "eq." + store,
     "casts.store_id": "eq." + store,
     "casts.is_visible": "eq.true",
