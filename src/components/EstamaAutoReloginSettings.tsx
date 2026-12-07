@@ -63,11 +63,11 @@ export function EstamaAutoReloginSettings({ storeId, onSaved }: { storeId: strin
     <div className="rounded-lg border p-4">
       <div className="flex items-center gap-2">
         <KeyRound className="h-5 w-5 text-primary" />
-        <span className="font-semibold">自動で再ログイン</span>
+        <span className="font-semibold">エステ魂のログイン情報</span>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        エステ魂のログインは2か月ほどで切れます。店舗ログインのメールアドレス・パスワードを登録しておくと、切れたときに自動でログインし直し、
-        空き枠の更新・今すぐご案内・同期を止めずに続けます（暗号化して保存し、画面には表示しません）。
+        エステ魂の店舗ログインのメールアドレス・パスワードです。自動処理は毎回これでログインして、出勤同期・今すぐご案内・プロフィールの反映などを行います
+        （暗号化して保存し、画面には表示しません）。エステ魂でパスワードを変えたら、ここも変えてください。
       </p>
 
       {status?.registered && !editing && (
