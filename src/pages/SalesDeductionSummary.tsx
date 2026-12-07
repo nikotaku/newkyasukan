@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate } from "react-router-dom";
@@ -18,8 +17,7 @@ interface MonthlyRow {
 const yen = (v: number | null) =>
   v == null || v === 0 ? "¥0" : `¥${v.toLocaleString()}`;
 
-export default function SalesDeductionSummary() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function SalesDeductionSummary({ embedded = false }: { embedded?: boolean } = {}) {
   const [rows, setRows] = useState<MonthlyRow[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -55,11 +53,7 @@ export default function SalesDeductionSummary() {
   const totalRevenue = rows.reduce((s, r) => s + (r.revenue ?? 0), 0);
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[240px] p-6">
+    <AdminPageShell embedded={embedded} mainClassName="p-6">
         <div className="max-w-3xl mx-auto">
           <div className="mb-6">
             <h1 className="text-2xl font-bold">控除集計</h1>
@@ -120,7 +114,6 @@ export default function SalesDeductionSummary() {
             </Card>
           )}
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }

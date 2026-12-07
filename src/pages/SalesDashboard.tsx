@@ -4,25 +4,21 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import SalesDailySales from "./SalesDailySales";
 import HpKpiGoals from "./HpKpiGoals";
 import PaymentManagement from "./PaymentManagement";
+import SalesPendingReports from "./SalesPendingReports";
+import SalesMonthlySales from "./SalesMonthlySales";
+import SalesCardSales from "./SalesCardSales";
+import SalesPayPaySales from "./SalesPayPaySales";
+import SalesPriceAnalysis from "./SalesPriceAnalysis";
+import SalesMonthlySalesTarget from "./SalesMonthlySalesTarget";
+import SalesDailySalesTarget from "./SalesDailySalesTarget";
+import SalesExpenseInput from "./SalesExpenseInput";
+import Expenses from "./Expenses";
+import SalesDeductionSummary from "./SalesDeductionSummary";
+import SalesReferralFees from "./SalesReferralFees";
 import { AdminPageShell } from "@/components/AdminPageShell";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { useNavigate, Link } from "react-router-dom";
-import type { LucideIcon } from "lucide-react";
-import {
-  Inbox,
-  CalendarRange,
-  CalendarCheck,
-  CreditCard,
-  Wallet,
-  Target,
-  CalendarClock,
-  ReceiptText,
-  MinusCircle,
-  Gift,
-  ClipboardList,
-  TrendingUp,
-  UsersRound,
-} from "lucide-react";
+import { Inbox, UsersRound } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -121,43 +117,9 @@ function SalesOverview({ embedded = false }: { embedded?: boolean } = {}) {
     return <div className="min-h-screen flex items-center justify-center"><div>読み込み中...</div></div>;
   }
 
-  const moduleGroups: {
-    title: string;
-    modules: { href: string; label: string; icon: LucideIcon; description: string }[];
-  }[] = [
-    {
-      title: "売上",
-      modules: [
-        { href: "/sales/pending-reports", label: "確認待ちボックス", icon: Inbox, description: "確認待ちの売上報告" },
-        { href: "/sales/monthly-sales", label: "月別サマリー", icon: CalendarRange, description: "日別精算の月別集計" },
-        { href: "/sales/daily-sales", label: "日別清算", icon: CalendarCheck, description: "日別の清算管理" },
-        { href: "/sales/monthly-closing", label: "月別清算", icon: CalendarRange, description: "全店舗合算の月別精算・セラピスト実績" },
-        { href: "/sales/card-sales", label: "カード売上", icon: CreditCard, description: "カード決済の売上" },
-        { href: "/sales/paypay-sales", label: "PayPay売上", icon: Wallet, description: "PayPay決済の売上" },
-        { href: "/sales/monthly-target", label: "月別売上目標", icon: Target, description: "月別の売上目標設定" },
-        { href: "/sales/daily-target", label: "日別売上目標", icon: CalendarClock, description: "日別の売上目標設定" },
-        { href: "/sales/expense-input", label: "経費入力", icon: ReceiptText, description: "経費の入力" },
-        { href: "/sales/price-analysis", label: "単価分析", icon: TrendingUp, description: "サービス別の単価と売上構成" },
-      ],
-    },
-    {
-      title: "経費",
-      modules: [
-        { href: "/expenses", label: "経費管理", icon: ClipboardList, description: "店舗経費の登録・管理" },
-        { href: "/sales/deduction-summary", label: "控除集計", icon: MinusCircle, description: "控除の集計" },
-        { href: "/sales/referral-fees", label: "紹介報酬管理", icon: Gift, description: "紹介報酬の管理" },
-      ],
-    },
-  ];
-
   return (
     <AdminPageShell embedded={embedded} mainClassName="p-4 md:p-6">
         <div className="max-w-5xl mx-auto space-y-6">
-          <div>
-            <h1 className="text-2xl font-bold">売上管理ダッシュボード</h1>
-            <p className="text-sm text-muted-foreground mt-1">売上・経費・レポートの一元管理</p>
-          </div>
-
           {/* Summary Cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <Card>
@@ -210,7 +172,7 @@ function SalesOverview({ embedded = false }: { embedded?: boolean } = {}) {
                 <p className="font-semibold text-sm">平均客単価分析</p>
                 <p className="mt-0.5 text-sm text-muted-foreground">今月の有効予約あたりの売上を前月と比較しています。詳細ではサービス別の単価と売上構成を確認できます。</p>
               </div>
-              <Link to="/sales/price-analysis" className="ml-auto shrink-0"><Button variant="outline" size="sm">詳細を見る</Button></Link>
+              <Link to="/sales?tab=price" className="ml-auto shrink-0"><Button variant="outline" size="sm">詳細を見る</Button></Link>
             </CardContent>
           </Card>
 
@@ -228,7 +190,7 @@ function SalesOverview({ embedded = false }: { embedded?: boolean } = {}) {
                   <p className="text-sm text-muted-foreground">
                     確認待ち <Badge variant="secondary">{summary.pendingCount}件</Badge>
                   </p>
-                  <Link to="/sales/pending-reports">
+                  <Link to="/sales?tab=pending">
                     <Button variant="outline" size="sm">確認待ちボックスを開く</Button>
                   </Link>
                 </div>
@@ -236,34 +198,6 @@ function SalesOverview({ embedded = false }: { embedded?: boolean } = {}) {
             </Card>
           )}
 
-          {/* Module Links */}
-          <div className="space-y-6">
-            {moduleGroups.map((group) => (
-              <div key={group.title}>
-                <h2 className="text-base font-semibold mb-3">{group.title}</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-                  {group.modules.map((m) => {
-                    const Icon = m.icon;
-                    return (
-                      <Link key={m.href} to={m.href}>
-                        <Card className="hover:bg-accent/30 transition-colors cursor-pointer h-full">
-                          <CardContent className="p-4 flex items-start gap-3">
-                            <div className="p-2 rounded-lg bg-primary/10 mt-0.5">
-                              <Icon size={18} className="text-primary" />
-                            </div>
-                            <div>
-                              <p className="font-semibold text-sm">{m.label}</p>
-                              <p className="text-xs text-muted-foreground mt-0.5">{m.description}</p>
-                            </div>
-                          </CardContent>
-                        </Card>
-                      </Link>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
         </div>
 
         <footer className="mt-8 py-4 px-4">
@@ -276,31 +210,52 @@ function SalesOverview({ embedded = false }: { embedded?: boolean } = {}) {
 }
 
 
-const SALES_TABS = [
-  { value: "overview", label: "売上・経費" },
-  { value: "daily", label: "日別精算" },
-  { value: "expenses", label: "経費（月別清算）" },
-  { value: "kpi", label: "KPI管理" },
-  { value: "payments", label: "支払い管理" },
+// 売上ダッシュボードのメニュー（すべて横スクロールのタブ。以前のページのURLは SalesTabRedirect でここへ）
+const SALES_TABS: { value: string; label: string; render: () => ReactNode }[] = [
+  { value: "overview", label: "概要", render: () => <SalesOverview embedded /> },
+  { value: "pending", label: "確認待ち", render: () => <SalesPendingReports embedded /> },
+  { value: "daily", label: "日別精算", render: () => <SalesDailySales embedded /> },
+  { value: "closing", label: "月別清算", render: () => <SalesMonthlyClosing embedded /> },
+  { value: "monthly", label: "月別サマリー", render: () => <SalesMonthlySales embedded /> },
+  { value: "card", label: "カード売上", render: () => <SalesCardSales embedded /> },
+  { value: "paypay", label: "PayPay売上", render: () => <SalesPayPaySales embedded /> },
+  { value: "price", label: "単価分析", render: () => <SalesPriceAnalysis embedded /> },
+  { value: "monthly-target", label: "月別売上目標", render: () => <SalesMonthlySalesTarget embedded /> },
+  { value: "daily-target", label: "日別売上目標", render: () => <SalesDailySalesTarget embedded /> },
+  { value: "expense-input", label: "経費入力", render: () => <SalesExpenseInput embedded /> },
+  { value: "expense-list", label: "経費管理", render: () => <Expenses embedded /> },
+  { value: "deduction", label: "控除集計", render: () => <SalesDeductionSummary embedded /> },
+  { value: "referral", label: "紹介報酬", render: () => <SalesReferralFees embedded /> },
+  { value: "kpi", label: "KPI管理", render: () => <HpKpiGoals embedded /> },
+  { value: "payments", label: "支払い管理", render: () => <PaymentManagement embedded /> },
 ];
 
 export default function SalesDashboard() {
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
-  const tab = SALES_TABS.some(item => item.value === requested) ? requested! : "overview";
+  // 以前の「経費（月別清算）」タブ（?tab=expenses）は月別清算に統一。開いたら経費の欄までスクロールする
+  const focusExpenses = requested === "expenses";
+  const tab = focusExpenses ? "closing" : SALES_TABS.some(item => item.value === requested) ? requested! : "overview";
+  const tabListRef = useRef<HTMLDivElement>(null);
+
+  // 右の方のタブを開いたときも、選んでいるタブが見えるところまで横にずらす
+  useEffect(() => {
+    tabListRef.current?.querySelector<HTMLElement>('[data-state="active"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab]);
+
   return (
     <AdminPageShell mainClassName="p-3 sm:p-6">
       <div className="mx-auto max-w-5xl">
         <h1 className="mb-4 text-2xl font-bold">売上ダッシュボード</h1>
         <Tabs value={tab} onValueChange={value => setParams({ tab: value }, { replace: true })}>
-          <TabsList className="mb-4 flex h-auto w-full justify-start overflow-x-auto">
-            {SALES_TABS.map(item => <TabsTrigger key={item.value} value={item.value}>{item.label}</TabsTrigger>)}
+          <TabsList ref={tabListRef} className="mb-4 flex h-auto w-full justify-start overflow-x-auto">
+            {SALES_TABS.map(item => <TabsTrigger key={item.value} value={item.value} className="shrink-0">{item.label}</TabsTrigger>)}
           </TabsList>
-          <TabsContent value="overview"><SalesOverview embedded /></TabsContent>
-          <TabsContent value="daily"><SalesDailySales embedded /></TabsContent>
-          <TabsContent value="expenses"><SalesMonthlyClosing embedded focusExpenses /></TabsContent>
-          <TabsContent value="kpi"><HpKpiGoals embedded /></TabsContent>
-          <TabsContent value="payments"><PaymentManagement embedded /></TabsContent>
+          {SALES_TABS.map(item => (
+            <TabsContent key={item.value} value={item.value}>
+              {item.value === "closing" ? <SalesMonthlyClosing embedded focusExpenses={focusExpenses} /> : item.render()}
+            </TabsContent>
+          ))}
         </Tabs>
       </div>
     </AdminPageShell>

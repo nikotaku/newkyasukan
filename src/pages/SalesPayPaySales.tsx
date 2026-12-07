@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate } from "react-router-dom";
@@ -15,8 +14,7 @@ interface PayPaySalesData {
   transaction_count: number;
 }
 
-export default function SalesPayPaySales() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function SalesPayPaySales({ embedded = false }: { embedded?: boolean } = {}) {
   const [paypayData, setPayPayData] = useState<PayPaySalesData[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -58,11 +56,7 @@ export default function SalesPayPaySales() {
   const averageTransaction = totalTransactions > 0 ? totalAmount / totalTransactions : 0;
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[240px] p-6">
+    <AdminPageShell embedded={embedded} mainClassName="p-6">
         <div className="max-w-6xl mx-auto">
           <div className="mb-6">
             <h1 className="text-2xl font-bold">PayPay売上</h1>
@@ -156,7 +150,6 @@ export default function SalesPayPaySales() {
             </Card>
           )}
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }

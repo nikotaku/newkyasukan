@@ -540,6 +540,12 @@
 - **交通費の領収書**：マイページの「交通費申請」で領収書の写真を一緒に送る（無ければ確認が出る。履歴から後で付ける・撮り直す・見る）。写真は端末で長い辺1600pxのJPEGにして（`src/lib/receiptImage.ts`）、Edge Function `therapist-receipts`（verify_jwt なし・本人のトークンで確認、upload / view）が非公開バケット `transport-receipts` の `<store_id>/<cast_id>/` に置き、`therapist_transport_expenses.receipt_path` に入れる。承認済みの申請は差し替えない。履歴は RPC `get_therapist_transport_expenses_v2`（`has_receipt` つき）
 - お店は支払い管理（`/payments`）の「交通費の申請（マイページから）」（`src/components/payments/TransportExpenseReview.tsx`）で、申請中を全部・処理済みを直近60日、領収書（署名付きURL、ストレージのポリシーで自分の店舗の分だけ）を見て承認・却下（`status`・`reviewed_at`）。`20261123100000_therapist_manual_and_receipts.sql`
 
+## 売上ダッシュボード（/sales）
+
+- メニューはすべて上の横スクロールのタブ（2026-12-07、`src/pages/SalesDashboard.tsx` の `SALES_TABS`、`?tab=`）：概要（overview）／確認待ち（pending）／日別精算（daily）／月別清算（closing）／月別サマリー（monthly）／カード売上（card）／PayPay売上（paypay）／単価分析（price）／月別売上目標（monthly-target）／日別売上目標（daily-target）／経費入力（expense-input）／経費管理（expense-list）／控除集計（deduction）／紹介報酬（referral）／KPI管理（kpi）／支払い管理（payments）。各ページは `embedded` で外枠なしで入れている
+- 以前の概要の下に並んでいたカード（縦のメニュー）は消した。タブと重なっていた「日別清算」「月別清算」はタブ1つずつに統一（以前の「経費（月別清算）」タブ＝ `?tab=expenses` は月別清算を開いて経費の欄までスクロール）
+- 以前のURL（`/sales/pending-reports`・`/sales/monthly-sales`・`/sales/monthly-closing`・`/sales/card-sales`・`/sales/paypay-sales`・`/sales/price-analysis`・`/sales/monthly-target`・`/sales/daily-target`・`/sales/expense-input`・`/expenses`・`/sales/deduction-summary`・`/sales/referral-fees`）は `SalesTabRedirect` で該当のタブへ（クエリは引き継ぐ）
+
 ## KPI管理（売上ダッシュボードの「KPI管理」タブ）
 
 - KPIを自由に追加・編集・削除できる（`src/pages/HpKpiGoals.tsx`）。KPIごとに 内容（120文字）・頻度（毎日／毎週（月曜はじまり）／毎月）・目標回数・メモ。実施数はその期間ごとに「＋」「−」で記録して達成率を出す。表 `hp_kpi_items`（消すと `archived_at`）／`hp_kpi_item_progress`（item_id, period_start）。以前の決まった3つ（`hp_kpi_goals` / `hp_kpi_progress`）は移して残してある（`20261123090000_free_kpi_items.sql`）

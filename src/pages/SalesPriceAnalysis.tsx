@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate } from "react-router-dom";
@@ -14,8 +13,7 @@ interface PriceData {
   percentage: number;
 }
 
-export default function SalesPriceAnalysis() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function SalesPriceAnalysis({ embedded = false }: { embedded?: boolean } = {}) {
   const [prices, setPrices] = useState<PriceData[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -55,11 +53,7 @@ export default function SalesPriceAnalysis() {
   const averagePrice = prices.length > 0 ? prices.reduce((sum, p) => sum + (p.price || 0), 0) / prices.length : 0;
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[240px] p-6">
+    <AdminPageShell embedded={embedded} mainClassName="p-6">
         <div className="max-w-6xl mx-auto">
           <div className="mb-6">
             <h1 className="text-2xl font-bold">単価分析</h1>
@@ -147,7 +141,6 @@ export default function SalesPriceAnalysis() {
             </Card>
           )}
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }

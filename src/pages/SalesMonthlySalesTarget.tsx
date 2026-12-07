@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,8 +17,7 @@ interface MonthTarget {
   target_revenue: number;
 }
 
-export default function SalesMonthlySalesTarget() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function SalesMonthlySalesTarget({ embedded = false }: { embedded?: boolean } = {}) {
   const [targets, setTargets] = useState<MonthTarget[]>([]);
   const [reports, setReports] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -138,10 +136,7 @@ export default function SalesMonthlySalesTarget() {
   const achievement = totalTarget > 0 ? (totalActual / totalTarget) * 100 : 0;
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <main className="pt-[60px] md:ml-[240px] p-6">
+    <AdminPageShell embedded={embedded} mainClassName="p-6">
         <div className="max-w-4xl mx-auto">
           <div className="mb-6 flex items-center justify-between flex-wrap gap-3">
             <div>
@@ -301,7 +296,6 @@ export default function SalesMonthlySalesTarget() {
             </Card>
           )}
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }

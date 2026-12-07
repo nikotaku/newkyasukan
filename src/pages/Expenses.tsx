@@ -2,8 +2,7 @@ import { useState, useEffect } from "react";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { Plus, Trash2, Search } from "lucide-react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,8 +35,7 @@ interface Cast {
 
 const EXPENSE_TYPES = ["雑費", "宿泊費", "交通費", "消耗品", "備品", "広告費", "その他"];
 
-export default function Expenses() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function Expenses({ embedded = false }: { embedded?: boolean } = {}) {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [casts, setCasts] = useState<Cast[]>([]);
   const [loading, setLoading] = useState(true);
@@ -137,11 +135,7 @@ export default function Expenses() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[180px] transition-all duration-300">
+    <AdminPageShell embedded={embedded} mainClassName="">
         <div className="p-4 max-w-5xl mx-auto space-y-4">
           {/* Header */}
           <div className="flex items-center justify-between">
@@ -286,7 +280,6 @@ export default function Expenses() {
             <p className="text-xs text-muted-foreground">© 2025 caskan.jp All rights reserved</p>
           </div>
         </footer>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }

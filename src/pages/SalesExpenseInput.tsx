@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -206,8 +205,7 @@ function ExpenseList({
   );
 }
 
-export default function SalesExpenseInput() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+export default function SalesExpenseInput({ embedded = false }: { embedded?: boolean } = {}) {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -253,10 +251,7 @@ export default function SalesExpenseInput() {
   const variable = expenses.filter((e) => !isFixed(e.category));
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <main className="pt-[60px] md:ml-[240px] p-6">
+    <AdminPageShell embedded={embedded} mainClassName="p-6">
         <div className="max-w-5xl mx-auto">
           <div className="mb-6">
             <h1 className="text-2xl font-bold">経費入力</h1>
@@ -304,7 +299,6 @@ export default function SalesExpenseInput() {
             </TabsContent>
           </Tabs>
         </div>
-      </main>
-    </div>
+    </AdminPageShell>
   );
 }
