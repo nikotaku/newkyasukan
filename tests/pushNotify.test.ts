@@ -24,6 +24,10 @@ test("WEB予約の通知：日時・コース・セラピスト・お客様・�
   assert.equal(message.url, "/schedule-dashboard?tab=reservations&source=web_form");
   assert.equal(webBookingMessage({ ...reservation, booking_origin: "cast_form" }, "あさみ").url, "/schedule-dashboard?tab=reservations&source=cast_form");
   assert.equal(webBookingMessage({ ...reservation, booking_origin: "cast_form", nomination_type: "フリー" }, null).body.split("\n")[1], "指名なし / 山田様");
+  const liff = webBookingMessage({ ...reservation, booking_origin: "line_liff" }, "あさみ");
+  assert.equal(liff.title, "🔔 LINE内予約（仮受付）が届きました");
+  assert.equal(liff.url, "/schedule-dashboard?tab=reservations&source=liff");
+  assert.match(liff.body, /仮受付です。確定・解除をしてください/);
 });
 
 test("WEB予約の通知：新規のお客様のコース上限を超えたらタイトルと1行目で知らせる", () => {
