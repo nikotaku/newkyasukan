@@ -3,7 +3,7 @@
 //      決めた時間（既定5分）返事が無い会話に、AI受付（_shared/lineAiReception.ts）が返事をする。
 //      AIは返事・意図・引き継ぎ・予約の項目をJSONで返し、ここで確かめてから動く：
 //        予約の項目がそろった → 仮予約（estama_reservation_requests の source = line）を作り、決まった文で「仮予約」と返す
-//        引き継ぎ → 「確認して折り返します」と返して会話のAIを止める
+//        引き継ぎ → 「確認して折り返します」と返してスタッフに知らせる（AIは止めない）。AIが混んでいれば少しあけて呼び直す
 //      引き継ぎ・仮予約・送信失敗はオーナーの個人LINE（line_owner_contacts）と管理画面アプリ（line_ai_events）に知らせる
 //  - { action: "send", threadId, text } … 管理画面から返信（ログイン中のスタッフ・その店舗だけ）
 //  - { action: "draft", threadId } … 返信の下書きをAIで作る（送らない）
