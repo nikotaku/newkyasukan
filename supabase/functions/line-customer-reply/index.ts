@@ -32,7 +32,7 @@ import {
   type ReceptionFacts,
   usableKnowledge,
 } from "../_shared/lineAiReception.ts";
-import { generateJson } from "../_shared/aiJson.ts";
+import { AiUnavailableError, generateJson } from "../_shared/aiJson.ts";
 import { getLineBotInfo, getLineWebhookEndpoint, setLineWebhookEndpoint, isHarnessRelay, issueLineToken, pushLineMessage, pushLineMessages, type LineOutgoingMessage } from "../_shared/lineCustomerApi.ts";
 
 import { decodeLineImage, fetchLineImage, LINE_MEDIA_BUCKET } from "../_shared/lineCustomerMedia.ts";
@@ -175,7 +175,7 @@ async function runReception(threadId: string, storeId: string, channel: Channel)
   const { system, user } = buildReceptionPrompt(facts, conversation);
   const raw = await generateJson(sb, system, user);
   const result = parseReceptionResult(raw);
-  if (!result) throw new Error("AIの返事を読み取れませんでした");
+  if (!result) throw new AiUnavailableError("AIの返事を読み取れませんでした", true); // 次の回にもう一度作らせる
   const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
   return { facts, conversation, result, lastIn };
 }
@@ -290,7 +290,7 @@ async function autoReply(threadIds: string[]) {
       if (!text) {
         // スタンプ・お礼だけなど、返事が要らないと判断したもの
         await sb.from("line_customer_threads")
-          .update({ status: "auto_replied", auto_replied_at: new Date().toISOString(), error: null, ai_intent: result.intent })
+          .update({ status: "auto_replied", auto_replied_at: new Date().toISOString(), error: null, ai_intent: result.intent, ai_retry_count: 0, ai_retry_at: null })
           .eq("id", threadId).eq("status", "replying");
         results.push({ threadId, result: "no_reply_needed" });
         continue;
@@ -321,6 +321,14 @@ async function autoReply(threadIds: string[]) {
       results.push({ threadId, result: sent.ok ? (handoff ? "handoff" : reservationEvent ? "reservation" : "sent") : "failed" });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      // AIが混んでいる・時間切れのときは失敗にせず、少しあけて呼び直す（回数を使い切ったら失敗にしてスマホ通知）
+      if (err instanceof AiUnavailableError && err.transient) {
+        const { data: retrying } = await sb.rpc("retry_line_auto_reply", { p_thread_id: threadId, p_error: message });
+        if (retrying === true) {
+          results.push({ threadId, result: "retry" });
+          continue;
+        }
+      }
       await sb.rpc("finish_line_customer_reply", { p_thread_id: threadId, p_direction: "ai", p_ok: false, p_text: null, p_error: message, p_user_id: null });
       results.push({ threadId, result: "failed" });
     }

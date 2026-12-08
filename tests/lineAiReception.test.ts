@@ -187,3 +187,14 @@ test("変更・キャンセル・求人：AIの返事から依頼を読み、足
   assert.match(system, /キャンセルしました」「変更しました」とは絶対に言わない/);
   assert.match(system, /18歳未満/);
 });
+
+test("AIが混んでいる・時間切れの失敗だけ呼び直しの対象にする", async () => {
+  const { hasTransientAiFailure } = await import("../supabase/functions/_shared/aiJson.ts");
+  assert.equal(hasTransientAiFailure(["gemini-flash-latest: 503", "gemini-flash-lite-latest: 503"]), true);
+  assert.equal(hasTransientAiFailure(["gemini-flash-latest: 429"]), true);
+  assert.equal(hasTransientAiFailure(["gemini-flash-latest: The signal has been aborted"]), true);
+  assert.equal(hasTransientAiFailure(["gemini-flash-latest: empty"]), true);
+  assert.equal(hasTransientAiFailure(["gemini-flash-latest: 403"]), false);
+  assert.equal(hasTransientAiFailure(["gemini-flash-latest: 400"]), false);
+  assert.equal(hasTransientAiFailure([]), false);
+});
