@@ -323,7 +323,7 @@ export default function LineInbox() {
                         <p className="text-xs truncate text-muted-foreground mt-0.5">{t.last_message_text}</p>
                         <div className="mt-1 flex items-center gap-1.5">
                           <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium", badge.className)}>{badge.label}</span>
-                          {t.handoff_at && aiPaused(t, now) && <span className="rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-medium text-orange-800">引き継ぎ</span>}
+                          {t.handoff_at && needsStaff(t) && <span className="rounded-full bg-orange-100 px-1.5 py-0.5 text-[10px] font-medium text-orange-800">要確認</span>}
                           {t.channel_id && channelLabels[t.channel_id] && <span className="rounded-full border px-1.5 py-0.5 text-[10px] text-muted-foreground">{channelLabels[t.channel_id]}</span>}
                           {wait && (
                             <span className="text-[10px] text-muted-foreground">
@@ -356,8 +356,8 @@ export default function LineInbox() {
                       {current.ai_intent && INTENT_LABEL[current.ai_intent] && `・用件：${INTENT_LABEL[current.ai_intent]}`}
                       {current.channel_id && channelLabels[current.channel_id] && `・${channelLabels[current.channel_id]}`}
                     </p>
-                    {current.handoff_at && current.handoff_reason && aiPaused(current, now) && (
-                      <p className="text-[11px] text-orange-800">🙋 AIから引き継ぎ：{current.handoff_reason}</p>
+                    {current.handoff_at && current.handoff_reason && needsStaff(current) && (
+                      <p className="text-[11px] text-orange-800">🙋 スタッフの確認が必要（AIは返事を続けます）：{current.handoff_reason}</p>
                     )}
                   </div>
                   {aiPaused(current, now) && (

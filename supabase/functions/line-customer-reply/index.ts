@@ -3,7 +3,7 @@
 //      決めた時間（既定5分）返事が無い会話に、AI受付（_shared/lineAiReception.ts）が返事をする。
 //      AIは返事・意図・引き継ぎ・予約の項目をJSONで返し、ここで確かめてから動く：
 //        予約の項目がそろった → 仮予約（estama_reservation_requests の source = line）を作り、決まった文で「仮予約」と返す
-//        引き継ぎ → 「確認して折り返します」と返して会話のAIを止める
+//        引き継ぎ → 「確認して折り返します」と返してスタッフに知らせる（AIは止めない）。AIが混んでいれば少しあけて呼び直す
 //      引き継ぎ・仮予約・送信失敗はオーナーの個人LINE（line_owner_contacts）と管理画面アプリ（line_ai_events）に知らせる
 //  - { action: "send", threadId, text } … 管理画面から返信（ログイン中のスタッフ・その店舗だけ）
 //  - { action: "draft", threadId } … 返信の下書きをAIで作る（送らない）
@@ -32,7 +32,7 @@ import {
   type ReceptionFacts,
   usableKnowledge,
 } from "../_shared/lineAiReception.ts";
-import { generateJson } from "../_shared/aiJson.ts";
+import { AiUnavailableError, generateJson } from "../_shared/aiJson.ts";
 import { getLineBotInfo, getLineWebhookEndpoint, setLineWebhookEndpoint, isHarnessRelay, issueLineToken, pushLineMessage, pushLineMessages, type LineOutgoingMessage } from "../_shared/lineCustomerApi.ts";
 
 import { decodeLineImage, fetchLineImage, LINE_MEDIA_BUCKET } from "../_shared/lineCustomerMedia.ts";
@@ -175,7 +175,7 @@ async function runReception(threadId: string, storeId: string, channel: Channel)
   const { system, user } = buildReceptionPrompt(facts, conversation);
   const raw = await generateJson(sb, system, user);
   const result = parseReceptionResult(raw);
-  if (!result) throw new Error("AIの返事を読み取れませんでした");
+  if (!result) throw new AiUnavailableError("AIの返事を読み取れませんでした", true); // 次の回にもう一度作らせる
   const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
   return { facts, conversation, result, lastIn };
 }
@@ -290,7 +290,7 @@ async function autoReply(threadIds: string[]) {
       if (!text) {
         // スタンプ・お礼だけなど、返事が要らないと判断したもの
         await sb.from("line_customer_threads")
-          .update({ status: "auto_replied", auto_replied_at: new Date().toISOString(), error: null, ai_intent: result.intent })
+          .update({ status: "auto_replied", auto_replied_at: new Date().toISOString(), error: null, ai_intent: result.intent, ai_retry_count: 0, ai_retry_at: null })
           .eq("id", threadId).eq("status", "replying");
         results.push({ threadId, result: "no_reply_needed" });
         continue;
@@ -321,6 +321,14 @@ async function autoReply(threadIds: string[]) {
       results.push({ threadId, result: sent.ok ? (handoff ? "handoff" : reservationEvent ? "reservation" : "sent") : "failed" });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      // AIが混んでいる・時間切れのときは失敗にせず、少しあけて呼び直す（回数を使い切ったら失敗にしてスマホ通知）
+      if (err instanceof AiUnavailableError && err.transient) {
+        const { data: retrying } = await sb.rpc("retry_line_auto_reply", { p_thread_id: threadId, p_error: message });
+        if (retrying === true) {
+          results.push({ threadId, result: "retry" });
+          continue;
+        }
+      }
       await sb.rpc("finish_line_customer_reply", { p_thread_id: threadId, p_direction: "ai", p_ok: false, p_text: null, p_error: message, p_user_id: null });
       results.push({ threadId, result: "failed" });
     }
