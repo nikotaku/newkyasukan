@@ -79,3 +79,30 @@ export function useAcknowledgePromotionReport(storeId: string | undefined) {
     });
   };
 }
+
+// 企画スケジュールの素材（お店が登録した画像・動画など。準備物と本人の投稿タスクの分だけ）
+export interface TherapistPromotionAsset {
+  asset_id: string;
+  plan_id: string;
+  task_id: string;
+  original_name: string;
+  mime_type: string;
+  size_bytes: number;
+  preview_url: string | null;
+}
+
+export const THERAPIST_ASSET_FUNCTION = "therapist-promotion-asset-download";
+
+export function useTherapistPromotionAssets(token: string) {
+  return useQuery({
+    queryKey: ["therapist-promotion-assets", token],
+    enabled: Boolean(token),
+    queryFn: async () => {
+      const { data, error } = await supabase.functions.invoke(THERAPIST_ASSET_FUNCTION, { body: { accessToken: token, operation: "list" } });
+      if (error) throw error;
+      return ((data as { assets?: TherapistPromotionAsset[] } | null)?.assets ?? []);
+    },
+    staleTime: 5 * 60_000, // 画面に出すURLは10分
+    refetchInterval: 8 * 60_000,
+  });
+}
