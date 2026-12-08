@@ -50,12 +50,18 @@ export function webBookingMessage(reservation: {
   if (reservation.price) lines.push(`¥${Number(reservation.price).toLocaleString("ja-JP")}`);
   // 新規のお客様のコースの上限（casts.new_customer_max_minutes）を超えた予約。予約は受けたまま知らせる
   if (courseLimit) lines.unshift(`⚠️ ${castName ?? "このセラピスト"}さんは新規のお客様は${courseLimit.max_minutes}分まで。コースの確認が必要です`);
-  const baseTitle = reservation.booking_origin === "cast_form" ? "🔔 セラピストの予約フォームから予約" : "🔔 WEB予約が入りました";
+  // LINE内予約（LIFF）は仮受付。スタッフが予約一覧の「LINE内予約（仮受付）」で確定・解除する
+  const liff = reservation.booking_origin === "line_liff";
+  if (liff) lines.push("仮受付です。確定・解除をしてください");
+  const baseTitle = liff
+    ? "🔔 LINE内予約（仮受付）が届きました"
+    : reservation.booking_origin === "cast_form" ? "🔔 セラピストの予約フォームから予約" : "🔔 WEB予約が入りました";
+  const source = liff ? "liff" : reservation.booking_origin === "cast_form" ? "cast_form" : "web_form";
   return {
     title: courseLimit ? `⚠️ 新規${courseLimit.max_minutes}分超え：${baseTitle.replace("🔔 ", "")}` : baseTitle,
     body: lines.filter(Boolean).join("\n"),
     // 予約一覧（スケジュールダッシュボード）の受付元のタブを開く
-    url: `/schedule-dashboard?tab=reservations&source=${reservation.booking_origin === "cast_form" ? "cast_form" : "web_form"}`,
+    url: `/schedule-dashboard?tab=reservations&source=${source}`,
     tag: `booking-${reservation.id}`,
   };
 }

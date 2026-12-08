@@ -9,6 +9,7 @@
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "test:estama": "node --experimental-strip-types --test tests/estama*.test.ts",
+    "test:liff-reservation": "node --experimental-strip-types --test tests/liffReservationCore.test.ts tests/liffReservationHandler.test.ts tests/liffReservationSqlContract.test.ts tests/liffRequestKey.test.ts tests/liffReservationAvailability.test.ts",
     "test:o2": "node --experimental-strip-types --test tests/o2*.test.ts",
     "test:therapist-account": "node --experimental-strip-types --test tests/therapistAccountId.test.ts",
     "test:payment": "node --experimental-strip-types --test tests/paymentFee.test.ts",
