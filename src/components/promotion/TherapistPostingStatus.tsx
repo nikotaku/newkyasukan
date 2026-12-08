@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,12 +21,14 @@ interface PostingGroup {
   tasks: Array<{ id: string; label: string }>;
 }
 
-export function TherapistPostingStatus({ storeId, planId, castIds, therapistLabel, groups }: {
+export function TherapistPostingStatus({ storeId, planId, castIds, therapistLabel, groups, renderMaterials }: {
   storeId: string;
   planId: string;
   castIds: string[];
   therapistLabel: string;
   groups: PostingGroup[];
+  /** タスクに登録した素材（本人のマイページにも出る） */
+  renderMaterials?: (taskId: string) => ReactNode;
 }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -138,6 +140,7 @@ export function TherapistPostingStatus({ storeId, planId, castIds, therapistLabe
                       <Badge variant="secondary" className="shrink-0 text-[10px]">本人投稿</Badge>
                       <span className="min-w-0 break-words font-medium">{task.label}</span>
                     </div>
+                    {renderMaterials?.(task.id)}
                     {ready && <div className="mt-3 space-y-2 border-t pt-2">
                       {participants.map((cast) => {
                         const completion = index.get(postingCompletionKey(cast.id, task.id));

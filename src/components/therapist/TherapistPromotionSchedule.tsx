@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import {
   completeTherapistPromotionTask,
   useTherapistPromotion,
+  useTherapistPromotionAssets,
 } from "@/hooks/useTherapistPromotion";
 import {
   groupPromotionPostings,
@@ -23,6 +24,7 @@ import {
   therapistOnlyPromotionPlans,
   type TherapistPromotionTask,
 } from "@/lib/therapistPromotion";
+import { TherapistPromotionMaterials } from "@/components/therapist/TherapistPromotionMaterials";
 
 export function TherapistPromotionSummary({
   token,
@@ -66,6 +68,8 @@ export function TherapistPromotionSchedule({ token }: { token: string }) {
   } = useTherapistPromotion(token);
   const plans = therapistOnlyPromotionPlans(allPlans);
   const queryClient = useQueryClient();
+  // お店が登録した素材（準備物と本人の投稿タスクの分）
+  const { data: assets = [] } = useTherapistPromotionAssets(token);
   const busyIds = useRef(new Set<string>());
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
 
@@ -105,8 +109,8 @@ export function TherapistPromotionSchedule({ token }: { token: string }) {
   };
 
   const taskRow = (task: TherapistPromotionTask) => (
+    <div key={task.id}>
     <label
-      key={task.id}
       className={`flex min-h-16 cursor-pointer items-start gap-3 rounded-lg border p-3 ${task.isCompleted ? "border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20" : "bg-background"} ${savingIds.has(task.id) ? "cursor-wait opacity-70" : ""}`}
     >
       <input
@@ -139,6 +143,8 @@ export function TherapistPromotionSchedule({ token }: { token: string }) {
         <CheckCircle2 size={16} className="mt-1 shrink-0 text-emerald-600" />
       )}
     </label>
+    <TherapistPromotionMaterials token={token} assets={assets.filter((asset) => asset.task_id === task.id)} />
+    </div>
   );
 
   return (
@@ -197,6 +203,9 @@ export function TherapistPromotionSchedule({ token }: { token: string }) {
         plans.map((plan) => {
           const groups = groupPromotionPostings(plan.tasks);
           const progress = promotionPostingProgress([plan]);
+          const taskIds = new Set(plan.tasks.map((task) => task.id));
+          // 準備物（写真・動画など）の素材はタスクの外にまとめて出す
+          const sharedAssets = assets.filter((asset) => asset.plan_id === plan.id && !taskIds.has(asset.task_id));
           return (
             <section
               key={plan.id}
@@ -220,6 +229,11 @@ export function TherapistPromotionSchedule({ token }: { token: string }) {
                 )}
               </div>
               <div className="space-y-5 p-4">
+                {sharedAssets.length > 0 && (
+                  <div className="rounded-lg border bg-muted/20 p-3">
+                    <TherapistPromotionMaterials token={token} assets={sharedAssets} title="お店が用意した素材（保存して投稿に使えます）" />
+                  </div>
+                )}
                 {plan.channels.length > 0 && (
                   <div>
                     <h4 className="mb-2 text-xs font-bold text-muted-foreground">

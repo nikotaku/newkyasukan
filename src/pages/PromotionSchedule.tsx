@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Archive,
   ArchiveRestore,
   CalendarDays,
   CheckCircle2,
+  FileText,
   ChevronDown,
   ChevronRight,
   Clock3,
@@ -47,6 +48,8 @@ import {
   type PromotionCastOption,
 } from "@/lib/promotionScheduleCasts";
 import { PromotionTaskDraftDialog } from "@/components/promotion/PromotionTaskDraftDialog";
+import { PromotionTaskMaterials } from "@/components/promotion/PromotionTaskMaterials";
+import { usePromotionAssets } from "@/hooks/usePromotionAssets";
 import { getCustomDomainBaseUrl } from "@/lib/bookingUrl";
 import { AUTO_CHECKABLE, promotionTaskKind } from "@/lib/promotionTaskDraft";
 import { promotionCreationErrorMessage } from "@/lib/promotionCreationError";
@@ -206,6 +209,12 @@ export default function PromotionSchedule() {
   const [checking, setChecking] = useState(false);
   const { user, loading: authLoading } = useAuth();
   const { store, storeId, loading: storeLoading } = useAdminStore();
+  // 各タスクに登録した素材（promotion_plan_assets）
+  const promotionAssets = usePromotionAssets(storeId ?? null, plans.map((plan) => plan.id));
+  const materialsFor = (task: Pick<PromotionTask, "id" | "plan_id">) => storeId ? (
+    <PromotionTaskMaterials storeId={storeId} planId={task.plan_id} taskId={task.id}
+      assets={promotionAssets.byTask.get(task.id) ?? []} urls={promotionAssets.urls} />
+  ) : null;
   const [createError, setCreateError] = useState("");
   const [castLoadError, setCastLoadError] = useState("");
   const navigate = useNavigate();
@@ -842,7 +851,9 @@ export default function PromotionSchedule() {
                               </div>
                               <div className="grid gap-2 sm:grid-cols-2">
                                 {preparationTasks.map((task) => (
-                                  <TaskCheckbox key={task.id} task={task} saving={savingTaskIds.has(task.id)} onChange={toggleTask} onDraft={setDraftTask} />
+                                  <TaskCheckbox key={task.id} task={task} saving={savingTaskIds.has(task.id)} onChange={toggleTask} onDraft={setDraftTask}>
+                                    {materialsFor(task)}
+                                  </TaskCheckbox>
                                 ))}
                               </div>
                             </div>
@@ -869,7 +880,9 @@ export default function PromotionSchedule() {
                                       </div>
                                       <div className="grid gap-2 p-3 sm:grid-cols-2">
                                         {group.tasks.map((task) => (
-                                          <TaskCheckbox key={task.id} task={task} saving={savingTaskIds.has(task.id)} onChange={toggleTask} onDraft={setDraftTask} />
+                                          <TaskCheckbox key={task.id} task={task} saving={savingTaskIds.has(task.id)} onChange={toggleTask} onDraft={setDraftTask}>
+                                            {materialsFor(task)}
+                                          </TaskCheckbox>
                                         ))}
                                       </div>
                                     </div>
@@ -885,6 +898,7 @@ export default function PromotionSchedule() {
                               castIds={plan.cast_ids ?? []}
                               therapistLabel={plan.therapist_label}
                               groups={therapistPostingGroups}
+                              renderMaterials={(taskId) => materialsFor({ id: taskId, plan_id: plan.id })}
                             />
                           </div>
                         )}
@@ -1133,11 +1147,13 @@ function TaskCheckbox({
   saving,
   onChange,
   onDraft,
+  children,
 }: {
   task: PromotionTask;
   saving: boolean;
   onChange: (task: PromotionTask, nextValue: boolean) => void;
   onDraft?: (task: PromotionTask) => void;
+  children?: ReactNode;
 }) {
   const checkboxId = `promotion-task-${task.id}`;
   const expired = !task.is_completed && Boolean(task.expired_at);
@@ -1165,7 +1181,7 @@ function TaskCheckbox({
         {!saving && task.is_completed && <CheckCircle2 className="ml-auto flex-shrink-0 text-emerald-600" size={16} />}
         {!saving && expired && <Badge variant="outline" className="ml-auto flex-shrink-0 text-[10px]">期限切れ</Badge>}
       </label>
-      {(task.auto_source || (task.task_type === "posting" && !task.is_completed)) && (
+      {(task.auto_source || (task.task_type === "posting" && (!task.is_completed || task.draft_text))) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 pl-7 text-xs">
           {task.auto_source && (
             <span className="text-emerald-700">
@@ -1176,13 +1192,14 @@ function TaskCheckbox({
           {!task.is_completed && kind && AUTO_CHECKABLE.includes(kind) && !task.auto_skip && (
             <span className="text-muted-foreground">投稿すると自動でチェックが付きます</span>
           )}
-          {!task.is_completed && onDraft && (AI_GENERATION_ENABLED || task.draft_text) && (
+          {onDraft && (task.draft_text || !task.is_completed) && (
             <button type="button" className="inline-flex items-center gap-1 font-medium text-primary underline-offset-2 hover:underline" onClick={() => onDraft(task)}>
-              <Sparkles size={12} />{task.draft_text ? "投稿文を見る" : "投稿文を作る"}
+              {task.draft_text ? <><FileText size={12} />投稿文を見る</> : AI_GENERATION_ENABLED ? <><Sparkles size={12} />投稿文を作る</> : <><FileText size={12} />投稿文を書く</>}
             </button>
           )}
         </div>
       )}
+      {children}
     </div>
   );
 }
