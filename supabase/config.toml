@@ -79,6 +79,10 @@ verify_jwt = true
 # マイページの長いトークンを関数内で確かめる
 verify_jwt = false
 
+[functions.line-rich-menu]
+# 公式LINEのリッチメニューを入れる・戻す（内部の秘密ヘッダーだけで呼ぶ）
+verify_jwt = false
+
 [functions.liff-reservation]
 # LINEのIDトークンを関数内でLINEの検証APIに確かめる（LIFF予約・仮受付）
 verify_jwt = false

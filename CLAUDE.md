@@ -345,6 +345,7 @@
 - **予約（reservations）をログイン中に直接 見る・直す・消すのは店長・オーナーだけ**（RESTRICTIVE ポリシー `reservations_manager_owner_*_guard`、`20261207085117_reservations_owner_manager_only.sql`）。お客様のWEB予約（anon の INSERT）・`get_reservation_slots`・SECURITY DEFINER の RPC は変わらない。スタッフ（role = staff）を足すと予約表が見えなくなるので、必要になったら列をしぼったRPCを作る
 - `/today`（`src/pages/public/Today.tsx`）は固定URLの「本日出勤のセラピスト」。朝6時で営業日が切り替わる。データは `/api/cron/estama-availability?widget=today`（`server/iphone-widgets.ts` の `today`、公開の shifts の名前・開始・終了だけ）。iPhoneウィジェットの「今日」も同じく6時切り替え
 - 設計の記録（引き継ぎ時点）は `docs/liff-booking/`。リッチメニューの最終案は `docs/liff-booking/FINAL_RICH_MENU_PROPOSAL.md`（上段 `/today`、下段 `/schedule`・`/system`・LIFF）
+- **リッチメニュー（2026-12-08 に両アカウントへ適用）**：画像 `public/line/rich-menu-20261208.jpg`（2500×1686、元のHTMLは `docs/liff-booking/rich-menu-20261208.html`。承認済みの画像が手元に無かったため最終案の仕様から作り直したもの）。Edge Function `line-rich-menu`（verify_jwt なし・`x-line-customer-secret` だけ。Vault の `line_customer_internal_secret` を SQL の `net.http_post` で付けて呼ぶ）の action `status`（見るだけ）／`apply`（`imageUrl` は enka-salon.jp か このリポジトリの raw だけ。両方に作って既定にし、前にこの関数で作ったメニューだけ消す）／`revert`（`accountKey` と前の `richMenuId`、IDなしなら既定を外す＝管理画面のメニューに戻る）。適用前の既定：メイン＝APIのメニューなし、サブ＝`richmenu-9334f17aec9e6fd44d377313d3a8b083`（「艶華｜クーポン・予約」、消さずに残してある）
 
 ## 公式LINEの見張り・AI受付（LINE対応 /line-inbox）
 
