@@ -332,6 +332,18 @@
 - 着信の記録は Twilio の番号の Voice Webhook → Edge Function `cti-incoming` → RPC `cti_log_incoming`（service_role のみ）→ `cti_calls`（Realtime）。店舗はかかってきた番号（To）が `store_info.phone` か `stores.settings.cti_number` と同じ店舗（無ければ既定店舗）。`cti_calls` は store_isolation で他店から見えない
 - 転送先は Edge Function の環境変数 `CTI_FORWARD_NUMBER`（E.164）。SUBLINEには着信を知らせる仕組みが無いので、自動ポップを使うには Twilio の番号を表に出し、SUBLINEの050番号へ転送する形になる（2026年10月時点で未稼働）
 
+## AI電話受付（Twilio の番号にAIが出る、2026-12-10〜）
+
+- SUBLINE（店の050番号）で出られなかった電話を、SMSに使っている Twilio の番号（アメリカの番号 +1。日本の050番号は会社の書類審査が要るため使っていない）へ転送すると、AIが出る。SUBLINEからアメリカの番号への発信は1分4.58円（SUBLINEの料金ページ）。転送の設定はSUBLINEの管理画面の「着信・転送設定」（呼び出し秒数のあと最終動作＝転送）で店がする。SUBLINEが海外の番号を転送先にできるか・お客様の番号がTwilioに届くかは、実際にかけて確かめる（届かなければAIが番号を聞く）
+- Edge Function `phone-ai`（verify_jwt なし）：Twilio の Voice Webhook（`?k=<phone_ai_settings.webhook_key>&step=start|turn|wait|status`、form）。鍵と `AccountSid`（自分の Twilio アカウント）を確かめる。`<Gather input="speech" language="ja-JP">` で聞き取り（既定は speechTimeout auto、`PHONE_AI_SPEECH_MODEL` を入れると speechModel＋数字の speechTimeout）、`<Say voice="Polly.Kazuha-Neural">`（`PHONE_AI_VOICE` で変更）で読み上げ。AIは LINE受付と同じ事実・ナレッジ（`_shared/receptionFacts.ts`、line-customer-reply と共通）で、電話向けの指示・読み上げ用の文の整え方は `_shared/phoneAiReception.ts`（お店からいただいた電話対応の基本ルール `PHONE_BASE_RULES`・最初に店名とAIの自動受付だと名乗る・1問1投・日付や時刻を言葉にする `toSpeech`）。AIは Claude（`generateJson` に電話用のタイムアウト・system のキャッシュ）→ Gemini。モデルは `PHONE_AI_MODEL` で変えられる
+- Twilio は15秒で Webhook をあきらめるので、9秒で返事ができなければ「少々お待ちください」と言って `wait` で待つ（AIは裏で続け、返事は `phone_ai_calls.turns` の turn 番号で受け渡す。3回待ってもだめなら折り返しをお約束して切る）。無言2回・24往復で切る
+- 予約はAIが確定しない：項目がそろったら RPC `create_phone_reservation_request` → `estama_reservation_requests`（`source = 'phone'`・`phone_call_id`、同じ判定 `check_estama_request`）。予約一覧の「仮予約」タブに青い「電話」の札。お客様の番号が携帯で分かっていれば「お電話いただいている番号でよろしいですか」で使う。変更・キャンセル・求人は聞き取って `phone_ai_calls.request` に残し、要確認にする
+- 表 `phone_ai_settings`（店舗ごと・オン/オフ・あいさつ・追加の指示・Webhook の鍵。RPC `get_phone_ai_settings` / `save_phone_ai_settings` は店長・オーナー、`get_phone_ai_settings_by_key` は service_role）／`phone_ai_calls`（通話ごと：会話・意図・要確認の理由・仮予約・要約。店長・オーナーだけ読む）。`20261210120000_phone_ai_reception.sql`
+- 通話が終わったら（Twilio の status callback か、AIが切ったとき。合図が来なければ pg_cron `phone-ai-finalize` 毎分 → `private.dispatch_phone_ai_finalize()` が3分止まった通話を `phone-ai` の `finalize` に渡す。内部の秘密は `line_customer_internal_secret` を流用）RPC `finish_phone_ai_call` が要約を残し、お客様が話した通話なら管理画面アプリへスマホ通知（push-notify の event `phone_ai`、通知の種類「AIが電話を受けたとき」＝ topic `phone_ai`。WEB予約の通知を受けていた端末には足した）。仮予約・依頼・要確認の電話はオーナーの個人LINE（LINE受付と同じ `line_owner_contacts`）にも送る
+- 画面：設定ダッシュボードの「電話」タブの「AI電話受付」（`src/components/phone/PhoneAiReceptionCard.tsx`）。オン・オフ、Twilio の番号（SUBLINEの転送先に入れる書き方 `010-1-…` も出す）と「この番号をAI電話受付につなぐ」（`phone-ai` の `connect` が Twilio API で番号の VoiceUrl・StatusCallback を入れる。別の受け先が入っていれば止めて「上書きしてつなぐ」。鍵に権限が無ければ Twilio の画面に貼るURLを出す）、最初のあいさつ・追加の指示、文字で試す（`simulate`、仮予約・通知は作らない）、通話の履歴（会話の文字起こし）
+- 計算は `src/lib/phoneAi.ts`。テスト `npm run test:phone-ai`。Edge Function のデプロイ時は `_shared/phoneAiReception.ts`・`lineAiReception.ts`・`lineCustomerReply.ts`・`receptionFacts.ts`・`aiJson.ts`・`twilio.ts`・`lineCustomerApi.ts` も一緒に送る（line-customer-reply を配備し直すときは `receptionFacts.ts` も送る）
+- 着信ポップ（下の `cti-incoming`）とは別。同じ番号の Voice Webhook はどちらか1つ
+
 ## 問い合わせ集計のメール取り込み
 
 - 電話（IVRy着信通知）とエステ魂デイリーレポート（アクセス数・問い合わせ数）は、店舗のGmailで動く Google Apps Script（`scripts/gmail-report-sync.gs`）が1分ごとに Edge Function `report-email-ingest` へ送って取り込む（一度送ったメールは6時間送り直さない）。Codex は使わない
