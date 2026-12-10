@@ -4,7 +4,7 @@
 //   ・確定したシフトの時間の変更申請（request_therapist_shift_changes。お店が月間シフトで承認すると時間が変わる）
 // ができる。どちらも、続けてカレンダーのほかの日をタップすると何日でもまとめて出せる。計算は src/lib/shiftCalendar.ts
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Calendar, CalendarPlus, ChevronLeft, ChevronRight, Clock, Loader2, Send, X } from "lucide-react";
+import { CalendarPlus, ChevronLeft, ChevronRight, Clock, Loader2, Send, X } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -504,20 +504,20 @@ export function TherapistShiftCalendar({ token, castId, focus, reservations, onS
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-card">
-      <div className="flex items-center gap-2 bg-muted/30 px-3 py-2.5">
-        <Calendar size={16} className="text-primary" />
-        <span className="text-sm font-bold">カレンダー</span>
-        {loading && <Loader2 size={13} className="animate-spin text-muted-foreground" />}
-        <span className="ml-auto text-[11px] text-muted-foreground">確定 {counts.approved}日{counts.pending ? `・承認待ち ${counts.pending}日` : ""}</span>
-      </div>
-
+    // 外の枠とタブはカレンダーのカード（TherapistCalendarCard）が持つ
+    <div>
       <div className="space-y-3 p-3">
         <div className="flex items-center justify-between">
           <button type="button" onClick={() => moveMonth(-1)} className="flex items-center rounded p-1 text-sm text-muted-foreground" aria-label="前の月">
             <ChevronLeft size={18} />
           </button>
-          <span className="text-base font-bold">{ym.year}年{ym.month}月</span>
+          <div className="text-center">
+            <p className="flex items-center justify-center gap-1 text-base font-bold">
+              {ym.year}年{ym.month}月
+              {loading && <Loader2 size={13} className="animate-spin text-muted-foreground" />}
+            </p>
+            <p className="text-[11px] text-muted-foreground">確定 {counts.approved}日{counts.pending ? `・承認待ち ${counts.pending}日` : ""}</p>
+          </div>
           <button type="button" onClick={() => moveMonth(1)} className="flex items-center rounded p-1 text-sm text-muted-foreground" aria-label="次の月">
             <ChevronRight size={18} />
           </button>
