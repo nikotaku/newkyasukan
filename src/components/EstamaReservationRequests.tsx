@@ -265,6 +265,9 @@ export function EstamaReservationRequests() {
                         {row.source === "line" && (
                           <span className="mr-1 rounded bg-[#06c755] px-1.5 py-0.5 align-middle text-[10px] font-bold text-white">LINE</span>
                         )}
+                        {row.source === "phone" && (
+                          <span className="mr-1 rounded bg-sky-600 px-1.5 py-0.5 align-middle text-[10px] font-bold text-white">電話</span>
+                        )}
                         {whenLabel(row.hope_date, row.hope_time)}〜{" "}
                         {row.course_minutes ? `${row.course_minutes}分` : ""}
                       </p>

@@ -11,6 +11,7 @@ export const PUSH_TOPICS = [
   { key: "web_booking", label: "WEB予約が入ったとき", hint: "公開サイト・セラピストの予約フォームからの予約" },
   { key: "sms_reply", label: "SMSの返信が来た・送れなかったとき", hint: "こちらから送ったことのある番号からの返信と、お客様へのSMSが送れなかった・届かなかったとき" },
   { key: "line_inbox", label: "お客様から公式LINEが来たとき", hint: "LINE対応で見張っている公式LINEへのメッセージ・自動応答を送れなかったとき" },
+  { key: "phone_ai", label: "AIが電話を受けたとき", hint: "AI電話受付が電話に出たあと（仮予約・折り返しが必要なものは見出しでわかります）" },
   { key: "sms_balance", label: "SMSの残高が少ないとき", hint: "実質残高が1,000円を切ったら（1日1回まで）" },
   { key: "daily_sales", label: "セラピストが精算を入力したとき", hint: "マイページから今日の売上（精算）を送った・送り直したとき" },
   { key: "promotion_task", label: "セラピストが企画の投稿を完了したとき", hint: "マイページの企画スケジュールから「投稿しました」が報告されたとき" },

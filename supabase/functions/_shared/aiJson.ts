@@ -37,7 +37,19 @@ export function hasTransientAiFailure(errors: string[]) {
 }
 
 /** どのAIが返事を作ったか・使ったトークン（試運転の表示とログ用） */
-export type AiMeta = { provider?: string; inputTokens?: number; outputTokens?: number };
+export type AiMeta = { provider?: string; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number };
+
+/** 呼び方の調整（電話のAI受付は待たせられないので短く切る・同じ指示をキャッシュする） */
+export type AiOptions = {
+  claudeTimeoutMs?: number;
+  geminiTimeoutMs?: number;
+  /** Gemini を何モデルまで試すか */
+  geminiModels?: number;
+  /** system を Claude のキャッシュに乗せる（同じ system で何度も呼ぶとき） */
+  cacheSystem?: boolean;
+  /** Claude のモデル（無ければ ANTHROPIC_MODEL → claude-sonnet-5-5） */
+  model?: string | null;
+};
 
 const CLAUDE_MODEL = () => Deno.env.get("ANTHROPIC_MODEL") || "claude-sonnet-5-5";
 
@@ -45,8 +57,8 @@ const GEMINI_MODELS = () => [Deno.env.get("GEMINI_MODEL"), "gemini-flash-latest"
   .filter((model, index, list): model is string => Boolean(model) && list.indexOf(model) === index);
 
 /** Claude で作る。作れなければ errors に理由を足して null */
-async function claudeJson(key: string, system: string, user: string, errors: string[], meta?: AiMeta) {
-  const model = CLAUDE_MODEL();
+async function claudeJson(key: string, system: string, user: string, errors: string[], meta?: AiMeta, options: AiOptions = {}) {
+  const model = options.model || CLAUDE_MODEL();
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -63,10 +75,10 @@ async function claudeJson(key: string, system: string, user: string, errors: str
       // 受付の返事は短い会話なので考える量は少なめ（速く・安く）
       output_config: { effort: "low" },
       fallbacks: "default",
-      system,
+      system: options.cacheSystem ? [{ type: "text", text: system, cache_control: { type: "ephemeral" } }] : system,
       messages: [{ role: "user", content: user }],
     }),
-    signal: AbortSignal.timeout(45_000),
+    signal: AbortSignal.timeout(options.claudeTimeoutMs ?? 45_000),
   }).catch((err) => {
     errors.push(`claude: ${err instanceof Error ? err.message : "network"}`);
     return null;
@@ -81,7 +93,7 @@ async function claudeJson(key: string, system: string, user: string, errors: str
     model?: string;
     stop_reason?: string;
     content?: Array<{ type: string; text?: string }>;
-    usage?: { input_tokens?: number; output_tokens?: number };
+    usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number };
   };
   const text = (body.content ?? []).filter((c) => c.type === "text").map((c) => c.text ?? "").join("").trim();
   // 断られた（refusal）・途中で切れた（max_tokens）・空の返事は使わない
@@ -93,22 +105,23 @@ async function claudeJson(key: string, system: string, user: string, errors: str
     meta.provider = body.model ?? model;
     meta.inputTokens = body.usage?.input_tokens;
     meta.outputTokens = body.usage?.output_tokens;
+    meta.cacheReadTokens = body.usage?.cache_read_input_tokens;
   }
   return text;
 }
 
-export async function generateJson(sb: Rpc, system: string, user: string, meta?: AiMeta): Promise<string> {
+export async function generateJson(sb: Rpc, system: string, user: string, meta?: AiMeta, options: AiOptions = {}): Promise<string> {
   const errors: string[] = [];
   const anthropicKey = Deno.env.get("ANTHROPIC_API_KEY");
   if (anthropicKey) {
-    const text = await claudeJson(anthropicKey, system, user, errors, meta);
+    const text = await claudeJson(anthropicKey, system, user, errors, meta, options);
     if (text) return text;
   }
   const geminiKey = await loadGeminiKey(sb);
   if (geminiKey) {
-    for (const model of GEMINI_MODELS()) {
+    for (const model of GEMINI_MODELS().slice(0, options.geminiModels ?? 99)) {
       const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-        signal: AbortSignal.timeout(25_000),
+        signal: AbortSignal.timeout(options.geminiTimeoutMs ?? 25_000),
         method: "POST",
         headers: { "x-goog-api-key": geminiKey, "Content-Type": "application/json" },
         body: JSON.stringify({

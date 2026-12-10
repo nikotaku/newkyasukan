@@ -14,7 +14,7 @@ export type EstamaCheckStatus =
 export interface EstamaReservationRequest {
   id: string;
   /** estama = エステ魂の「お店への予約」／line = 公式LINEのAI受付で聞き取った仮予約 */
-  source?: "estama" | "line" | null;
+  source?: "estama" | "line" | "phone" | null;
   line_thread_id?: string | null;
   received_at: string | null;
   hope_date: string;
@@ -86,7 +86,7 @@ export function prefillFromRequest(request: EstamaReservationRequest) {
     request.cast_id &&
     !["dummy", "unknown_cast"].includes(request.check_status);
   const notes = [
-    request.source === "line" ? "【公式LINEの仮予約（AI受付）】" : "【エステ魂の仮予約】",
+    request.source === "line" ? "【公式LINEの仮予約（AI受付）】" : request.source === "phone" ? "【電話の仮予約（AI電話受付）】" : "【エステ魂の仮予約】",
     `指名：${request.nomination_label ?? (request.is_free ? "フリー" : "")}`,
     request.course_label
       ? `コース：${request.course_label}${request.course_minutes ? `（${request.course_minutes}分）` : ""}${request.course_price ? ` ${request.course_price.toLocaleString("ja-JP")}円` : ""}`

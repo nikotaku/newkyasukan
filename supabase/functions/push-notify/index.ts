@@ -1,5 +1,5 @@
 // 管理画面を「ホーム画面に追加」したアプリへのプッシュ通知（LINE通知と並行して送る試験運用）。
-//  - { event: "web_booking" | "sms_reply" | "sms_failed" | "sms_retry_delivered" | "sms_balance" | "estama_scout" | "estama_login" | "daily_sales" | "settlement_transfer" | "line_inbox" | "line_inbox_failed" | "line_ai" | "estama_reserve" | "subscription" | "promotion_task" | "shift_change", id, resubmitted? } … DBトリガーから（x-push-notify-secret）
+//  - { event: "web_booking" | "sms_reply" | "sms_failed" | "sms_retry_delivered" | "sms_balance" | "estama_scout" | "estama_login" | "daily_sales" | "settlement_transfer" | "line_inbox" | "line_inbox_failed" | "line_ai" | "estama_reserve" | "subscription" | "promotion_task" | "shift_change" | "phone_ai", id, resubmitted? } … DBトリガーから（x-push-notify-secret）
 //  - { action: "test" } … ログイン中のスタッフが自分の端末にテスト通知を送る（JWT）
 // 購読（push_subscriptions）の topics に含まれる通知だけを、その店舗の端末へ送る。SMS残高は全店舗の購読へ。
 // 送れなくなった購読（アプリ削除・通知オフ）は消す。VAPIDの鍵は Vault（RPC get_web_push_vapid）。
@@ -13,6 +13,7 @@ import {
   estamaScoutMessage,
   lineInboxFailedMessage,
   lineInboxMessage,
+  phoneAiCallMessage,
   promotionTaskMessage,
   settlementTransferMessage,
   shiftChangeMessage,
@@ -262,6 +263,12 @@ async function buildEvent(event: string, id: string, resubmitted = false): Promi
       storeId: request.store_id,
       topic: "shift_change",
     };
+  }
+  if (event === "phone_ai") {
+    // AI電話受付の通話が終わった（finish_phone_ai_call から）。中身はここで読み直す
+    const [call] = await sb(`phone_ai_calls?id=eq.${id}&select=id,store_id,status,summary,handoff,reservation_request_id,caller_phone,caller_turns&limit=1`);
+    if (!call || call.status !== "completed" || !(call.caller_turns > 0)) return null;
+    return { message: phoneAiCallMessage(call), storeId: call.store_id, topic: "phone_ai" };
   }
   if (event === "sms_balance") {
     const [alert] = await sb(`sms_balance_alerts?id=eq.${id}&select=effective_balance`);

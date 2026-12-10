@@ -1,5 +1,6 @@
 // 設定 → 電話（SUBLINE）。アクセストークンの登録（Vaultに保存・画面には「登録済み」だけ）、
 // 接続の確認（メンバーと050番号）、パソコンから発信するときの通知先、HPの電話番号の切り替え。
+// AI電話受付（出られなかった電話を Twilio の番号へ転送するとAIが出る）は PhoneAiReceptionCard。
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CheckCircle2, KeyRound, Loader2, Phone, PlugZap, Smartphone, Trash2 } from "lucide-react";
@@ -20,6 +21,7 @@ import {
   type SublineSettings,
 } from "@/hooks/useSublinePhone";
 import { dialDigits } from "@/lib/sublinePhone";
+import { PhoneAiReceptionCard } from "@/components/phone/PhoneAiReceptionCard";
 
 const formatDateTime = (value: string | null) =>
   value ? new Date(value).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
@@ -140,8 +142,11 @@ export default function PhoneSettings({ embedded = false }: { embedded?: boolean
             <p className="text-sm text-muted-foreground mt-1">
               SUBLINEとつなぐと、管理画面のお客様の電話番号から店の050番号で発信できます。
               スマホではSUBLINEアプリが開き、パソコンではスマホのSUBLINEに「発信してください」の通知が届きます。
+              出られなかった電話は、下の「AI電話受付」でAIに出てもらえます。
             </p>
           </div>
+
+          {storeId && settings && <PhoneAiReceptionCard storeId={storeId} canManage={canManage} />}
 
           <Card>
             <CardHeader>
