@@ -363,6 +363,20 @@ export function lineAiEventMessage(event: { id: string; thread_id: string | null
   };
 }
 
+/** AIが電話を受けた（通話が終わったとき）。タップで設定の電話タブの通話の履歴 */
+export function phoneAiCallMessage(call: { id: string; summary: string | null; handoff: boolean; reservation_request_id: string | null; caller_phone: string | null }): PushMessage {
+  const tail = call.caller_phone && call.caller_phone.length >= 4 ? `（***-${call.caller_phone.slice(-4)}）` : "";
+  const title = call.reservation_request_id
+    ? `📞 電話で仮予約が入りました${tail}`
+    : call.handoff ? `📞 電話の対応をお願いします${tail}` : `📞 AIが電話を受けました${tail}`;
+  return {
+    title,
+    body: clip(call.summary || "通話の内容は履歴で見られます", 120),
+    url: `/system/dashboard?tab=phone&call=${call.id}`,
+    tag: `phone-ai-${call.id}`,
+  };
+}
+
 export function subscriptionAlertMessage(alert: { id: string; level: string; message: string }, watchName: string): PushMessage {
   const stopped = alert.level === "stopped";
   return {
