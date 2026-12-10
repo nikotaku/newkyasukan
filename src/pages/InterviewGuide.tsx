@@ -19,9 +19,7 @@ import {
 const PORTAL_FEATURES: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: Bell, title: "予約の通知", body: "予約が入った・変わった・キャンセルになったら、すぐスマホに届きます（開始時刻・コース・お客様・決済方法など）" },
   { icon: Calendar, title: "カレンダー", body: "自分のシフト・出勤ルーム・その日の予約・ルームの空きを1つのカレンダーで確認。日付をタップして出勤を提出・出勤時間の変更（延長・短縮）を申請" },
-  { icon: CalendarPlus, title: "事前予約", body: "今日以降に入っている予約を確認" },
-  { icon: DoorOpen, title: "入室方法", body: "ルームまでの道順・鍵の開け方（動画・写真）・Wi-Fi" },
-  { icon: DoorOpen, title: "入室後のマニュアル", body: "入室・退室のLINE報告、備品の置き場、交通費の領収書の出し方を動画で確認" },
+  { icon: DoorOpen, title: "入室方法・マニュアル", body: "タブで切り替え：ルームまでの道順・鍵の開け方（動画・写真）・Wi-Fi／入室・退室のLINE報告、備品の置き場、交通費の領収書の出し方を動画で確認" },
   { icon: Receipt, title: "交通費申請", body: "金額と領収書の写真を送って申請。承認されたかもここで確認" },
   { icon: LogOut, title: "退勤フォーム（精算）", body: "売上・清掃チェックを入れて送るだけ。お店が承認すると清算明細が届きます" },
   { icon: Receipt, title: "バック表", body: "コース・オプション・指名ごとのお給料をいつでも確認" },
@@ -29,12 +27,10 @@ const PORTAL_FEATURES: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: BarChart3, title: "わたしのゴール", body: "お店と一緒に決めたゴールと、今月の売上・本数・本指名率の目標に対する今の実績" },
   { icon: Users, title: "顧客カルテ", body: "担当したお客様の好み・NG・来店履歴" },
   { icon: Send, title: "2媒体投稿", body: "写真1枚と文章で、HP・O2・魂セラピストへ同時に投稿" },
-  { icon: Megaphone, title: "投稿宣伝スケジュール", body: "お店が設定した日別の投稿予定を確認。投稿できたら「投稿しました」にチェックして、お店へ報告" },
-  { icon: PencilLine, title: "プロフィール入力", body: "HPに載るプロフィールを自分で入力してお店に送る" },
-  { icon: ImagePlus, title: "画像アップロード", body: "プロフィール・宣伝用の写真をお店に送る（HPに載せる写真はお店が選びます）" },
+  { icon: Megaphone, title: "宣伝スケジュール", body: "カレンダーの「宣伝スケジュール」タブで、お店が決めた日別の投稿予定を確認。投稿できたら「投稿しました」にチェックして、お店へ報告" },
+  { icon: PencilLine, title: "プロフィール・写真・SNS", body: "タブで切り替え：HPに載るプロフィールを自分で入力してお店に送る／プロフィール・宣伝用の写真を送る（HPに載せる写真はお店が選びます）／お店が用意したX・O2のログイン情報と設定マニュアル" },
   { icon: Megaphone, title: "お知らせ", body: "お店からの連絡・注意事項（清掃・シフト提出のお願いなど）。読んだら「確認しました」" },
   { icon: ImageIcon, title: "写真の確認", body: "お店が加工した写真を見て、1枚ずつOK・直してほしいを返事" },
-  { icon: AtSign, title: "SNSアカウント", body: "お店が用意したX・O2のログイン情報と設定マニュアル" },
   { icon: Plane, title: "交通費申請", body: "交通費の申請と申請履歴の確認" },
 ];
 
@@ -48,9 +44,9 @@ const PORTAL_STEPS: { title: string; body: string }[] = [
 // 面談の最後に説明する「今後の流れ」（勤務が決まってから最初の出勤まで）
 const NEXT_STEPS: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: Smartphone, title: "マイページを準備する", body: "専用のマイページのURLをお送りします。ホーム画面に追加して「通知をオンにする」まで済ませてください" },
-  { icon: PencilLine, title: "プロフィール項目の入力", body: "マイページの「プロフィール入力」で、HPに載るプロフィール（タイプ・趣味・好きなことなど）を入力してお店に送ります" },
-  { icon: ImagePlus, title: "パネル写真のアップロード", body: "マイページの「画像アップロード」から、パネル（プロフィール）用の写真を送ります。HPに載せる写真と加工はお店が行います" },
-  { icon: AtSign, title: "SNSアカウント（X・O2）の作成", body: "X・O2のアカウントはお店が作ります。準備ができたらマイページに通知が届くので、「SNSアカウント」でログイン情報と設定マニュアルを見て初期設定をします" },
+  { icon: PencilLine, title: "プロフィール項目の入力", body: "マイページの「プロフィール・写真・SNS」の「プロフィール」タブで、HPに載るプロフィール（タイプ・趣味・好きなことなど）を入力してお店に送ります" },
+  { icon: ImagePlus, title: "パネル写真のアップロード", body: "マイページの「プロフィール・写真・SNS」の「写真」タブから、パネル（プロフィール）用の写真を送ります。HPに載せる写真と加工はお店が行います" },
+  { icon: AtSign, title: "SNSアカウント（X・O2）の作成", body: "X・O2のアカウントはお店が作ります。準備ができたらマイページに通知が届くので、「プロフィール・写真・SNS」の「SNS」タブでログイン情報と設定マニュアルを見て初期設定をします" },
 ];
 
 /**

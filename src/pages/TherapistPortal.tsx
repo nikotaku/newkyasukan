@@ -36,6 +36,8 @@ import { WifiConnectCard } from "@/components/entry/WifiConnectCard";
 import { formatShiftBreak } from "@/lib/shiftBreak";
 import { AppUpdateNotice } from "@/components/AppUpdateNotice";
 import { TherapistPromotionSchedule, TherapistPromotionSummary } from "@/components/therapist/TherapistPromotionSchedule";
+import { TherapistSectionTabs, type SectionTab } from "@/components/therapist/TherapistSectionTabs";
+import { PROFILE_TABS, isEntryTab, isProfileTab, type EntryTab, type ProfileTab } from "@/lib/therapistPortalTabs";
 import { TherapistAfterEntryManual } from "@/components/therapist/TherapistAfterEntryManual";
 import type { CalendarFocus } from "@/components/therapist/TherapistShiftCalendar";
 import { TherapistCalendarCard } from "@/components/therapist/TherapistCalendarCard";
@@ -172,7 +174,7 @@ export default function TherapistPortal() {
   // ?view=sns（SNSアカウントの準備ができた通知）・?view=profile（お店から送るプロフィール入力のURL）で直接開く
   const [view, setView] = useState<View>(() => {
     const requested = searchParams.get("view");
-    return requested === "sns" || requested === "profile" || requested === "photo-review" || requested === "notices" || requested === "promotion" ? requested : "menu";
+    return requested === "sns" || requested === "profile" || requested === "photos" || requested === "photo-review" || requested === "notices" || requested === "promotion" ? requested : "menu";
   });
   // カレンダー（シフトの確認・提出・時間の変更・空き）を開く月。?view=calendar|shift&month=YYYY-MM（変更の結果の通知）・
   // ?view=calendar&from=&to=（以前のシフト提出のURL・お知らせ）で開いたときは、その月へ動いてカレンダーまで下げる
@@ -186,6 +188,7 @@ export default function TherapistPortal() {
     return { month, period, nonce: Date.now() };
   });
   const calendarRef = useRef<HTMLDivElement | null>(null);
+  const [openedProfileTabs, setOpenedProfileTabs] = useState<ProfileTab[]>([]);
   // お店が用意した X・O2 のアカウント（スマホ通知の「SNSアカウントの準備ができました」から ?view=sns で開く）
   const snsAccount = useTherapistSnsAccount(token);
   const { reload: reloadSnsAccount } = snsAccount;
@@ -194,7 +197,9 @@ export default function TherapistPortal() {
   }, [reloadSnsAccount]);
   useEffect(() => {
     if (view === "sns") void reloadSnsAccount();
-    if (view !== "sns" && view !== "profile" && view !== "photo-review" && view !== "notices" && view !== "promotion" && searchParams.get("view")) setSearchParams({}, { replace: true });
+    if (!isProfileTab(view) && view !== "photo-review" && view !== "notices" && view !== "promotion" && searchParams.get("view")) setSearchParams({}, { replace: true });
+    // 「プロフィール・写真・SNS」のタブは、一度開いたものを切り替えても開いたままにする（入力中の内容を消さない）
+    setOpenedProfileTabs((prev) => (isProfileTab(view) ? (prev.includes(view) ? prev : [...prev, view]) : []));
     if (view === "menu" && token) void fetchTherapistPhotoReview(token).then(setPhotoReview).catch(() => setPhotoReview(null));
     if ((view === "menu" || view === "notices") && token) void fetchTherapistNotices(token).then(setNotices).catch(() => setNotices([]));
   }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -588,12 +593,20 @@ export default function TherapistPortal() {
     { title: "2媒体投稿", description: "O2・魂セラピストへ同時投稿", icon: Edit, action: () => navigate(`/therapist/${token}/posts`) },
     { title: "バック表", description: "コース別・オプション別のバック率を確認", icon: Receipt, action: () => setShowBackRates(true) },
     { title: "顧客カルテ", description: "担当したお客様の好み・来店履歴を確認", icon: Users, action: () => setView("customers") },
-    { title: "プロフィール入力", description: "HPに載るプロフィールを入力してお店に送る", icon: PencilLine, action: () => setView("profile") },
-    { title: "画像アップロード", description: "プロフィール・宣伝に使う写真をお店に送る", icon: ImagePlus, action: () => setView("photos") },
+    { title: "プロフィール・写真・SNS", description: "プロフィールの入力・写真を送る・X/O2のログイン情報", icon: PencilLine, action: () => setView("profile") },
     { title: "お知らせ", description: unreadNotices.length ? `お店からのお知らせ（まだ確認していない ${unreadNotices.length}件）` : "お店からのお知らせ・注意事項", icon: Megaphone, action: () => setView("notices") },
-    { title: "SNSアカウント", description: "X・O2のログイン情報と設定マニュアル", icon: AtSign, action: () => setView("sns") },
-    { title: "入室方法", description: "各ルームへの入室手順・鍵の場所を確認", icon: DoorOpen, action: () => setView("entry") },
-    { title: "入室後のマニュアル", description: "入室・退室の報告、備品の置き場、交通費の領収書（動画）", icon: BookOpen, action: () => setView("manual") },
+    { title: "入室方法・マニュアル", description: "ルームへの入室手順・鍵の場所と、入室後の報告・備品の置き場（動画）", icon: DoorOpen, action: () => setView("entry") },
+  ];
+
+  // メニューで1つにまとめた画面の上のタブ
+  const profileTabs: SectionTab<ProfileTab>[] = [
+    { value: "profile", label: "プロフィール", icon: PencilLine },
+    { value: "photos", label: "写真", icon: ImagePlus },
+    { value: "sns", label: "SNS", icon: AtSign, badge: hasUnseenSnsNotice(snsAccount.account) },
+  ];
+  const entryTabs: SectionTab<EntryTab>[] = [
+    { value: "entry", label: "入室方法", icon: DoorOpen },
+    { value: "manual", label: "入室後のマニュアル", icon: BookOpen },
   ];
 
   const REGISTER_URLS: Record<"o2" | "esutama", string> = {
@@ -622,7 +635,7 @@ export default function TherapistPortal() {
           <div className="min-w-0">
             <p className="font-bold text-base leading-tight truncate">{cast.name}様</p>
             <p className="text-xs text-muted-foreground">
-              {view === "menu" ? "セラピストポータル" : view === "settlement" ? "精算・売上確認" : view === "entry" ? "入室方法" : view === "customers" ? "顧客カルテ" : view === "upcoming" ? "事前予約" : view === "promotion" ? "投稿宣伝スケジュール" : view === "sns" ? "SNSアカウント" : view === "profile" ? "プロフィール入力" : view === "photos" ? "画像アップロード" : view === "photo-review" ? "写真の確認" : view === "notices" ? "お知らせ" : view === "manual" ? "入室後のマニュアル" : "交通費申請"}
+              {view === "menu" ? "セラピストポータル" : view === "settlement" ? "精算・売上確認" : isEntryTab(view) ? "入室方法・マニュアル" : view === "customers" ? "顧客カルテ" : view === "upcoming" ? "事前予約" : view === "promotion" ? "投稿宣伝スケジュール" : isProfileTab(view) ? "プロフィール・写真・SNS" : view === "photo-review" ? "写真の確認" : view === "notices" ? "お知らせ" : "交通費申請"}
             </p>
           </div>
         </div>
@@ -1127,22 +1140,28 @@ export default function TherapistPortal() {
           </div>
         )}
         {/* ── CUSTOMERS（顧客カルテ） ── */}
-        {/* ── SNS ACCOUNT（X・O2） ── */}
-        {view === "sns" && token && (
-          <TherapistSnsAccount
-            token={token}
-            castName={cast.name}
-            bookingUrl={getCastBookingUrl(bookingBaseUrl, cast.id)}
-            account={snsAccount.account}
-            loading={snsAccount.loading}
-            onSeen={markSnsSeen}
-          />
+        {/* ── PROFILE・PHOTOS・SNS（タブで切り替え。一度開いたタブは隠すだけで、入力中の内容は消えない） ── */}
+        {isProfileTab(view) && token && (
+          <div className="space-y-4">
+            <TherapistSectionTabs tabs={profileTabs} value={view} onChange={setView} idPrefix="profile" ariaLabel="プロフィール・写真・SNSの切り替え" />
+            {PROFILE_TABS.filter((tab) => tab === view || openedProfileTabs.includes(tab)).map((tab) => (
+              <div key={tab} role="tabpanel" id={`profile-panel-${tab}`} aria-labelledby={`profile-tab-${tab}`} hidden={tab !== view}>
+                {tab === "profile" && <TherapistProfileForm token={token} />}
+                {tab === "photos" && <TherapistPhotoUpload token={token} />}
+                {tab === "sns" && (
+                  <TherapistSnsAccount
+                    token={token}
+                    castName={cast.name}
+                    bookingUrl={getCastBookingUrl(bookingBaseUrl, cast.id)}
+                    account={snsAccount.account}
+                    loading={snsAccount.loading}
+                    onSeen={markSnsSeen}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
         )}
-
-        {/* ── PROFILE（本人がプロフィールを入力してお店に送る） ── */}
-        {view === "profile" && token && <TherapistProfileForm token={token} />}
-        {view === "manual" && token && <TherapistAfterEntryManual token={token} onOpenTransport={() => setView("transport")} />}
-        {view === "photos" && token && <TherapistPhotoUpload token={token} />}
         {view === "photo-review" && token && <TherapistPhotoReview token={token} />}
         {view === "notices" && token && <TherapistNotices token={token} notices={notices} onChange={setNotices} onOpenShifts={openShifts} />}
 
@@ -1280,9 +1299,21 @@ export default function TherapistPortal() {
           </div>
         )}
 
+        {/* ── ENTRY・MANUAL（入室方法・入室後のマニュアル。タブで切り替え） ── */}
+        {isEntryTab(view) && (
+          <div className="mb-4">
+            <TherapistSectionTabs tabs={entryTabs} value={view} onChange={setView} idPrefix="entry" ariaLabel="入室方法・マニュアルの切り替え" />
+          </div>
+        )}
+        {view === "manual" && token && (
+          <div role="tabpanel" id="entry-panel-manual" aria-labelledby="entry-tab-manual">
+            <TherapistAfterEntryManual token={token} onOpenTransport={() => setView("transport")} />
+          </div>
+        )}
+
         {/* ── ENTRY ── */}
         {view === "entry" && (
-          <div className="space-y-4">
+          <div role="tabpanel" id="entry-panel-entry" aria-labelledby="entry-tab-entry" className="space-y-4">
             <div className="rounded-xl border border-primary/25 bg-primary/5 px-4 py-3">
               <p className="flex items-center gap-2 text-sm font-bold">
                 <DoorOpen size={17} className="text-primary" />

@@ -402,7 +402,7 @@ export default function O2Management({ castId, onSaved }: { castId?: string; onS
   // XとO2のアカウントを用意したら、セラピストのマイページに通知する（ログイン情報と設定マニュアルが見られる）
   const notifySnsReady = async (row: O2Row) => {
     const again = notices.has(row.cast_id);
-    if (!window.confirm(`${row.cast_name}さんに「XとO2のアカウントの準備ができました」を${again ? "もう一度" : ""}通知します。\nマイページの「SNSアカウント」で、ログインIDとパスワード・設定マニュアル（Xのトップ・O2のトップ・自己紹介・初回ポスト）が見られます。`)) return;
+    if (!window.confirm(`${row.cast_name}さんに「XとO2のアカウントの準備ができました」を${again ? "もう一度" : ""}通知します。\nマイページの「プロフィール・写真・SNS」の「SNS」タブで、ログインIDとパスワード・設定マニュアル（Xのトップ・O2のトップ・自己紹介・初回ポスト）が見られます。`)) return;
     setNotifyingCastId(row.cast_id);
     const { error } = await rpc("notify_therapist_sns_ready", { p_cast_id: row.cast_id });
     setNotifyingCastId(null);
@@ -945,7 +945,7 @@ export default function O2Management({ castId, onSaved }: { castId?: string; onS
               <section className="space-y-2 rounded-lg border border-primary/30 bg-primary/5 p-3">
                 <p className="text-sm font-semibold">セラピストに知らせる</p>
                 <p className="text-xs text-muted-foreground">
-                  XとO2のアカウントを作って登録し終わったら押してください。マイページに通知が届き、「SNSアカウント」でログインIDとパスワード・設定マニュアルが見られます。
+                  XとO2のアカウントを作って登録し終わったら押してください。マイページに通知が届き、「プロフィール・写真・SNS」の「SNS」タブでログインIDとパスワード・設定マニュアルが見られます。
                 </p>
                 {snsNoticeButton(editing, "default")}
                 {snsNoticeStatus(editing)}
