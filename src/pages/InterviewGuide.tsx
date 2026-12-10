@@ -18,9 +18,8 @@ import {
 // セラピストポータル（マイページ）でできること。マイページのメニューと同じ並び・同じ名前で書く
 const PORTAL_FEATURES: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: Bell, title: "予約の通知", body: "予約が入った・変わった・キャンセルになったら、すぐスマホに届きます（開始時刻・コース・お客様・決済方法など）" },
-  { icon: CalendarPlus, title: "シフト提出", body: "出勤したい日をカレンダーから選んで提出" },
-  { icon: Calendar, title: "シフト確認・事前予約", body: "確定したシフトと出勤ルーム、今日以降の予約を確認" },
-  { icon: CalendarPlus, title: "空きシフト", body: "ルームごとの空いている日・時間を見て、出られる日を追加で提出" },
+  { icon: Calendar, title: "カレンダー", body: "自分のシフト・出勤ルーム・その日の予約・ルームの空きを1つのカレンダーで確認。日付をタップして出勤を提出・出勤時間の変更（延長・短縮）を申請" },
+  { icon: CalendarPlus, title: "事前予約", body: "今日以降に入っている予約を確認" },
   { icon: DoorOpen, title: "入室方法", body: "ルームまでの道順・鍵の開け方（動画・写真）・Wi-Fi" },
   { icon: DoorOpen, title: "入室後のマニュアル", body: "入室・退室のLINE報告、備品の置き場、交通費の領収書の出し方を動画で確認" },
   { icon: Receipt, title: "交通費申請", body: "金額と領収書の写真を送って申請。承認されたかもここで確認" },

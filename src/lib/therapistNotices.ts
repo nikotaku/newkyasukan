@@ -93,11 +93,11 @@ export function shiftNoticeText(kind: Exclude<NoticeKind, "general">, periodLabe
   if (kind === "shift_confirmed") {
     return {
       title: `${periodLabel}シフトが確定しました📢`,
-      body: "マイページ→シフト確認からご確認ください。\n空いているシフトもあるので、出られる日があれば追加で提出してください。",
+      body: "マイページ→カレンダーからご確認ください。\n空いているシフトもあるので、出られる日があればカレンダーの日付をタップして追加で提出してください。",
     };
   }
   return {
     title: `${periodLabel}シフトの提出をお願いします`,
-    body: "マイページ→シフト提出から、出勤できる日を提出してください。\n空いているシフト（ルーム・時間）も見られます。",
+    body: "マイページ→カレンダーで、出勤できる日をタップして提出してください。\n空いているシフト（ルーム・時間）も見られます。",
   };
 }
