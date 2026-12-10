@@ -7,7 +7,7 @@
 //    予約の確定・変更・キャンセルのほか、SNSアカウント（X・O2）の準備ができたお知らせ（kind = sns_ready）と
 //    精算の承認（kind = settlement。届かなくてもマイページを開けば見られるので、管理画面には知らせない）と
 //    加工した写真の確認依頼（kind = photo_review）・お店からのお知らせ（kind = notice）・
-//    シフト時間の変更申請の結果（kind = shift_change。届かなくてもマイページの「シフト確認」で見られる）も送る
+//    シフト時間の変更申請の結果（kind = shift_change。届かなくてもマイページの「カレンダー」で見られる）も送る
 //  - マイページから { action: "test", token } … 本人の端末にテスト通知を送る
 // VAPIDの鍵は Vault（RPC get_web_push_vapid）。暗号化と署名は _shared/webPush.ts。
 

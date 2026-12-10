@@ -168,9 +168,16 @@
 - DB：エステ魂の仮予約の判定（休憩にかかる希望は `outside_shift`）、セラピストアピール（`public.shift_on_break()` で休憩中の人を選ばない）。エステ魂のシフト同期は開始・終了だけ（休憩は送らない）
 - Edge Function `x-auto-post` は再デプロイするときに `src/lib/shiftBreak.ts` も一緒に送る（2026年10月時点で自動投稿はオフのため、休憩対応前の版のまま）
 
+## マイページの「カレンダー」（シフトの確認・提出・時間の変更・空き、2026-12-10〜）
+
+- 以前のメニュー「シフト提出」（`/therapist/:token/shift`）・「空きシフト」・「シフト確認」と、メニューの上の「◯月のシフト」の一覧を、マイページのメニューの上（今月の本数の下）の**カレンダー1つ**にまとめた（`src/components/therapist/TherapistShiftCalendar.tsx`、計算は `src/lib/shiftCalendar.ts`、テスト `npm run test:shift-change`）。月を左右で切り替え、マスに自分の出勤（緑＝確定・黄＝承認待ち、24時以降は 24:00・25:00）・⏳（時間の変更を申請中）・「空N」（まだ誰も入っていないルームの数、`get_therapist_shift_board`）・予約の数を出す
+- 日付をタップすると下にその日の シフト（ルーム・休憩・コメント）・予約（営業日。朝6時より前は前日の24時台）・ルームごとの空き が出て、そこから **「この日に出勤を提出する」**（`submit_therapist_shifts`。今日（朝6時切り替え）以降で、却下以外の自分の出勤が無い日だけ。この RPC は同じ日の自分のシフトを置き換えるため）か **「時間を変更する（延長・短縮）」**（下の変更申請）。どちらも開いたままカレンダーのほかの日をタップすると何日でも足せる（もう一度タップで外す。対象にならない日は薄くなる）。日ごとに時間を選べて「まとめて：始まり／終わりをそろえる」、お店へのひとこと200文字（提出のときはシフトの notes に入る）。最初の時間はその日の空きの最初の枠（無ければ 12:00〜24:00）
+- 以前のURL：`/therapist/:token/shift?from=&to=` は `TherapistShiftRedirect` で `/therapist/:token?view=calendar&from=&to=` へ。`?view=calendar|shift|open-shifts`（`&month=` か `&from=&to=`）で開くとその月へ動いてカレンダーまで下げ、期間の日は点線で囲む。お知らせ（シフト提出のお願い・シフト確定）のボタンは「カレンダーで◯月後期の空きを見て提出する」の1つ
+- 「本日の出勤」（ルーム）のカードは今まで通り今月のシフトから出す（カレンダーで出し直すと読み直す）
+
 ## シフト時間の変更申請（マイページ → 月間シフト、2026-12-10〜）
 
-- セラピストがマイページの「シフト確認」（`?view=shift`、`src/components/therapist/TherapistShiftList.tsx`）で、出勤ごとの「時間を変更」から新しい始まり・終わり（10:00〜29:30 を30分ごと、24時以降は 24:00・25:00 の書き方）を選び、何日でもまとめて申請する（「まとめて：終わりをそろえる」、お店へのひとこと200文字まで）。申請中は「申請を取り下げる」、承認・却下は14日だけその日の下に出る。今日（朝6時切り替え）より前・却下されたシフトは変えられない
+- セラピストがマイページの「カレンダー」で出勤の日をタップ →「時間を変更する」から新しい始まり・終わり（10:00〜29:30 を30分ごと、24時以降は 24:00・25:00 の書き方）を選び、ほかの出勤の日もタップして何日でもまとめて申請する（「まとめて：終わりをそろえる」、お店へのひとこと200文字まで）。申請中は「申請を取り下げる」、承認・却下は14日だけその日の詳細に出る。今日（朝6時切り替え）より前・却下されたシフトは変えられない。結果の通知は `?view=calendar&month=` で開く
 - 表 `shift_change_requests`（shift_id ごとに承認待ちは1件。出し直すと上書き、今と同じ時間に戻すと取り下げ。anon 不可・authenticated は `can_manage_store` で読むだけ）。RPC `request_therapist_shift_changes(p_token, p_changes, p_message)` / `cancel_therapist_shift_change` / `get_therapist_shift_change_requests`（本人のトークン）、`review_shift_change_request(p_request_id, p_approve, p_comment)`（店長・オーナー）。時刻の前後は `private.shift_business_minutes`（朝6時より前は +24時間）で比べる（`20261210090000_shift_change_requests.sql`）
 - お店は月間シフト（`/schedule/monthly-shift`）の上の「シフト時間の変更申請」（`src/components/shift/ShiftChangeRequestsPanel.tsx`）で人ごとに承認・却下（「まとめて承認」あり）。同じルームの他の人の出勤と重なる・短くすると予約がはみ出す、を赤で出す。**承認するとシフトの時間を書き換え**（いつものトリガーでエステ魂の出勤同期も積まれる）、本人のマイページへ通知（`therapist_notifications` の kind = `shift_change`、届かなくてもマイページで見られるので管理画面には知らせない）。ヘッダーのベルにも未対応の申請を出す
 - 申請が届いたら管理画面アプリへスマホ通知（push-notify の event `shift_change`、通知の種類「シフトの時間の変更」＝ topic `shift_change`、同じ人が続けて出した分は1つの通知にまとめる。タップで `/schedule/monthly-shift?changes=1&month=`）。計算・文面は `src/lib/shiftChangeRequest.ts`（Edge Function も相対パスで読むので、push-notify・notify-therapist をデプロイするときは一緒に送る）。テスト `npm run test:shift-change`
@@ -395,8 +402,8 @@
 - 管理画面のセラピスト →「お知らせ（マイページ掲示板）」（`/therapist-notices`、`src/pages/TherapistNotices.tsx`）でタイトル・本文を書いて出す（ひな形：清掃のお願い・シフト提出のお願い）。大事（赤）・いちばん上に固定・掲載期限・宛先（在籍の全員 or 選んだ人）・スマホ通知も送る、を選べる
 - RPC `post_therapist_notice`（店長・オーナー）→ `therapist_notices` ＋ `therapist_notifications`（kind = `notice`、宛先の在籍中の人ごと）。届け方は予約通知と同じ（マイページのプッシュ → 本人のLINEグループ）。届かなくても管理画面には知らせない（マイページを開けば出る）
 - マイページのメニュー「お知らせ」（`?view=notices`、`src/components/therapist/TherapistNotices.tsx`）と、まだ確認していないものはメニューの上に出る。「確認しました」で `therapist_notice_reads`（RPC `get_therapist_notices` / `mark_therapist_notice_read`、本人のトークン）。管理画面の一覧で「確認済み x/y人」と、まだの人の名前が見られる
-- **シフトのお知らせ**：ひな形の「シフト提出のお願い」「シフト確定のお知らせ」は `therapist_notices.kind`（`shift_request` / `shift_confirmed`）と期間（`period_start` / `period_end`、月＋前期1〜15日／後期16日〜／1か月）を持つ。文面は「11月前期シフトが確定しました📢 マイページ→シフト確認からご確認ください。」（`shiftNoticeText`）。マイページのお知らせに「11月前期の空きシフトを確認」と「追加提出する」（提出のお願いは「シフトを提出する」）のボタンが付く
-- **空きシフト**：マイページのメニュー「空きシフト」（`src/components/therapist/TherapistOpenShifts.tsx`、前後の半月へ切り替え）。RPC `get_therapist_shift_board(p_token, p_from, p_to)`（ルーム管理で `show_in_therapist_portal` のルームと、取り消し・却下以外の出勤。ほかの人の名前は返さない）。営業 12:00〜26:00 のうち、ルームごとに3時間以上あいている時間を空きにする（`src/lib/shiftOpenSlots.ts`、テスト `npm run test:therapist-notices`）。シフト提出（`/therapist/:token/shift?from=&to=`）はその期間の月を開き、日ごとに空きのルーム数と自分の出勤・申請中を出す（自分が出している日は選べない。`submit_therapist_shifts` は同じ日の自分のシフトを置き換えるため）
+- **シフトのお知らせ**：ひな形の「シフト提出のお願い」「シフト確定のお知らせ」は `therapist_notices.kind`（`shift_request` / `shift_confirmed`）と期間（`period_start` / `period_end`、月＋前期1〜15日／後期16日〜／1か月）を持つ。文面は「11月前期シフトが確定しました📢 マイページ→カレンダーからご確認ください。」（`shiftNoticeText`）。マイページのお知らせに「カレンダーで11月前期のシフト・空きを見る」（提出のお願いは「…の空きを見て提出する」）のボタンが付き、カレンダーをその期間の月で開く
+- **空きシフト**：マイページの「カレンダー」のマスの「空N」と、日付をタップしたときの「この日の空き」（以前のメニュー「空きシフト」・シフト提出の画面は2026-12-10にカレンダーへまとめた）。RPC `get_therapist_shift_board(p_token, p_from, p_to)`（ルーム管理で `show_in_therapist_portal` のルームと、取り消し・却下以外の出勤。ほかの人の名前は返さない）。営業 12:00〜26:00 のうち、ルームごとに3時間以上あいている時間を空きにする（`src/lib/shiftOpenSlots.ts`、テスト `npm run test:therapist-notices`）。お知らせのボタンはカレンダーをその期間の月で開く（自分が出している日は提出できない。`submit_therapist_shifts` は同じ日の自分のシフトを置き換えるため）
 - 固定の切り替え・消す（`deleted_at`）は管理画面から表を直接更新（RLS は `can_manage_store`）。計算は `src/lib/therapistNotices.ts`（テスト `npm run test:therapist-notices`）
 
 ## セラピストのO2アカウントの自動作成（媒体登録状況の上の「02の登録・連携管理」・セラピスト編集の「O2・X・魂セラピスト」）

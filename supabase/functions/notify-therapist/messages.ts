@@ -219,7 +219,7 @@ export function buildNoticeLineText(input: { title?: string; body?: string; impo
   ].filter((line, i) => i < 2 || line).join("\n") + "\n\nマイページの「お知らせ」で「確認しました」を押してください";
 }
 
-// シフト時間の変更申請の結果（承認・却下）。マイページの「シフト確認」で見られる
+// シフト時間の変更申請の結果（承認・却下）。マイページの「カレンダー」で見られる
 export interface ShiftChangeSnapshot {
   request_id?: string;
   status?: string;
@@ -236,8 +236,8 @@ export function buildShiftChangePush(input: { portalUrl: string; snapshot: Shift
   const separator = input.portalUrl.includes("?") ? "&" : "?";
   return {
     title: text.title,
-    body: `${text.body}\nマイページの「シフト確認」で見られます`,
-    url: `${input.portalUrl}${separator}view=shift${input.snapshot?.shift_date ? `&month=${input.snapshot.shift_date.slice(0, 7)}` : ""}`,
+    body: `${text.body}\nマイページの「カレンダー」で見られます`,
+    url: `${input.portalUrl}${separator}view=calendar${input.snapshot?.shift_date ? `&month=${input.snapshot.shift_date.slice(0, 7)}` : ""}`,
     tag: `shift-change-${input.snapshot?.request_id ?? "latest"}`,
     icon: ICON,
   };
@@ -245,7 +245,7 @@ export function buildShiftChangePush(input: { portalUrl: string; snapshot: Shift
 
 export function buildShiftChangeLineText(snapshot: ShiftChangeSnapshot) {
   const text = shiftChangeResultText(snapshot || {});
-  return `${text.title}\n\n${text.body}\n\nマイページの「シフト確認」で見られます`;
+  return `${text.title}\n\n${text.body}\n\nマイページの「カレンダー」で見られます`;
 }
 
 // 精算の承認（承認した時点の金額。マイページでは最新の内容を出す）
