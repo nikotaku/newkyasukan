@@ -1,5 +1,5 @@
 import { TherapistMasterSheet } from "@/components/therapist/TherapistMasterSheet";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Edit, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { format, startOfMonth, endOfMonth, isSameDay, addDays } from "date-fns";
+import { format, addDays } from "date-fns";
 import { toExtTime } from "@/lib/timeFormat";
 import { getCastBookingUrl, getCustomDomainBaseUrl } from "@/lib/bookingUrl";
 import { ja } from "date-fns/locale";
@@ -27,8 +27,6 @@ import { TherapistPhotoReview, fetchTherapistPhotoReview } from "@/components/th
 import type { PhotoReview } from "@/lib/photoReview";
 import { TherapistNotices, fetchTherapistNotices } from "@/components/therapist/TherapistNotices";
 import type { PortalNotice } from "@/lib/therapistNotices";
-import { TherapistOpenShifts } from "@/components/therapist/TherapistOpenShifts";
-import { nextShiftPeriod, shiftPeriodRange } from "@/lib/shiftOpenSlots";
 import { TherapistSnsAccount } from "@/components/therapist/TherapistSnsAccount";
 import { hasUnseenSnsNotice, useTherapistSnsAccount } from "@/lib/therapistSns";
 import { normalizeKeyType, normalizeRouteSteps, normalizeWifiSecurity, type EntryRouteStep, type RoomKeyType, type WifiSecurity } from "@/lib/roomEntry";
@@ -39,6 +37,8 @@ import { formatShiftBreak } from "@/lib/shiftBreak";
 import { AppUpdateNotice } from "@/components/AppUpdateNotice";
 import { TherapistPromotionSchedule, TherapistPromotionSummary } from "@/components/therapist/TherapistPromotionSchedule";
 import { TherapistAfterEntryManual } from "@/components/therapist/TherapistAfterEntryManual";
+import type { CalendarFocus } from "@/components/therapist/TherapistShiftCalendar";
+import { TherapistCalendarCard } from "@/components/therapist/TherapistCalendarCard";
 import { shrinkImageToDataUrl } from "@/lib/receiptImage";
 
 
@@ -117,7 +117,7 @@ interface EntryPhotoViewer {
   total: number;
 }
 
-type View = "menu" | "settlement" | "transport" | "shift" | "entry" | "customers" | "upcoming" | "promotion" | "sns" | "profile" | "photos" | "photo-review" | "notices" | "open-shifts" | "manual";
+type View = "menu" | "settlement" | "transport" | "entry" | "customers" | "upcoming" | "promotion" | "sns" | "profile" | "photos" | "photo-review" | "notices" | "manual";
 
 interface UpcomingReservation {
   id: string;
@@ -174,6 +174,18 @@ export default function TherapistPortal() {
     const requested = searchParams.get("view");
     return requested === "sns" || requested === "profile" || requested === "photo-review" || requested === "notices" || requested === "promotion" ? requested : "menu";
   });
+  // カレンダー（シフトの確認・提出・時間の変更・空き）を開く月。?view=calendar|shift&month=YYYY-MM（変更の結果の通知）・
+  // ?view=calendar&from=&to=（以前のシフト提出のURL・お知らせ）で開いたときは、その月へ動いてカレンダーまで下げる
+  const [calendarFocus, setCalendarFocus] = useState<CalendarFocus | null>(() => {
+    const requested = searchParams.get("view");
+    if (requested !== "calendar" && requested !== "shift" && requested !== "open-shifts") return null;
+    const from = searchParams.get("from") ?? "";
+    const to = searchParams.get("to") ?? "";
+    const period = /^\d{4}-\d{2}-\d{2}$/.test(from) && /^\d{4}-\d{2}-\d{2}$/.test(to) && from <= to ? { start: from, end: to } : null;
+    const month = /^\d{4}-\d{2}$/.test(searchParams.get("month") ?? "") ? searchParams.get("month")! : period?.start.slice(0, 7) ?? format(new Date(), "yyyy-MM");
+    return { month, period, nonce: Date.now() };
+  });
+  const calendarRef = useRef<HTMLDivElement | null>(null);
   // お店が用意した X・O2 のアカウント（スマホ通知の「SNSアカウントの準備ができました」から ?view=sns で開く）
   const snsAccount = useTherapistSnsAccount(token);
   const { reload: reloadSnsAccount } = snsAccount;
@@ -191,12 +203,11 @@ export default function TherapistPortal() {
   // お店からのお知らせ（掲示板）。まだ確認していないものはメニューの上に出す
   const [notices, setNotices] = useState<PortalNotice[]>([]);
   const unreadNotices = notices.filter((notice) => !notice.read_at);
-  // 空きシフトを見る期間（お知らせのボタン・メニューから）
-  const [openShiftPeriod, setOpenShiftPeriod] = useState(() => {
-    const next = nextShiftPeriod(format(new Date(), "yyyy-MM-dd"));
-    return shiftPeriodRange(next.month, next.half);
-  });
-  const openShifts = (start: string, end: string) => { setOpenShiftPeriod({ start, end }); setView("open-shifts"); };
+  // お知らせの「◯月後期の空きを見て提出」：その期間の月でカレンダーを開く
+  const openShifts = (start: string, end: string) => {
+    setCalendarFocus({ month: start.slice(0, 7), period: { start, end }, nonce: Date.now() });
+    setView("menu");
+  };
   const [showBackRates, setShowBackRates] = useState(false);
   const [guideSite, setGuideSite] = useState<"o2" | "esutama" | null>(null);
 
@@ -209,7 +220,6 @@ export default function TherapistPortal() {
   const [menuTodayLoading, setMenuTodayLoading] = useState(true);
   // 今日以降の全予約（シフトの日付タップで内訳表示）
   const [menuAllUpcoming, setMenuAllUpcoming] = useState<UpcomingReservation[]>([]);
-  const [expandedShiftDate, setExpandedShiftDate] = useState<string | null>(null);
   const [salesDialog, setSalesDialog] = useState<{
     mode: "edit" | "confirm";
     reservationId: string | null;
@@ -221,14 +231,13 @@ export default function TherapistPortal() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
 
-  // Shifts
-  const [shiftRows, setShiftRows] = useState<ShiftRow[]>([]);
-  const [shiftsLoading, setShiftsLoading] = useState(false);
-
-  // Menu top: current month shifts (always loaded)
+  // 今月の自分のシフト（「本日の出勤」のルーム表示に使う。カレンダーは自分で読む）
   const [menuShiftRows, setMenuShiftRows] = useState<ShiftRow[]>([]);
-  const [menuShiftLoading, setMenuShiftLoading] = useState(false);
-  const [shiftExpanded, setShiftExpanded] = useState(false);
+  const loadMenuShifts = useCallback(async () => {
+    if (!token) return;
+    const { data } = await supabase.rpc("get_therapist_shifts", { p_token: token, p_year: now.getFullYear(), p_month: now.getMonth() + 1 });
+    setMenuShiftRows(await withShiftBreaks(token, now.getFullYear(), now.getMonth() + 1, (data || []) as ShiftRow[]));
+  }, [token]);
 
   // Rooms
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -357,18 +366,16 @@ export default function TherapistPortal() {
       setBookingBaseUrl(resolvedBookingBaseUrl);
       setCast(castRow);
       setLoading(false);
-      // Load current month shifts for menu top display
-      setMenuShiftLoading(true);
-      supabase.rpc("get_therapist_shifts", {
-        p_token: token,
-        p_year: now.getFullYear(),
-        p_month: now.getMonth() + 1,
-      }).then(async ({ data }) => {
-        setMenuShiftRows(await withShiftBreaks(token, now.getFullYear(), now.getMonth() + 1, (data || []) as ShiftRow[]));
-        setMenuShiftLoading(false);
-      });
+      void loadMenuShifts();
     });
-  }, [token, navigate]);
+  }, [token, navigate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // お知らせ・通知からカレンダーを開いたら、カレンダーまで下げる
+  useEffect(() => {
+    if (!calendarFocus || view !== "menu" || loading) return;
+    const timer = window.setTimeout(() => calendarRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+    return () => window.clearTimeout(timer);
+  }, [calendarFocus?.nonce, view, loading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (cast?.id && castStoreId) loadMenuReservations();
@@ -391,7 +398,6 @@ export default function TherapistPortal() {
   useEffect(() => {
     if (view === "settlement" && cast) fetchSettlements();
     if (view === "transport" && cast) fetchExpenses();
-    if (view === "shift" && cast) fetchShifts();
     if (view === "customers" && cast && therapistCustomers.length === 0) fetchCustomers();
     if (view === "upcoming" && cast) fetchUpcoming();
   }, [view, year, month, cast, businessDate, dayStart]);
@@ -410,32 +416,6 @@ export default function TherapistPortal() {
         })));
       });
   }, [token]);
-
-  // シフトのステータス変更をリアルタイム反映
-  useEffect(() => {
-    if (view !== "shift" || !cast) return;
-    const channel = supabase
-      .channel(`therapist-shifts-${cast.id}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "shifts", filter: `cast_id=eq.${cast.id}` },
-        () => fetchShifts()
-      )
-      .subscribe();
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [view, cast, year, month]);
-
-  const fetchShifts = async () => {
-    setShiftsLoading(true);
-    const { data, error } = await supabase.rpc("get_therapist_shifts", {
-      p_token: token, p_year: year, p_month: month,
-    });
-    if (error) toast.error("シフトの取得に失敗しました");
-    else setShiftRows(await withShiftBreaks(token, year, month, (data || []) as ShiftRow[]));
-    setShiftsLoading(false);
-  };
 
   const fetchUpcoming = async () => {
     setUpcomingLoading(true);
@@ -589,14 +569,6 @@ export default function TherapistPortal() {
   const expenseStatusColor: Record<string, string> = {
     pending: "text-amber-600", approved: "text-green-600", rejected: "text-rose-600",
   };
-  const shiftStatusLabel: Record<string, string> = {
-    pending: "承認待ち", approved: "確定", rejected: "却下",
-  };
-  const shiftStatusBadge: Record<string, string> = {
-    pending: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
-    approved: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300",
-    rejected: "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300",
-  };
 
   const copyEntryValue = async (value: string, label: string) => {
     try {
@@ -613,9 +585,6 @@ export default function TherapistPortal() {
   };
 
   const menuItems = [
-    { title: "シフト提出", description: "希望シフトをカレンダーから提出", icon: CalendarPlus, action: () => navigate(`/therapist/${token}/shift`) },
-    { title: "空きシフト", description: "ルームごとの空いている日・時間を見る", icon: Calendar, action: () => setView("open-shifts") },
-    { title: "シフト確認", description: "確定したシフトと出勤ルームを確認", icon: Calendar, action: () => setView("shift") },
     { title: "2媒体投稿", description: "O2・魂セラピストへ同時投稿", icon: Edit, action: () => navigate(`/therapist/${token}/posts`) },
     { title: "バック表", description: "コース別・オプション別のバック率を確認", icon: Receipt, action: () => setShowBackRates(true) },
     { title: "顧客カルテ", description: "担当したお客様の好み・来店履歴を確認", icon: Users, action: () => setView("customers") },
@@ -653,7 +622,7 @@ export default function TherapistPortal() {
           <div className="min-w-0">
             <p className="font-bold text-base leading-tight truncate">{cast.name}様</p>
             <p className="text-xs text-muted-foreground">
-              {view === "menu" ? "セラピストポータル" : view === "settlement" ? "精算・売上確認" : view === "shift" ? "シフト確認" : view === "entry" ? "入室方法" : view === "customers" ? "顧客カルテ" : view === "upcoming" ? "事前予約" : view === "promotion" ? "投稿宣伝スケジュール" : view === "sns" ? "SNSアカウント" : view === "profile" ? "プロフィール入力" : view === "photos" ? "画像アップロード" : view === "photo-review" ? "写真の確認" : view === "notices" ? "お知らせ" : view === "open-shifts" ? "空きシフト" : view === "manual" ? "入室後のマニュアル" : "交通費申請"}
+              {view === "menu" ? "セラピストポータル" : view === "settlement" ? "精算・売上確認" : view === "entry" ? "入室方法" : view === "customers" ? "顧客カルテ" : view === "upcoming" ? "事前予約" : view === "promotion" ? "投稿宣伝スケジュール" : view === "sns" ? "SNSアカウント" : view === "profile" ? "プロフィール入力" : view === "photos" ? "画像アップロード" : view === "photo-review" ? "写真の確認" : view === "notices" ? "お知らせ" : view === "manual" ? "入室後のマニュアル" : "交通費申請"}
             </p>
           </div>
         </div>
@@ -825,123 +794,19 @@ export default function TherapistPortal() {
           {/* その月の本数（施術済み・予定。月を切り替えられる） */}
           {token && <TherapistMonthlyCount token={token} />}
 
-          {/* Current month shift widget */}
-          <div className="rounded-xl border bg-card overflow-hidden">
-            <button
-              className="w-full px-4 py-3 flex items-center justify-between bg-muted/30"
-              onClick={() => setShiftExpanded(v => !v)}
-            >
-              <div className="flex items-center gap-2">
-                <Calendar size={15} className="text-primary" />
-                <span className="font-semibold text-sm">
-                  {format(now, "M月", { locale: ja })}のシフト
-                </span>
-                {!menuShiftLoading && (
-                  <span className="text-xs text-muted-foreground">
-                    （{menuShiftRows.filter(s => s.approval_status !== "rejected").length}件確定）
-                  </span>
-                )}
-              </div>
-              {shiftExpanded ? <ChevronUp size={15} className="text-muted-foreground" /> : <ChevronDown size={15} className="text-muted-foreground" />}
-            </button>
-
-            {/* Always show upcoming shifts (next 5 days preview); expand for full list */}
-            {menuShiftLoading ? (
-              <div className="py-4 text-center"><Loader2 size={16} className="animate-spin text-primary mx-auto" /></div>
-            ) : menuShiftRows.length === 0 ? (
-              <p className="text-center text-muted-foreground text-xs py-4">{format(now, "M月", { locale: ja })}のシフトはまだありません</p>
-            ) : (
-              <div className="divide-y">
-                {(shiftExpanded ? menuShiftRows : menuShiftRows.filter(s => s.approval_status !== "rejected").slice(0, 5)).map((s) => {
-                  const isToday = isSameDay(new Date(s.shift_date), now);
-                  const dateStr = format(new Date(s.shift_date), "yyyy-MM-dd");
-                  const isOpen = expandedShiftDate === dateStr;
-                  // その営業日の予約（深夜またぎ：翌日の06時前を含む）
-                  const nextStr = format(addDays(new Date(s.shift_date), 1), "yyyy-MM-dd");
-                  const dayResv = menuAllUpcoming
-                    .filter((r) =>
-                      (r.reservation_date === dateStr && r.start_time >= "06:00") ||
-                      (r.reservation_date === nextStr && r.start_time < "06:00"))
-                    .sort((a, b) => {
-                      const ext = (r: UpcomingReservation) => {
-                        const [h, m] = r.start_time.split(":").map(Number);
-                        return (h < 6 ? h + 24 : h) * 60 + m;
-                      };
-                      return ext(a) - ext(b);
-                    });
-                  return (
-                    <div key={s.id}>
-                      <button
-                        className={`w-full text-left px-4 py-2.5 flex items-center gap-3 transition-colors ${isToday ? "bg-primary/5" : ""} ${isOpen ? "bg-muted/40" : "hover:bg-muted/20"}`}
-                        onClick={() => setExpandedShiftDate(isOpen ? null : dateStr)}
-                      >
-                        <div className="text-xs whitespace-nowrap w-14">
-                          <p className={`font-bold ${isToday ? "text-primary" : "text-foreground"}`}>
-                            {format(new Date(s.shift_date), "M/d", { locale: ja })}
-                            {isToday && <span className="ml-1 text-[10px]">今日</span>}
-                          </p>
-                          <p className="text-muted-foreground">{format(new Date(s.shift_date), "(E)", { locale: ja })}</p>
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className={`text-sm ${s.approval_status === "rejected" ? "line-through text-muted-foreground" : "font-medium"}`}>
-                            {s.start_time.slice(0, 5)}〜 {s.end_time.slice(0, 5)}
-                            {formatShiftBreak(s) && <span className="ml-1.5 text-xs text-amber-700">☕ {formatShiftBreak(s)}</span>}
-                          </p>
-                          <p className="text-xs">
-                            {s.room && s.approval_status === "approved" && <span className="text-primary">{s.room}</span>}
-                            {dayResv.length > 0 && (
-                              <span className="text-muted-foreground">{s.room && s.approval_status === "approved" ? " ・ " : ""}予約{dayResv.length}件</span>
-                            )}
-                          </p>
-                        </div>
-                        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full shrink-0 ${shiftStatusBadge[s.approval_status] ?? "bg-muted text-muted-foreground"}`}>
-                          {shiftStatusLabel[s.approval_status] ?? s.approval_status}
-                        </span>
-                        <ChevronDown size={14} className={`text-muted-foreground shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`} />
-                      </button>
-                      {isOpen && (
-                        <div className="px-4 pb-3 pt-1 bg-muted/20">
-                          {dayResv.length === 0 ? (
-                            <p className="text-xs text-muted-foreground py-2 text-center">この日の予約はまだありません</p>
-                          ) : (
-                            <div className="space-y-1.5">
-                              {dayResv.map((r) => (
-                                <div key={r.id} className="rounded-lg bg-card border px-3 py-2 flex gap-2">
-                                  <span className="text-sm font-bold text-primary tabular-nums shrink-0">{toExtTime(r.start_time)}〜</span>
-                                  <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-medium truncate">
-                                      {r.customer_name} 様
-                                      <span className="ml-1.5 text-xs font-normal text-muted-foreground">{r.duration}分</span>
-                                    </p>
-                                    <p className="text-xs text-muted-foreground truncate">
-                                      {r.course_name}
-                                      {r.nomination_type ? ` ・ ${r.nomination_type}` : ""}
-                                      {r.room ? ` ・ ${r.room}` : ""}
-                                    </p>
-                                    {r.options && r.options.length > 0 && (
-                                      <p className="text-xs text-muted-foreground truncate">➕ {r.options.join("、")}</p>
-                                    )}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-                {!shiftExpanded && menuShiftRows.filter(s => s.approval_status !== "rejected").length > 5 && (
-                  <button
-                    className="w-full py-2 text-xs text-primary text-center hover:bg-muted/30 transition-colors"
-                    onClick={() => setShiftExpanded(true)}
-                  >
-                    残り{menuShiftRows.filter(s => s.approval_status !== "rejected").length - 5}件をすべて表示
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          {/* カレンダー：タブで「シフト」（出勤の提出・時間の変更・空き）と「宣伝スケジュール」（本人の投稿の予定・投稿報告）を切り替える */}
+          {token && (
+            <div ref={calendarRef} className="scroll-mt-20">
+              <TherapistCalendarCard
+                token={token}
+                castId={cast.id}
+                focus={calendarFocus}
+                reservations={menuAllUpcoming}
+                onShiftsChanged={() => void loadMenuShifts()}
+                onOpenPromotion={() => setView("promotion")}
+              />
+            </div>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2">
             {menuItems.map((item) => {
@@ -1008,64 +873,6 @@ export default function TherapistPortal() {
 
         {/* ── PROMOTION SCHEDULE ── */}
         {view === "promotion" && token && <TherapistPromotionSchedule token={token} />}
-
-        {/* ── SHIFT ── */}
-        {view === "shift" && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <button onClick={prevMonth} className="text-muted-foreground hover:text-foreground p-1">
-                <ChevronLeft size={20} />
-              </button>
-              <span className="font-bold text-base">{monthLabel}</span>
-              <button onClick={nextMonth} className="text-muted-foreground hover:text-foreground p-1">
-                <ChevronLeft size={20} className="rotate-180" />
-              </button>
-            </div>
-
-            {shiftsLoading ? (
-              <div className="text-center py-10"><Loader2 className="h-6 w-6 animate-spin text-primary mx-auto" /></div>
-            ) : shiftRows.length === 0 ? (
-              <div className="text-center py-12 text-muted-foreground text-sm">{monthLabel}のシフトはありません</div>
-            ) : (
-              <div className="rounded-xl border overflow-hidden divide-y">
-                {shiftRows.map((s) => (
-                  <div key={s.id} className="px-3 py-3 flex items-center gap-3">
-                    <div className="text-xs text-muted-foreground whitespace-nowrap w-16">
-                      <p className="font-semibold text-foreground">
-                        {format(new Date(s.shift_date), "M/d", { locale: ja })}
-                      </p>
-                      <p>{format(new Date(s.shift_date), "(E)", { locale: ja })}</p>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className={`text-sm font-medium ${s.approval_status === "rejected" ? "line-through text-muted-foreground" : ""}`}>
-                          {s.start_time.slice(0, 5)} - {s.end_time.slice(0, 5)}
-                          {formatShiftBreak(s) && <span className="ml-1.5 text-xs text-amber-700">☕ {formatShiftBreak(s)}</span>}
-                        </p>
-                        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${shiftStatusBadge[s.approval_status] ?? "bg-muted text-muted-foreground"}`}>
-                          {shiftStatusLabel[s.approval_status] ?? s.approval_status}
-                        </span>
-                      </div>
-                      {s.room && s.approval_status === "approved" && (
-                        <p className="text-xs text-primary font-medium mt-0.5">
-                          ルーム：{s.room}
-                        </p>
-                      )}
-                      {s.notes && (
-                        <p className="text-xs text-muted-foreground truncate mt-0.5">{s.notes}</p>
-                      )}
-                      {s.approval_comment && (
-                        <p className={`text-xs mt-0.5 ${s.approval_status === 'rejected' ? 'text-rose-600' : 'text-muted-foreground'}`}>
-                          💬 {s.approval_comment}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
 
         {/* ── UPCOMING RESERVATIONS（事前予約） ── */}
         {view === "upcoming" && (
@@ -1338,10 +1145,6 @@ export default function TherapistPortal() {
         {view === "photos" && token && <TherapistPhotoUpload token={token} />}
         {view === "photo-review" && token && <TherapistPhotoReview token={token} />}
         {view === "notices" && token && <TherapistNotices token={token} notices={notices} onChange={setNotices} onOpenShifts={openShifts} />}
-        {view === "open-shifts" && token && (
-          <TherapistOpenShifts token={token} start={openShiftPeriod.start} end={openShiftPeriod.end}
-            onChangePeriod={(start, end) => setOpenShiftPeriod({ start, end })} />
-        )}
 
         {view === "customers" && (
           <div className="space-y-3">

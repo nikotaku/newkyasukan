@@ -25,6 +25,7 @@ import { ENKA_ROOMS, ROOM_ADDRESS_HINT, canonicalRoomName } from "@/lib/storeRoo
 import { breakValue, formatShiftBreak, validateShiftBreak } from "@/lib/shiftBreak";
 import { ShiftBreakFields } from "@/components/shift/ShiftBreakFields";
 import { castAdminLabel } from "@/lib/castProfileCompletion";
+import { ShiftChangeRequestsPanel } from "@/components/shift/ShiftChangeRequestsPanel";
 
 interface Shift {
   id: string;
@@ -618,6 +619,11 @@ export default function MonthlyShift() {
             )}
           </div>
         </div>
+
+        {/* ===== セラピストからのシフト時間の変更申請（マイページ） ===== */}
+        {(viewMode === "calendar" || viewMode === "dummy") && isAdmin && (
+          <ShiftChangeRequestsPanel storeId={storeId} onChanged={fetchMonthlyShifts} />
+        )}
 
         {/* ===== 承認待ちのシフト申請 ===== */}
         {(viewMode === "calendar" || viewMode === "dummy") && pendingShifts.length > 0 && (

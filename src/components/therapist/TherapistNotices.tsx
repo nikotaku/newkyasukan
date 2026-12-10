@@ -1,7 +1,6 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { format } from "date-fns";
-import { CalendarPlus, CalendarSearch, Check, Loader2, Megaphone, Pin } from "lucide-react";
+import { CalendarPlus, Check, Loader2, Megaphone, Pin } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -26,10 +25,9 @@ export function TherapistNotices({
   token: string;
   notices: PortalNotice[];
   onChange: (notices: PortalNotice[]) => void;
-  /** シフトのお知らせの「◯◯の空きシフトを確認」 */
+  /** シフトのお知らせの「カレンダーで◯◯の空きを見て提出する」（その期間の月でカレンダーを開く） */
   onOpenShifts: (start: string, end: string) => void;
 }) {
-  const navigate = useNavigate();
   const [saving, setSaving] = useState<string | null>(null);
 
   const markRead = async (notice: PortalNotice) => {
@@ -64,15 +62,10 @@ export function TherapistNotices({
               <p className="font-bold">{notice.title}</p>
               {notice.body && <p className="whitespace-pre-wrap text-sm leading-relaxed">{notice.body}</p>}
               {notice.kind && notice.kind !== "general" && notice.period_start && notice.period_end && (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Button type="button" variant="outline" onClick={() => onOpenShifts(notice.period_start!, notice.period_end!)}>
-                    <CalendarSearch size={16} className="mr-1" />{shiftPeriodLabel(notice.period_start, notice.period_end)}の空きシフトを確認
-                  </Button>
-                  <Button type="button" variant="outline"
-                    onClick={() => navigate(`/therapist/${token}/shift?from=${notice.period_start}&to=${notice.period_end}`)}>
-                    <CalendarPlus size={16} className="mr-1" />{notice.kind === "shift_confirmed" ? "追加提出する" : "シフトを提出する"}
-                  </Button>
-                </div>
+                <Button type="button" variant="outline" className="w-full" onClick={() => onOpenShifts(notice.period_start!, notice.period_end!)}>
+                  <CalendarPlus size={16} className="mr-1" />
+                  カレンダーで{shiftPeriodLabel(notice.period_start, notice.period_end)}の{notice.kind === "shift_confirmed" ? "シフト・空きを見る" : "空きを見て提出する"}
+                </Button>
               )}
               {notice.read_at ? (
                 <p className="flex items-center gap-1 text-xs text-emerald-700">

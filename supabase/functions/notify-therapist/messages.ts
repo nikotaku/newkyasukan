@@ -10,8 +10,9 @@ import {
   reservationDetailLines,
   type ReservationLineContext,
 } from "../notify-line-therapist/reservationLineNotification.ts";
+import { shiftChangeResultText } from "../../../src/lib/shiftChangeRequest.ts";
 
-export type TherapistNotificationKind = "new" | "changed" | "cancelled" | "sns_ready" | "settlement" | "photo_review" | "notice";
+export type TherapistNotificationKind = "new" | "changed" | "cancelled" | "sns_ready" | "settlement" | "photo_review" | "notice" | "shift_change";
 
 export interface TherapistPushMessage {
   title: string;
@@ -216,6 +217,35 @@ export function buildNoticeLineText(input: { title?: string; body?: string; impo
     input.title ? `【${input.title}】` : "",
     input.body ?? "",
   ].filter((line, i) => i < 2 || line).join("\n") + "\n\nマイページの「お知らせ」で「確認しました」を押してください";
+}
+
+// シフト時間の変更申請の結果（承認・却下）。マイページの「カレンダー」で見られる
+export interface ShiftChangeSnapshot {
+  request_id?: string;
+  status?: string;
+  shift_date?: string;
+  current_start?: string;
+  current_end?: string;
+  requested_start?: string;
+  requested_end?: string;
+  comment?: string | null;
+}
+
+export function buildShiftChangePush(input: { portalUrl: string; snapshot: ShiftChangeSnapshot }): TherapistPushMessage {
+  const text = shiftChangeResultText(input.snapshot || {});
+  const separator = input.portalUrl.includes("?") ? "&" : "?";
+  return {
+    title: text.title,
+    body: `${text.body}\nマイページの「カレンダー」で見られます`,
+    url: `${input.portalUrl}${separator}view=calendar${input.snapshot?.shift_date ? `&month=${input.snapshot.shift_date.slice(0, 7)}` : ""}`,
+    tag: `shift-change-${input.snapshot?.request_id ?? "latest"}`,
+    icon: ICON,
+  };
+}
+
+export function buildShiftChangeLineText(snapshot: ShiftChangeSnapshot) {
+  const text = shiftChangeResultText(snapshot || {});
+  return `${text.title}\n\n${text.body}\n\nマイページの「カレンダー」で見られます`;
 }
 
 // 精算の承認（承認した時点の金額。マイページでは最新の内容を出す）

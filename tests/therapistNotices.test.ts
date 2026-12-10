@@ -32,6 +32,6 @@ test("まだ確認していない数・掲載期限", () => {
 
 test("シフトのお知らせの文面", () => {
   assert.equal(shiftNoticeText("shift_confirmed", "11月前期").title, "11月前期シフトが確定しました📢");
-  assert.match(shiftNoticeText("shift_confirmed", "11月前期").body, /^マイページ→シフト確認からご確認ください。/);
+  assert.match(shiftNoticeText("shift_confirmed", "11月前期").body, /^マイページ→カレンダーからご確認ください。/);
   assert.equal(shiftNoticeText("shift_request", "11月後期").title, "11月後期シフトの提出をお願いします");
 });

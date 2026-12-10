@@ -40,7 +40,7 @@ import Pricing from "./pages/PricingManagement";
 import Auth from "./pages/Auth";
 import NotFound from "./pages/NotFound";
 import TherapistPortal from "./pages/TherapistPortal";
-import TherapistShiftSubmission from "./pages/TherapistShiftSubmission";
+import TherapistShiftRedirect from "./pages/TherapistShiftRedirect";
 import PublicSchedule from "./pages/public/Schedule";
 import PublicToday from "./pages/public/Today";
 import LiffBooking from "./pages/public/LiffBooking";
@@ -273,7 +273,7 @@ const App = () => {
           
           {/* Therapist Portal - Token-based access */}
           <Route path="/therapist/:token" element={<TherapistPortal />} />
-          <Route path="/therapist/:token/shift" element={<TherapistShiftSubmission />} />
+          <Route path="/therapist/:token/shift" element={<TherapistShiftRedirect />} />
           <Route path="/therapist/:token/checkout" element={<TherapistCheckout />} />
           <Route path="/therapist/:token/cleaning-report" element={<TherapistCleaningReport />} />
           <Route path="/therapist/:token/posts" element={<TherapistPostPage />} />

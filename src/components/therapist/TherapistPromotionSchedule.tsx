@@ -14,6 +14,7 @@ import {
   completeTherapistPromotionTask,
   useTherapistPromotion,
   useTherapistPromotionAssets,
+  type TherapistPromotionAsset,
 } from "@/hooks/useTherapistPromotion";
 import {
   groupPromotionPostings,
@@ -58,18 +59,9 @@ export function TherapistPromotionSummary({
   );
 }
 
-export function TherapistPromotionSchedule({ token }: { token: string }) {
-  const {
-    data: allPlans = [],
-    isPending,
-    error,
-    refetch,
-    isFetching,
-  } = useTherapistPromotion(token);
-  const plans = therapistOnlyPromotionPlans(allPlans);
+/** 本人の投稿の「投稿しました」の報告（マイページの投稿宣伝スケジュールとカレンダーの宣伝スケジュールで共通） */
+export function useReportPromotionTask(token: string) {
   const queryClient = useQueryClient();
-  // お店が登録した素材（準備物と本人の投稿タスクの分）
-  const { data: assets = [] } = useTherapistPromotionAssets(token);
   const busyIds = useRef(new Set<string>());
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
 
@@ -108,19 +100,40 @@ export function TherapistPromotionSchedule({ token }: { token: string }) {
     }
   };
 
-  const taskRow = (task: TherapistPromotionTask) => (
-    <div key={task.id}>
+  return { report, savingIds };
+}
+
+/** 本人の投稿1件（チェックで「投稿しました」をお店に報告）と、お店が付けた素材 */
+export function PromotionTaskRow({
+  token,
+  task,
+  assets,
+  saving,
+  onReport,
+  caption,
+}: {
+  token: string;
+  task: TherapistPromotionTask;
+  assets: TherapistPromotionAsset[];
+  saving: boolean;
+  onReport: (task: TherapistPromotionTask, completed: boolean) => void;
+  /** 上に小さく出す見出し（カレンダーでは企画名・時間帯） */
+  caption?: string;
+}) {
+  return (
+    <div>
     <label
-      className={`flex min-h-16 cursor-pointer items-start gap-3 rounded-lg border p-3 ${task.isCompleted ? "border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20" : "bg-background"} ${savingIds.has(task.id) ? "cursor-wait opacity-70" : ""}`}
+      className={`flex min-h-16 cursor-pointer items-start gap-3 rounded-lg border p-3 ${task.isCompleted ? "border-emerald-200 bg-emerald-50/50 dark:bg-emerald-950/20" : "bg-background"} ${saving ? "cursor-wait opacity-70" : ""}`}
     >
       <input
         type="checkbox"
         className="mt-1 h-5 w-5 shrink-0 accent-primary"
         checked={task.isCompleted}
-        disabled={savingIds.has(task.id)}
-        onChange={(event) => void report(task, event.target.checked)}
+        disabled={saving}
+        onChange={(event) => onReport(task, event.target.checked)}
       />
       <span className="min-w-0 flex-1">
+        {caption && <span className="mb-0.5 block truncate text-[11px] text-muted-foreground">{caption}</span>}
         <span className="block break-words text-sm font-medium">
           {task.label}
         </span>
@@ -136,15 +149,33 @@ export function TherapistPromotionSchedule({ token }: { token: string }) {
           </span>
         )}
       </span>
-      {savingIds.has(task.id) && (
+      {saving && (
         <Loader2 size={16} className="mt-1 shrink-0 animate-spin" />
       )}
-      {task.isCompleted && !savingIds.has(task.id) && (
+      {task.isCompleted && !saving && (
         <CheckCircle2 size={16} className="mt-1 shrink-0 text-emerald-600" />
       )}
     </label>
     <TherapistPromotionMaterials token={token} assets={assets.filter((asset) => asset.task_id === task.id)} />
     </div>
+  );
+}
+
+export function TherapistPromotionSchedule({ token }: { token: string }) {
+  const {
+    data: allPlans = [],
+    isPending,
+    error,
+    refetch,
+    isFetching,
+  } = useTherapistPromotion(token);
+  const plans = therapistOnlyPromotionPlans(allPlans);
+  // お店が登録した素材（準備物と本人の投稿タスクの分）
+  const { data: assets = [] } = useTherapistPromotionAssets(token);
+  const { report, savingIds } = useReportPromotionTask(token);
+
+  const taskRow = (task: TherapistPromotionTask) => (
+    <PromotionTaskRow key={task.id} token={token} task={task} assets={assets} saving={savingIds.has(task.id)} onReport={(t, c) => void report(t, c)} />
   );
 
   return (
