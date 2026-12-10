@@ -136,3 +136,42 @@ export function promotionPostingProgress(plans: TherapistPromotionPlan[]) {
     completed: postings.filter((task) => task.isCompleted).length,
   };
 }
+
+export interface DatedPromotionTask {
+  task: TherapistPromotionTask;
+  planId: string;
+  planTitle: string;
+}
+
+/** 本人の投稿を投稿日ごとに（マイページのカレンダーの「宣伝スケジュール」。日付の決まっていないものは "" に入れる） */
+export function promotionTasksByDate(plans: TherapistPromotionPlan[]): Map<string, DatedPromotionTask[]> {
+  const byDate = new Map<string, DatedPromotionTask[]>();
+  for (const plan of therapistOnlyPromotionPlans(plans)) {
+    for (const task of plan.tasks) {
+      const key = task.scheduledOn ?? "";
+      const list = byDate.get(key) ?? [];
+      list.push({ task, planId: plan.id, planTitle: plan.title });
+      byDate.set(key, list);
+    }
+  }
+  for (const list of byDate.values()) {
+    list.sort((a, b) => a.planTitle.localeCompare(b.planTitle) || a.task.sortOrder - b.task.sortOrder);
+  }
+  return byDate;
+}
+
+export type PromotionDayState = "done" | "upcoming" | "overdue";
+
+/** その日の投稿：全部報告した＝done、今日より前で報告していないものがある＝overdue、それ以外＝upcoming */
+export function promotionDayState(date: string, tasks: TherapistPromotionTask[], today: string): PromotionDayState | null {
+  if (!tasks.length) return null;
+  if (tasks.every((task) => task.isCompleted)) return "done";
+  return date < today ? "overdue" : "upcoming";
+}
+
+/** 今日までの投稿で、まだ「投稿しました」を報告していない数（タブの数字） */
+export function duePromotionCount(plans: TherapistPromotionPlan[], today: string): number {
+  return therapistOnlyPromotionPlans(plans)
+    .flatMap((plan) => plan.tasks)
+    .filter((task) => !task.isCompleted && task.scheduledOn != null && task.scheduledOn <= today).length;
+}

@@ -37,7 +37,8 @@ import { formatShiftBreak } from "@/lib/shiftBreak";
 import { AppUpdateNotice } from "@/components/AppUpdateNotice";
 import { TherapistPromotionSchedule, TherapistPromotionSummary } from "@/components/therapist/TherapistPromotionSchedule";
 import { TherapistAfterEntryManual } from "@/components/therapist/TherapistAfterEntryManual";
-import { TherapistShiftCalendar, type CalendarFocus } from "@/components/therapist/TherapistShiftCalendar";
+import type { CalendarFocus } from "@/components/therapist/TherapistShiftCalendar";
+import { TherapistCalendarCard } from "@/components/therapist/TherapistCalendarCard";
 import { shrinkImageToDataUrl } from "@/lib/receiptImage";
 
 
@@ -795,15 +796,16 @@ export default function TherapistPortal() {
           {/* その月の本数（施術済み・予定。月を切り替えられる） */}
           {token && <TherapistMonthlyCount token={token} />}
 
-          {/* カレンダー：自分のシフト・空き・時間の変更申請。日付をタップして 提出・時間の変更 をする */}
+          {/* カレンダー：タブで「シフト」（出勤の提出・時間の変更・空き）と「宣伝スケジュール」（本人の投稿の予定・投稿報告）を切り替える */}
           {token && (
             <div ref={calendarRef} className="scroll-mt-20">
-              <TherapistShiftCalendar
+              <TherapistCalendarCard
                 token={token}
                 castId={cast.id}
                 focus={calendarFocus}
                 reservations={menuAllUpcoming}
                 onShiftsChanged={() => void loadMenuShifts()}
+                onOpenPromotion={() => setView("promotion")}
               />
             </div>
           )}

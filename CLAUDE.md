@@ -174,6 +174,8 @@
 - 日付をタップすると下にその日の シフト（ルーム・休憩・コメント）・予約（営業日。朝6時より前は前日の24時台）・ルームごとの空き が出て、そこから **「この日に出勤を提出する」**（`submit_therapist_shifts`。今日（朝6時切り替え）以降で、却下以外の自分の出勤が無い日だけ。この RPC は同じ日の自分のシフトを置き換えるため）か **「時間を変更する（延長・短縮）」**（下の変更申請）。どちらも開いたままカレンダーのほかの日をタップすると何日でも足せる（もう一度タップで外す。対象にならない日は薄くなる）。日ごとに時間を選べて「まとめて：始まり／終わりをそろえる」、お店へのひとこと200文字（提出のときはシフトの notes に入る）。最初の時間はその日の空きの最初の枠（無ければ 12:00〜24:00）
 - 以前のURL：`/therapist/:token/shift?from=&to=` は `TherapistShiftRedirect` で `/therapist/:token?view=calendar&from=&to=` へ。`?view=calendar|shift|open-shifts`（`&month=` か `&from=&to=`）で開くとその月へ動いてカレンダーまで下げ、期間の日は点線で囲む。お知らせ（シフト提出のお願い・シフト確定）のボタンは「カレンダーで◯月後期の空きを見て提出する」の1つ
 - 「本日の出勤」（ルーム）のカードは今まで通り今月のシフトから出す（カレンダーで出し直すと読み直す）
+- **タブで「シフト」と「宣伝スケジュール」を切り替える**（2026-12-10〜、`src/components/therapist/TherapistCalendarCard.tsx`）。タブは両方とも開いたままで、切り替えても入力中の内容は消えない。最後に見たタブはその端末の localStorage `therapist-calendar-tab` に覚え、シフトの通知・お知らせから開いたときはシフトのタブ。宣伝スケジュールのタブの赤い数字は今日（朝6時切り替え）までの投稿でまだ「投稿しました」を報告していない数
+- **宣伝スケジュールのタブ**（`src/components/therapist/TherapistPromotionCalendar.tsx`）：本人の X・O2 投稿・O2ストーリー（`get_therapist_promotion_schedule`、`therapistOnlyPromotionPlans` と同じ分け方）を投稿日のマスに出す（投稿N＝これから・未N＝過ぎた日でまだ報告していない・✓N＝全部報告した）。日付をタップするとその日の投稿（企画名・時間帯つき）にチェックで「投稿しました」を報告（`useReportPromotionTask`・`PromotionTaskRow` を投稿宣伝スケジュールの画面と共通、同じ RPC・同じ管理画面への通知）。日付の決まっていない投稿は下にまとめる。企画の宣伝先・お店が用意した素材は「企画ごとにくわしく見る」（`?view=promotion`）。計算は `src/lib/therapistPromotion.ts` の `promotionTasksByDate` / `promotionDayState` / `duePromotionCount`（テスト `npm run test:therapist-promotion`）
 
 ## シフト時間の変更申請（マイページ → 月間シフト、2026-12-10〜）
 

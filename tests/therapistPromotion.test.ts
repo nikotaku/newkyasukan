@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
+  duePromotionCount,
   groupPromotionPostings,
+  promotionDayState,
+  promotionTasksByDate,
   promotionDate,
   promotionPlanUrl,
   promotionPostingProgress,
@@ -120,7 +123,8 @@ test("投稿しましたはチェックボックスで本人のRPCへ保存し�
   assert.match(component, /type="checkbox"/);
   assert.match(component, /checked=\{task\.isCompleted\}/);
   assert.match(component, /busyIds\.current\.has\(task\.id\)/);
-  assert.match(component, /disabled=\{savingIds\.has\(task\.id\)\}/);
+  assert.match(component, /saving=\{savingIds\.has\(task\.id\)\}/);
+  assert.match(component, /disabled=\{saving\}/);
   assert.match(
     component,
     /await completeTherapistPromotionTask\(\s*token,\s*task\.id,\s*completed,?\s*\)/,
@@ -167,4 +171,34 @@ test("管理画面の通知ベル・報告一覧・確認済み処理が接続�
   assert.match(hook, /"get_therapist_promotion_reports"/);
   assert.match(hook, /"mark_therapist_promotion_report_seen"/);
   assert.match(hook, /enabled: Boolean\(storeId && user\)/);
+});
+
+test("カレンダーの宣伝スケジュール：投稿日ごと・日の状態・今日までの未報告", () => {
+  const plans: TherapistPromotionPlan[] = [
+    {
+      ...plan,
+      tasks: [
+        { ...posting, id: "a", scheduledOn: "2026-11-03", sortOrder: 20 },
+        { ...posting, id: "b", scheduledOn: "2026-11-03", sortOrder: 10, isCompleted: true },
+        { ...posting, id: "c", scheduledOn: "2026-11-05" },
+        { ...posting, id: "d", scheduledOn: null },
+        { ...posting, id: "prep", taskType: "preparation", label: "準備：写真", scheduledOn: "2026-11-03" },
+      ],
+    },
+  ];
+  const byDate = promotionTasksByDate(plans);
+  assert.deepEqual(byDate.get("2026-11-03")?.map((item) => item.task.id), ["b", "a"]);
+  assert.equal(byDate.get("2026-11-03")?.[0].planTitle, "11月の告知");
+  assert.deepEqual(byDate.get("")?.map((item) => item.task.id), ["d"]);
+  assert.equal(byDate.has("2026-11-04"), false);
+
+  const day = byDate.get("2026-11-03")!.map((item) => item.task);
+  assert.equal(promotionDayState("2026-11-03", day, "2026-11-04"), "overdue");
+  assert.equal(promotionDayState("2026-11-03", day, "2026-11-03"), "upcoming");
+  assert.equal(promotionDayState("2026-11-03", day.map((task) => ({ ...task, isCompleted: true })), "2026-11-04"), "done");
+  assert.equal(promotionDayState("2026-11-03", [], "2026-11-04"), null);
+
+  assert.equal(duePromotionCount(plans, "2026-11-02"), 0);
+  assert.equal(duePromotionCount(plans, "2026-11-03"), 1);
+  assert.equal(duePromotionCount(plans, "2026-11-05"), 2);
 });
