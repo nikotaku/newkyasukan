@@ -6,7 +6,8 @@
 //    ③ どちらも無い・送れない → 管理画面のスマホ通知（topic therapist_notify）で知らせる
 //    予約の確定・変更・キャンセルのほか、SNSアカウント（X・O2）の準備ができたお知らせ（kind = sns_ready）と
 //    精算の承認（kind = settlement。届かなくてもマイページを開けば見られるので、管理画面には知らせない）と
-//    加工した写真の確認依頼（kind = photo_review）・お店からのお知らせ（kind = notice）も送る
+//    加工した写真の確認依頼（kind = photo_review）・お店からのお知らせ（kind = notice）・
+//    シフト時間の変更申請の結果（kind = shift_change。届かなくてもマイページの「シフト確認」で見られる）も送る
 //  - マイページから { action: "test", token } … 本人の端末にテスト通知を送る
 // VAPIDの鍵は Vault（RPC get_web_push_vapid）。暗号化と署名は _shared/webPush.ts。
 
@@ -20,6 +21,8 @@ import {
   buildPhotoReviewPush,
   buildSettlementLineText,
   buildSettlementPush,
+  buildShiftChangeLineText,
+  buildShiftChangePush,
   buildSnsReadyLineText,
   buildSnsReadyPush,
   buildTherapistLineText,
@@ -29,6 +32,7 @@ import {
   type CancelledSnapshot,
   type ReservationChanges,
   type SettlementSnapshot,
+  type ShiftChangeSnapshot,
   type TherapistNotificationKind,
 } from "./messages.ts";
 
@@ -65,7 +69,8 @@ interface Notification {
   kind: TherapistNotificationKind;
   changes: ReservationChanges;
   snapshot: CancelledSnapshot & SettlementSnapshot & { review_id?: string; count?: number }
-    & { notice_id?: string; title?: string; body?: string; importance?: string };
+    & { notice_id?: string; title?: string; body?: string; importance?: string }
+    & Omit<ShiftChangeSnapshot, "status" | "comment"> & { comment?: string | null };
   source: string;
   attempts: number;
 }
@@ -156,7 +161,7 @@ async function processNotification(notification: Notification) {
   }
 
   const when = notification.kind === "sns_ready" || notification.kind === "settlement" || notification.kind === "photo_review"
-    || notification.kind === "notice"
+    || notification.kind === "notice" || notification.kind === "shift_change"
     ? ""
     : notification.kind === "cancelled"
     ? whenLabel(notification.snapshot?.reservation_date, notification.snapshot?.start_time)
@@ -175,6 +180,8 @@ async function processNotification(notification: Notification) {
     ? buildPhotoReviewPush({ portalUrl, count: notification.snapshot?.count, reviewId: notification.snapshot?.review_id })
     : notification.kind === "settlement"
     ? buildSettlementPush({ portalUrl, snapshot: notification.snapshot })
+    : notification.kind === "shift_change"
+    ? buildShiftChangePush({ portalUrl, snapshot: notification.snapshot as ShiftChangeSnapshot })
     : buildTherapistPush({
       kind: notification.kind,
       portalUrl,
@@ -204,6 +211,8 @@ async function processNotification(notification: Notification) {
       ? buildPhotoReviewLineText(notification.snapshot?.count)
       : notification.kind === "settlement"
       ? buildSettlementLineText(notification.snapshot)
+      : notification.kind === "shift_change"
+      ? buildShiftChangeLineText(notification.snapshot as ShiftChangeSnapshot)
       : buildTherapistLineText({ kind: notification.kind, context, changes: notification.changes, snapshot: notification.snapshot });
     const line = await pushLineText(LINE_TOKEN, cast.line_group_id, text, notification.id);
     if (line.ok) {
@@ -216,7 +225,7 @@ async function processNotification(notification: Notification) {
 
   // ③ 送れなかった
   // 精算の承認・お知らせはマイページを開けば見られるので、管理画面には知らせない（お知らせの既読はお知らせの画面で見る）
-  const quiet = notification.kind === "settlement" || notification.kind === "notice";
+  const quiet = notification.kind === "settlement" || notification.kind === "notice" || notification.kind === "shift_change";
   if (!devices.length && (!cast.line_group_id || !lineAllowed)) {
     if (quiet) {
       await finish(notification.id, { status: "skipped", error_message: "マイページのスマホ通知が未設定です（マイページを開くと見られます）" });

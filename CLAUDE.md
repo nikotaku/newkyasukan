@@ -168,6 +168,13 @@
 - DB：エステ魂の仮予約の判定（休憩にかかる希望は `outside_shift`）、セラピストアピール（`public.shift_on_break()` で休憩中の人を選ばない）。エステ魂のシフト同期は開始・終了だけ（休憩は送らない）
 - Edge Function `x-auto-post` は再デプロイするときに `src/lib/shiftBreak.ts` も一緒に送る（2026年10月時点で自動投稿はオフのため、休憩対応前の版のまま）
 
+## シフト時間の変更申請（マイページ → 月間シフト、2026-12-10〜）
+
+- セラピストがマイページの「シフト確認」（`?view=shift`、`src/components/therapist/TherapistShiftList.tsx`）で、出勤ごとの「時間を変更」から新しい始まり・終わり（10:00〜29:30 を30分ごと、24時以降は 24:00・25:00 の書き方）を選び、何日でもまとめて申請する（「まとめて：終わりをそろえる」、お店へのひとこと200文字まで）。申請中は「申請を取り下げる」、承認・却下は14日だけその日の下に出る。今日（朝6時切り替え）より前・却下されたシフトは変えられない
+- 表 `shift_change_requests`（shift_id ごとに承認待ちは1件。出し直すと上書き、今と同じ時間に戻すと取り下げ。anon 不可・authenticated は `can_manage_store` で読むだけ）。RPC `request_therapist_shift_changes(p_token, p_changes, p_message)` / `cancel_therapist_shift_change` / `get_therapist_shift_change_requests`（本人のトークン）、`review_shift_change_request(p_request_id, p_approve, p_comment)`（店長・オーナー）。時刻の前後は `private.shift_business_minutes`（朝6時より前は +24時間）で比べる（`20261210090000_shift_change_requests.sql`）
+- お店は月間シフト（`/schedule/monthly-shift`）の上の「シフト時間の変更申請」（`src/components/shift/ShiftChangeRequestsPanel.tsx`）で人ごとに承認・却下（「まとめて承認」あり）。同じルームの他の人の出勤と重なる・短くすると予約がはみ出す、を赤で出す。**承認するとシフトの時間を書き換え**（いつものトリガーでエステ魂の出勤同期も積まれる）、本人のマイページへ通知（`therapist_notifications` の kind = `shift_change`、届かなくてもマイページで見られるので管理画面には知らせない）。ヘッダーのベルにも未対応の申請を出す
+- 申請が届いたら管理画面アプリへスマホ通知（push-notify の event `shift_change`、通知の種類「シフトの時間の変更」＝ topic `shift_change`、同じ人が続けて出した分は1つの通知にまとめる。タップで `/schedule/monthly-shift?changes=1&month=`）。計算・文面は `src/lib/shiftChangeRequest.ts`（Edge Function も相対パスで読むので、push-notify・notify-therapist をデプロイするときは一緒に送る）。テスト `npm run test:shift-change`
+
 ## 新規のお客様のコース上限（セラピストごと）
 
 - `casts.new_customer_max_minutes`（例：望月せなさんは80分）。スタッフ画面のセラピスト編集「新規のお客様のコース上限（分）」で設定。空なら制限なし

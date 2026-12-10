@@ -39,6 +39,7 @@ import { formatShiftBreak } from "@/lib/shiftBreak";
 import { AppUpdateNotice } from "@/components/AppUpdateNotice";
 import { TherapistPromotionSchedule, TherapistPromotionSummary } from "@/components/therapist/TherapistPromotionSchedule";
 import { TherapistAfterEntryManual } from "@/components/therapist/TherapistAfterEntryManual";
+import { TherapistShiftList } from "@/components/therapist/TherapistShiftList";
 import { shrinkImageToDataUrl } from "@/lib/receiptImage";
 
 
@@ -172,7 +173,7 @@ export default function TherapistPortal() {
   // ?view=sns（SNSアカウントの準備ができた通知）・?view=profile（お店から送るプロフィール入力のURL）で直接開く
   const [view, setView] = useState<View>(() => {
     const requested = searchParams.get("view");
-    return requested === "sns" || requested === "profile" || requested === "photo-review" || requested === "notices" || requested === "promotion" ? requested : "menu";
+    return requested === "sns" || requested === "profile" || requested === "photo-review" || requested === "notices" || requested === "promotion" || requested === "shift" ? requested : "menu";
   });
   // お店が用意した X・O2 のアカウント（スマホ通知の「SNSアカウントの準備ができました」から ?view=sns で開く）
   const snsAccount = useTherapistSnsAccount(token);
@@ -182,7 +183,7 @@ export default function TherapistPortal() {
   }, [reloadSnsAccount]);
   useEffect(() => {
     if (view === "sns") void reloadSnsAccount();
-    if (view !== "sns" && view !== "profile" && view !== "photo-review" && view !== "notices" && view !== "promotion" && searchParams.get("view")) setSearchParams({}, { replace: true });
+    if (view !== "sns" && view !== "profile" && view !== "photo-review" && view !== "notices" && view !== "promotion" && view !== "shift" && searchParams.get("view")) setSearchParams({}, { replace: true });
     if (view === "menu" && token) void fetchTherapistPhotoReview(token).then(setPhotoReview).catch(() => setPhotoReview(null));
     if ((view === "menu" || view === "notices") && token) void fetchTherapistNotices(token).then(setNotices).catch(() => setNotices([]));
   }, [view]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -218,8 +219,10 @@ export default function TherapistPortal() {
   // Settlement
   const [settlements, setSettlements] = useState<Settlement[]>([]);
   const [settlementLoading, setSettlementLoading] = useState(false);
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  // シフト変更の結果の通知（?view=shift&month=YYYY-MM）から開いたときはその月
+  const requestedMonth = /^(\d{4})-(\d{2})$/.exec(searchParams.get("month") ?? "");
+  const [year, setYear] = useState(requestedMonth ? Number(requestedMonth[1]) : now.getFullYear());
+  const [month, setMonth] = useState(requestedMonth ? Number(requestedMonth[2]) : now.getMonth() + 1);
 
   // Shifts
   const [shiftRows, setShiftRows] = useState<ShiftRow[]>([]);
@@ -615,7 +618,7 @@ export default function TherapistPortal() {
   const menuItems = [
     { title: "シフト提出", description: "希望シフトをカレンダーから提出", icon: CalendarPlus, action: () => navigate(`/therapist/${token}/shift`) },
     { title: "空きシフト", description: "ルームごとの空いている日・時間を見る", icon: Calendar, action: () => setView("open-shifts") },
-    { title: "シフト確認", description: "確定したシフトと出勤ルームを確認", icon: Calendar, action: () => setView("shift") },
+    { title: "シフト確認", description: "確定したシフトと出勤ルームを確認・時間の変更を申請", icon: Calendar, action: () => setView("shift") },
     { title: "事前予約", description: "今日以降に入っている予約を確認", icon: CalendarPlus, action: () => setView("upcoming") },
     { title: "2媒体投稿", description: "O2・魂セラピストへ同時投稿", icon: Edit, action: () => navigate(`/therapist/${token}/posts`) },
     { title: "投稿宣伝スケジュール", description: "お店からの投稿予定を確認・投稿しましたを報告", icon: Megaphone, action: () => setView("promotion") },
@@ -1029,42 +1032,7 @@ export default function TherapistPortal() {
             ) : shiftRows.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground text-sm">{monthLabel}のシフトはありません</div>
             ) : (
-              <div className="rounded-xl border overflow-hidden divide-y">
-                {shiftRows.map((s) => (
-                  <div key={s.id} className="px-3 py-3 flex items-center gap-3">
-                    <div className="text-xs text-muted-foreground whitespace-nowrap w-16">
-                      <p className="font-semibold text-foreground">
-                        {format(new Date(s.shift_date), "M/d", { locale: ja })}
-                      </p>
-                      <p>{format(new Date(s.shift_date), "(E)", { locale: ja })}</p>
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className={`text-sm font-medium ${s.approval_status === "rejected" ? "line-through text-muted-foreground" : ""}`}>
-                          {s.start_time.slice(0, 5)} - {s.end_time.slice(0, 5)}
-                          {formatShiftBreak(s) && <span className="ml-1.5 text-xs text-amber-700">☕ {formatShiftBreak(s)}</span>}
-                        </p>
-                        <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${shiftStatusBadge[s.approval_status] ?? "bg-muted text-muted-foreground"}`}>
-                          {shiftStatusLabel[s.approval_status] ?? s.approval_status}
-                        </span>
-                      </div>
-                      {s.room && s.approval_status === "approved" && (
-                        <p className="text-xs text-primary font-medium mt-0.5">
-                          ルーム：{s.room}
-                        </p>
-                      )}
-                      {s.notes && (
-                        <p className="text-xs text-muted-foreground truncate mt-0.5">{s.notes}</p>
-                      )}
-                      {s.approval_comment && (
-                        <p className={`text-xs mt-0.5 ${s.approval_status === 'rejected' ? 'text-rose-600' : 'text-muted-foreground'}`}>
-                          💬 {s.approval_comment}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
+              <TherapistShiftList token={token!} year={year} month={month} rows={shiftRows} />
             )}
           </div>
         )}

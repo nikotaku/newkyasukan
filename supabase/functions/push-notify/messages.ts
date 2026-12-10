@@ -1,6 +1,7 @@
 // 管理画面アプリへのプッシュ通知の文面。LINE通知と同じ内容を短くまとめる（ロック画面で読める長さ）。
 
 import { businessDateShort, businessDateTime } from "../../../src/lib/businessTime.ts";
+import { shiftChangeRequestPush } from "../../../src/lib/shiftChangeRequest.ts";
 
 export interface PushMessage {
   title: string;
@@ -386,4 +387,16 @@ export function promotionTaskMessage(report: {
     url: `/promotion-schedule?tab=plans&plan=${encodeURIComponent(report.plan_id)}`,
     tag: `promotion-task-${report.id}`,
   };
+}
+
+// セラピストからのシフト時間の変更申請（同じ人が続けて出した分はまとめて1つの通知に）
+export function shiftChangeMessage(castId: string, castName: string | null, items: {
+  shift_date: string;
+  current_start: string;
+  current_end: string;
+  requested_start: string;
+  requested_end: string;
+}[], message: string | null): PushMessage {
+  const push = shiftChangeRequestPush(castName, items, message);
+  return { ...push, tag: `shift-change-${castId}` };
 }
