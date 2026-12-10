@@ -3,7 +3,7 @@
 //      決めた時間（既定5分）返事が無い会話に、AI受付（_shared/lineAiReception.ts）が返事をする。
 //      AIは返事・意図・引き継ぎ・予約の項目をJSONで返し、ここで確かめてから動く：
 //        予約の項目がそろった → 仮予約（estama_reservation_requests の source = line）を作り、決まった文で「仮予約」と返す
-//        引き継ぎ → 「確認して折り返します」と返してスタッフに知らせる（AIは止めない）。AIが混んでいれば少しあけて呼び直す
+//        引き継ぎ → 「確認して折り返します」と返してスタッフに知らせる（AIは止めない）。AIは Claude → Gemini、どちらも混んでいれば少しあけて呼び直す
 //      引き継ぎ・仮予約・送信失敗はオーナーの個人LINE（line_owner_contacts）と管理画面アプリ（line_ai_events）に知らせる
 //  - { action: "send", threadId, text } … 管理画面から返信（ログイン中のスタッフ・その店舗だけ）
 //  - { action: "draft", threadId } … 返信の下書きをAIで作る（送らない）
@@ -32,7 +32,7 @@ import {
   type ReceptionFacts,
   usableKnowledge,
 } from "../_shared/lineAiReception.ts";
-import { AiUnavailableError, generateJson } from "../_shared/aiJson.ts";
+import { type AiMeta, AiUnavailableError, generateJson } from "../_shared/aiJson.ts";
 import { getLineBotInfo, getLineWebhookEndpoint, setLineWebhookEndpoint, isHarnessRelay, issueLineToken, pushLineMessage, pushLineMessages, type LineOutgoingMessage } from "../_shared/lineCustomerApi.ts";
 
 import { decodeLineImage, fetchLineImage, LINE_MEDIA_BUCKET } from "../_shared/lineCustomerMedia.ts";
@@ -173,11 +173,13 @@ async function conversationOf(threadId: string) {
 async function runReception(threadId: string, storeId: string, channel: Channel) {
   const [facts, conversation] = await Promise.all([loadFacts(storeId, channel.instructions, channel.label), conversationOf(threadId)]);
   const { system, user } = buildReceptionPrompt(facts, conversation);
-  const raw = await generateJson(sb, system, user);
+  const ai: AiMeta = {};
+  const raw = await generateJson(sb, system, user, ai);
+  console.log(`line-ai ${threadId} ${ai.provider ?? "?"} in=${ai.inputTokens ?? "?"} out=${ai.outputTokens ?? "?"}`);
   const result = parseReceptionResult(raw);
   if (!result) throw new AiUnavailableError("AIの返事を読み取れませんでした", true); // 次の回にもう一度作らせる
   const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
-  return { facts, conversation, result, lastIn };
+  return { facts, conversation, result, lastIn, ai };
 }
 
 type EventInput = { storeId: string; channel: Channel; threadId: string; kind: "handoff" | "reservation" | "failed"; summary: string; ownerText: string; dedupe: string; requestId?: string | null; detail?: Record<string, unknown> };
@@ -389,11 +391,11 @@ Deno.serve(async (req) => {
         if (!thread) return json({ error: "会話が見つかりません" }, 404);
         const channel = await loadChannel(thread.channel_id);
         const started = Date.now();
-        const { facts, result } = await runReception(thread.id, thread.store_id, channel);
+        const { facts, result, ai } = await runReception(thread.id, thread.store_id, channel);
         const checked = result.reservationReady ? normalizeReservation(result.reservation, facts.today) : null;
         const requestChecked = result.request ? normalizeRequest(result.request, facts.today) : null;
         return json({
-          ms: Date.now() - started, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason,
+          ms: Date.now() - started, ai, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason,
           reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
           requestKind: result.request?.kind ?? null, requestReady: result.requestReady,
           requestMissing: requestChecked && !requestChecked.ok ? requestChecked.missing : null,
