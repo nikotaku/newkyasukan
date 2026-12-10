@@ -2,10 +2,11 @@
 // ・セラピストから届いた精算（承認するまで残る。タップで日別精算のその人の清算明細。
 //   予約の無い日の送信など承認できないものは「承認せずに消す」で取り下げる＝ daily_sales_records.status = cancelled）
 // ・セラピストの投稿完了報告（確認済みにするまで残る）
+// ・セラピストからのシフト時間の変更申請（月間シフトで承認・却下するまで残る）
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Megaphone, Wallet, ShoppingCart } from "lucide-react";
+import { Bell, Clock, Megaphone, Wallet, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useTherapistPromotionReports } from "@/hooks/useTherapistPromotion";
 import { useSupplyAlerts } from "@/hooks/useSupplyAlerts";
 import { usePendingSettlements } from "@/hooks/usePendingSettlements";
+import { usePendingShiftChangeRequests } from "@/hooks/useShiftChangeRequests";
+import { formatShiftRange, shiftDateLabel } from "@/lib/shiftChangeRequest";
 import { pendingSettlementUrl, settlementDayLabel } from "@/lib/pendingSettlements";
 import { promotionPlanUrl, promotionReportedAt } from "@/lib/therapistPromotion";
 
@@ -21,9 +24,12 @@ const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
 export function AdminNotificationBell({ storeId, inline = false }: { storeId: string | undefined; inline?: boolean }) {
   const { data: settlements = [], isLoading: settlementsLoading, isError: settlementsError } = usePendingSettlements(storeId);
   const { data: reports = [], isLoading: reportsLoading, isError: reportsError } = useTherapistPromotionReports(storeId, true);
+  const { data: shiftChanges = [] } = usePendingShiftChangeRequests(storeId);
   const supplyAlerts = useSupplyAlerts(storeId);
   const supplyCount = (supplyAlerts.data ?? []).reduce((sum, room) => sum + room.items.length, 0);
-  const total = settlements.length + reports.length + supplyCount;
+  const total = settlements.length + reports.length + supplyCount + shiftChanges.length;
+  // 人ごとにまとめる（同じ人が何日分か出したら1行）
+  const shiftChangeGroups = [...shiftChanges.reduce((map, item) => map.set(item.cast_id, [...(map.get(item.cast_id) ?? []), item]), new Map<string, typeof shiftChanges>()).values()];
   const queryClient = useQueryClient();
   const [dismissing, setDismissing] = useState<string | null>(null);
 
@@ -82,6 +88,27 @@ export function AdminNotificationBell({ storeId, inline = false }: { storeId: st
             </div>
           ) : (
             <p className="px-4 py-4 text-center text-xs text-muted-foreground">未承認の精算はありません</p>
+          )}
+
+          {shiftChangeGroups.length > 0 && (
+            <>
+              <div className="flex items-center gap-1.5 border-y bg-muted/40 px-4 py-2 text-xs font-bold">
+                <Clock size={14} className="text-primary" />
+                シフト時間の変更申請（未対応 {shiftChanges.length}件）
+              </div>
+              <div className="divide-y">
+                {shiftChangeGroups.map((items) => (
+                  <Link key={items[0].cast_id} to={`/schedule/monthly-shift?changes=1&month=${items[0].shift_date.slice(0, 7)}`} className="block px-4 py-3 hover:bg-muted/50">
+                    <p className="text-sm font-semibold">{items[0].castName}さんからシフト時間の変更申請{items.length > 1 ? `（${items.length}日）` : ""}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {items.slice(0, 3).map((item) => `${shiftDateLabel(item.shift_date)} → ${formatShiftRange(item.requested_start, item.requested_end)}`).join(" / ")}
+                      {items.length > 3 ? ` ほか${items.length - 3}日` : ""}
+                    </p>
+                    <p className="mt-1 text-right text-[11px] font-semibold text-primary">月間シフトで承認 →</p>
+                  </Link>
+                ))}
+              </div>
+            </>
           )}
 
           <div className="flex items-center gap-1.5 border-y bg-muted/40 px-4 py-2 text-xs font-bold">

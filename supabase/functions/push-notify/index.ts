@@ -1,5 +1,5 @@
 // 管理画面を「ホーム画面に追加」したアプリへのプッシュ通知（LINE通知と並行して送る試験運用）。
-//  - { event: "web_booking" | "sms_reply" | "sms_failed" | "sms_retry_delivered" | "sms_balance" | "estama_scout" | "estama_login" | "daily_sales" | "settlement_transfer" | "line_inbox" | "line_inbox_failed" | "line_ai" | "estama_reserve" | "subscription" | "promotion_task", id, resubmitted? } … DBトリガーから（x-push-notify-secret）
+//  - { event: "web_booking" | "sms_reply" | "sms_failed" | "sms_retry_delivered" | "sms_balance" | "estama_scout" | "estama_login" | "daily_sales" | "settlement_transfer" | "line_inbox" | "line_inbox_failed" | "line_ai" | "estama_reserve" | "subscription" | "promotion_task" | "shift_change", id, resubmitted? } … DBトリガーから（x-push-notify-secret）
 //  - { action: "test" } … ログイン中のスタッフが自分の端末にテスト通知を送る（JWT）
 // 購読（push_subscriptions）の topics に含まれる通知だけを、その店舗の端末へ送る。SMS残高は全店舗の購読へ。
 // 送れなくなった購読（アプリ削除・通知オフ）は消す。VAPIDの鍵は Vault（RPC get_web_push_vapid）。
@@ -15,6 +15,7 @@ import {
   lineInboxMessage,
   promotionTaskMessage,
   settlementTransferMessage,
+  shiftChangeMessage,
   smsBalanceMessage,
   smsFailedMessage,
   smsReplyMessage,
@@ -245,6 +246,21 @@ async function buildEvent(event: string, id: string, resubmitted = false): Promi
       }, cast.name ?? null),
       storeId,
       topic: "promotion_task",
+    };
+  }
+  if (event === "shift_change") {
+    // 受け取るのは申請の id だけ。中身・店舗はここで読み直す（取り下げ済み・処理済みなら送らない）
+    const [request] = await sb(`shift_change_requests?id=eq.${id}&select=id,store_id,cast_id,status,message,updated_at&limit=1`);
+    if (!request || request.status !== "pending") return null;
+    const since = new Date(Date.parse(request.updated_at) - 2 * 60_000).toISOString();
+    const [items, [cast]] = await Promise.all([
+      sb(`shift_change_requests?cast_id=eq.${request.cast_id}&store_id=eq.${request.store_id}&status=eq.pending&updated_at=gte.${encodeURIComponent(since)}&select=shift_date,current_start,current_end,requested_start,requested_end&order=shift_date.asc&limit=31`),
+      sb(`casts?id=eq.${request.cast_id}&select=name&limit=1`),
+    ]);
+    return {
+      message: shiftChangeMessage(request.cast_id, cast?.name ?? null, items?.length ? items : [], request.message ?? null),
+      storeId: request.store_id,
+      topic: "shift_change",
     };
   }
   if (event === "sms_balance") {
