@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { copyText } from "@/lib/copyText";
 import { isAdminLandingPath } from "@/lib/publicTraffic";
-import { isSelfTrafficExcluded, setSelfTrafficExcluded } from "@/lib/selfTraffic";
+import { isSelfTrafficExcluded, markSelfTrafficExcluded, setSelfTrafficExcluded } from "@/lib/selfTraffic";
 import {
   buildTaggedUrl,
   filterTrafficRows,
@@ -86,6 +86,13 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
   const [selectedSource, setSelectedSource] = useState<string | null>(null);
   // このブラウザのアクセスを計測するか（管理画面を開いたブラウザは自動で除外される）
   const [selfExcluded, setSelfExcludedState] = useState(() => isSelfTrafficExcluded());
+
+  // この画面は管理画面の中＝お店側のブラウザ。未設定ならここで除外として記録する
+  // （「このブラウザも計測する」を選んだ 0 はそのままにする）
+  useEffect(() => {
+    markSelfTrafficExcluded();
+    setSelfExcludedState(isSelfTrafficExcluded());
+  }, []);
 
   // 流入計測用リンクを作る欄
   const [baseUrl, setBaseUrl] = useState(defaultBaseUrl(store?.custom_domain));
