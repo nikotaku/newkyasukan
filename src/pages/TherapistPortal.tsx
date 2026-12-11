@@ -1319,7 +1319,6 @@ export default function TherapistPortal() {
             <TherapistSettlementGuide
               onOpenMenu={() => setView("menu")}
               onOpenTransport={() => setView("transport")}
-              onOpenSettlement={() => setView("settlement")}
               onOpenCleaning={() => navigate(`/therapist/${token}/cleaning-report`)}
             />
           </div>
