@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { addMonths, format } from "date-fns";
 import { monthActual, type GoalReservation } from "@/lib/castGoals";
+import { castSalaryForMonth, unclearedCompletedCount, type CastClearanceRow } from "@/lib/castSalary";
 import { Plus, Edit, Trash2, Search, Filter, Camera, Clock, TrendingUp, Sparkles, Loader2, Link as LinkIcon, Copy, Eye, EyeOff, GripVertical, FileUp, X, ChevronDown, ChevronRight, ExternalLink, Bot, AlertTriangle, Archive, ArchiveRestore } from "lucide-react";
 import { driveImgUrl } from "@/lib/drive";
 import { StorageImage } from "@/components/StorageImage";
@@ -2693,13 +2694,14 @@ export default function Staff() {
 function CastPerformance({ casts, activeIds, storeId }: { casts: Cast[]; activeIds: Set<string>; storeId: string }) {
   const [month, setMonth] = useState(() => new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 7));
   const [records, setRecords] = useState<GoalReservation[]>([]);
+  const [clearances, setClearances] = useState<CastClearanceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [order, setOrder] = useState("sales");
   useEffect(() => {
     let cancelled = false;
     if (!storeId) return;
-    setLoading(true); setError(false); setRecords([]);
+    setLoading(true); setError(false); setRecords([]); setClearances([]);
     const from = month + "-01";
     const to = format(addMonths(new Date(from + "T00:00:00"), 1), "yyyy-MM-dd");
     void (async () => {
@@ -2711,26 +2713,39 @@ function CastPerformance({ casts, activeIds, storeId }: { casts: Cast[]; activeI
           all.push(...(data ?? []));
           if ((data?.length ?? 0) < 1000) break;
         }
-        if (!cancelled) setRecords(all);
+        // 女子給与は日別精算（その日・その人の清算）から数える
+        const cleared: CastClearanceRow[] = [];
+        for (let offset = 0; ; offset += 1000) {
+          const { data, error: queryError } = await supabase.from("daily_clearances").select("cast_id,date,therapist_back,misc_expenses,accommodation_fee,transportation_fee,other_expenses").eq("store_id", storeId).gte("date", from).lt("date", to).order("date").range(offset, offset + 999);
+          if (queryError) throw queryError;
+          cleared.push(...(data ?? []));
+          if ((data?.length ?? 0) < 1000) break;
+        }
+        if (!cancelled) { setRecords(all); setClearances(cleared); }
       } catch { if (!cancelled) setError(true); }
       finally { if (!cancelled) setLoading(false); }
     })();
     return () => { cancelled = true; };
   }, [month, storeId]);
-  const rows = casts.map(cast => ({cast, actual: monthActual(records, cast.id, month)}))
-    .filter(({cast, actual}) => activeIds.has(cast.id) || actual.count > 0 || actual.plannedCount > 0)
-    .sort((a,b) => order === "rate" ? (b.actual.honshimeiRate ?? -1) - (a.actual.honshimeiRate ?? -1) || b.actual.count-a.actual.count : order === "count" ? b.actual.count-a.actual.count : b.actual.sales-a.actual.sales);
+  const rows = casts.map(cast => ({
+    cast,
+    actual: monthActual(records, cast.id, month),
+    salary: castSalaryForMonth(clearances, cast.id, month),
+    uncleared: unclearedCompletedCount(records, clearances, cast.id, month),
+  }))
+    .filter(({cast, actual, salary}) => activeIds.has(cast.id) || actual.count > 0 || actual.plannedCount > 0 || salary.days > 0)
+    .sort((a,b) => order === "rate" ? (b.actual.honshimeiRate ?? -1) - (a.actual.honshimeiRate ?? -1) || b.actual.count-a.actual.count : order === "count" ? b.actual.count-a.actual.count : order === "salary" ? b.salary.salary-a.salary.salary || b.actual.sales-a.actual.sales : b.actual.sales-a.actual.sales);
   const yen = (n: number) => "¥" + n.toLocaleString("ja-JP");
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
       <Button variant="outline" size="sm" aria-label="前月" onClick={() => setMonth(format(addMonths(new Date(month+"-01T00:00:00"), -1), "yyyy-MM"))}>‹</Button>
       <Input aria-label="集計月" type="month" value={month} onChange={e => {if (/^\d{4}-\d{2}$/.test(e.target.value)) setMonth(e.target.value);}} className="w-40" />
       <Button variant="outline" size="sm" aria-label="翌月" onClick={() => setMonth(format(addMonths(new Date(month+"-01T00:00:00"), 1), "yyyy-MM"))}>›</Button>
-      <Select value={order} onValueChange={setOrder}><SelectTrigger className="w-32"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="sales">売上順</SelectItem><SelectItem value="rate">本指名率順</SelectItem><SelectItem value="count">施術本数順</SelectItem></SelectContent></Select>
+      <Select value={order} onValueChange={setOrder}><SelectTrigger className="w-32"><SelectValue/></SelectTrigger><SelectContent><SelectItem value="sales">売上順</SelectItem><SelectItem value="rate">本指名率順</SelectItem><SelectItem value="count">施術本数順</SelectItem><SelectItem value="salary">女子給与順</SelectItem></SelectContent></Select>
     </div>
-    <p className="text-xs text-muted-foreground">営業日基準（朝6時切り替え）。施術済みのみ集計。本指名率＝本指名・姫予約の本数÷施術本数。予約確定分は実績に含めません。</p>
+    <p className="text-xs text-muted-foreground">営業日基準（朝6時切り替え）。施術済みのみ集計。本指名率＝本指名・姫予約の本数÷施術本数。予約確定分は実績に含めません。女子給与は日別精算ベース（バック−雑費・宿泊費・控除＋交通費・追加支給。精算前の日は入りません）。</p>
     {loading ? <p className="py-8 text-center text-sm text-muted-foreground">読み込み中...</p> : error ? <p role="alert" className="py-8 text-center text-sm text-destructive">成績を取得できませんでした。</p> : rows.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">対象のセラピストがいません。</p> :
-      <div className="grid gap-2 lg:grid-cols-2">{rows.map(({cast, actual}) => <Card key={cast.id}><CardContent className="p-3">
+      <div className="grid gap-2 lg:grid-cols-2">{rows.map(({cast, actual, salary, uncleared}) => <Card key={cast.id}><CardContent className="p-3">
         <div className="flex items-center justify-between gap-2"><p className="font-semibold break-words">{castAdminLabel(cast)}</p><p className="text-lg font-bold tabular-nums whitespace-nowrap">{yen(actual.sales)}</p></div>
         <div className="mt-2 grid grid-cols-3 gap-2 text-sm">
           <div><p className="text-xs text-muted-foreground">施術本数</p><p className="font-semibold">{actual.count}本</p></div>
@@ -2738,6 +2753,14 @@ function CastPerformance({ casts, activeIds, storeId }: { casts: Cast[]; activeI
           <div><p className="text-xs text-muted-foreground">本指名率</p><p className="font-semibold text-primary">{actual.honshimeiRate == null ? "—" : actual.honshimeiRate + "%"}</p></div>
         </div>
         <p className="mt-2 text-xs text-muted-foreground">平均客単価 {actual.count ? yen(Math.round(actual.sales/actual.count)) : "—"} ・ 確定予約 {actual.plannedCount}本 / {yen(actual.plannedSales)}</p>
+        <div className="mt-2 rounded-md bg-muted/70 px-2 py-1.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+            <span className="text-xs text-muted-foreground">女子給与<span className="ml-1">{salary.days > 0 ? `（精算 ${salary.days}日分）` : "（精算前）"}</span></span>
+            <span className="font-bold tabular-nums text-primary">{yen(salary.salary)}</span>
+          </div>
+          {salary.salary !== salary.back && <p className="mt-0.5 text-[11px] leading-tight text-muted-foreground break-words">バック {yen(salary.back)} − 雑費・宿泊費・控除 {yen(salary.deductions)} ＋ 交通費・追加支給 {yen(salary.additions)}</p>}
+          {uncleared > 0 && <p className="mt-0.5 text-[11px] leading-tight text-amber-700">未精算の施術 {uncleared}本（精算すると増えます）</p>}
+        </div>
       </CardContent></Card>)}</div>}
   </div>;
 }
