@@ -1,6 +1,11 @@
 {
   "redirects": [
     {
+      "source": "/e",
+      "destination": "/?utm_source=estama&utm_medium=portal&utm_campaign=shop_profile",
+      "permanent": false
+    },
+    {
       "source": "/pricing",
       "destination": "/system",
       "permanent": true

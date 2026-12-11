@@ -11,6 +11,7 @@ import {
   type Connection,
 } from "./estama-automation.js";
 import { clickWithScopedConfirmation } from "./playwright-actions.js";
+import { withEstamaNewsUtm } from "../src/lib/estamaNewsUtm.js";
 import {
   countEstamaNewsTitle,
   ESTAMA_NEWS_BODY_MAX,
@@ -187,7 +188,8 @@ export async function postEstamaStoreNewsOnPage(page: Page, article: EstamaStore
       throw new Error("エステ魂のニュース投稿フォームが見つかりません（画面仕様変更の可能性）。投稿は行っていません");
     }
     const submittedTitle = fitEstamaNewsText(article.title, ESTAMA_NEWS_TITLE_MAX);
-    const submittedBody = fitEstamaNewsText(body, ESTAMA_NEWS_BODY_MAX);
+    // 本文の自社HPリンク（/booking・/r/<ID> など）は、エステ魂のニュースからの流入として計測できるようタグを付けて出す
+    const submittedBody = fitEstamaNewsText(withEstamaNewsUtm(body), ESTAMA_NEWS_BODY_MAX);
     await titleField.fill(submittedTitle);
     await bodyField.fill(submittedBody);
     await page.locator(`input[name="main[news_type]"][value="${NEWS_BUTTON_OFFICIAL_HP}"]`).check({ force: true }).catch(() => undefined);
