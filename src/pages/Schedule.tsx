@@ -380,7 +380,9 @@ function DailyReservationList({
   );
 }
 
-export default function Schedule() {
+// 予約表（/admin-schedule）。/schedule-dashboard の「スケジュール」タブでは embedded で中身だけを出し、
+// ヘッダー・サイドバー・フッターはダッシュボードの外枠（AdminPageShell）に任せる。
+export default function Schedule({ embedded = false }: { embedded?: boolean } = {}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [shifts, setShifts] = useState<(Shift & { cast: Cast })[]>([]);
@@ -812,13 +814,16 @@ export default function Schedule() {
 
   // 着信ポップの「予約を入力」：電話番号を入れて新規予約を開く（お客様の情報は予約フォームが自動で出す）
   const location = useLocation();
+  // ?new=1・?call=・?estama= を処理したあとの戻り先。ダッシュボードのタブに埋め込まれているときは
+  // その画面（/schedule-dashboard）に留める（/admin-schedule へ移ると開いているフォームも外枠ごと開き直しになる）
+  const afterParamPath = embedded ? location.pathname : "/admin-schedule";
   useEffect(() => {
     const phone = phoneFromCallParam(location.search);
     if (!phone || !isAdmin) return;
     setFormData((prev) => ({ ...prev, customer_phone: phone, customer_name: "", customer_email: "", reservation_date: new Date() }));
     setIsAddOpen(true);
-    navigate("/admin-schedule", { replace: true });
-  }, [location.search, isAdmin, navigate]);
+    navigate(afterParamPath, { replace: true });
+  }, [afterParamPath, location.search, isAdmin, navigate]);
 
   // iPhoneの「本日の空き状況」ウィジェット：?new=1（＋セラピスト・日付・開始時刻）で新規予約を開く。
   // 営業日の読み込み（?date= を見て表示日を決める）が終わってから開き、表示日も予約の日にそろえる
@@ -837,8 +842,8 @@ export default function Schedule() {
     }));
     setSelectedDate(date);
     setIsAddOpen(true);
-    navigate("/admin-schedule", { replace: true });
-  }, [location.search, isAdmin, storeDayStartLoaded, navigate]);
+    navigate(afterParamPath, { replace: true });
+  }, [afterParamPath, location.search, isAdmin, storeDayStartLoaded, navigate]);
 
   // WEB予約受付の「エステ魂の仮予約」→「予約表に登録」：仮予約の内容を入れて新規予約を開く。保存したら仮予約と結びつける
   const [estamaRequestId, setEstamaRequestId] = useState<string | null>(null);
@@ -849,10 +854,10 @@ export default function Schedule() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     void (supabase as any).from("estama_reservation_requests").select(ESTAMA_REQUEST_COLUMNS).eq("id", requestId).maybeSingle()
       .then(({ data }: { data: EstamaReservationRequest | null }) => {
-        navigate("/admin-schedule", { replace: true });
+        navigate(afterParamPath, { replace: true });
         if (data) setPendingEstama(data);
       });
-  }, [location.search, isAdmin, navigate]);
+  }, [afterParamPath, location.search, isAdmin, navigate]);
 
   // 料金表が読めてから、コース・指名・オプション・クーポンまで入れて開く（料金は予約入力が計算する）
   useEffect(() => {
@@ -1185,13 +1190,13 @@ export default function Schedule() {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className={cn("bg-background", !embedded && "min-h-screen")}>
       <PaymentReminderPopup />
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      {!embedded && <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />}
+      {!embedded && <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />}
 
-      <main className="pt-[60px] md:ml-[180px] transition-all duration-300">
-        <div className="p-3 md:p-4">
+      <main className={cn("transition-all duration-300", !embedded && "pt-[60px] md:ml-[180px]")}>
+        <div className={embedded ? "p-0" : "p-3 md:p-4"}>
           {/* Header */}
           <div className="space-y-2 mb-2">
             {/* Row 1: month navigation */}
@@ -1556,9 +1561,11 @@ export default function Schedule() {
           </>
         </div>
 
-        <footer className="py-4 px-4">
-          <p className="text-xs text-muted-foreground text-center">© 2025 caskan.jp All rights reserved</p>
-        </footer>
+        {!embedded && (
+          <footer className="py-4 px-4">
+            <p className="text-xs text-muted-foreground text-center">© 2025 caskan.jp All rights reserved</p>
+          </footer>
+        )}
       </main>
 
       {/* Reservation detail sheet */}
