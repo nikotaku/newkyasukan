@@ -23,7 +23,7 @@ interface StockImage {
   size: number | null;
 }
 
-export default function ImageStock() {
+export default function ImageStock({ embedded = false }: { embedded?: boolean } = {}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [images, setImages] = useState<StockImage[]>([]);
   const [loading, setLoading] = useState(true);
@@ -53,7 +53,7 @@ export default function ImageStock() {
           name: f.name,
           url: supabase.storage.from(BUCKET).getPublicUrl(`${PREFIX}/${f.name}`).data.publicUrl,
           createdAt: f.created_at ?? null,
-          size: (f.metadata as any)?.size ?? null,
+          size: (f.metadata as { size?: number } | null)?.size ?? null,
         }));
       setImages(list);
     } catch (e) {
@@ -138,13 +138,8 @@ export default function ImageStock() {
     return `${dt.getFullYear()}/${dt.getMonth() + 1}/${dt.getDate()}`;
   };
 
-  return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[240px]">
-        <div className="container mx-auto px-4 py-6 max-w-5xl">
+  const content = (
+        <div className="container mx-auto max-w-5xl px-1 py-2 sm:px-4">
           <div className="flex items-center justify-between mb-1">
             <h1 className="text-xl font-bold flex items-center gap-2">
               <Images size={20} className="text-primary" />
@@ -219,10 +214,9 @@ export default function ImageStock() {
             </div>
           )}
         </div>
-      </main>
+  );
 
-      {/* 拡大プレビュー */}
-      {preview && (
+  const previewOverlay = preview && (
         <div
           className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
           onClick={() => setPreview(null)}
@@ -245,7 +239,26 @@ export default function ImageStock() {
             </div>
           </div>
         </div>
-      )}
+  );
+
+  // タブの中（ナレッジダッシュボードの「画像ストック」）ではヘッダー・サイドバーを二重に出さず中身だけ描画する
+  if (embedded) {
+    return (
+      <>
+        {content}
+        {previewOverlay}
+      </>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
+      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+
+      <main className="pt-[60px] md:ml-[240px]">{content}</main>
+
+      {previewOverlay}
     </div>
   );
 }

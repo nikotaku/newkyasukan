@@ -1,5 +1,4 @@
 import { PaymentCalendar } from "@/components/payments/PaymentCalendar";
-import { MonthlyShiftKpi } from "@/components/MonthlyShiftKpi";
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Sidebar } from "@/components/Sidebar";
@@ -117,7 +116,7 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
     const month = new URLSearchParams(location.search).get("month");
     return month && /^20\d{2}-(0[1-9]|1[0-2])$/.test(month) ? new Date(month + "-01T12:00:00") : new Date();
   });
-  const [viewMode, setViewMode] = useState<"calendar" | "dummy" | "kpi" | "payments">(() => new URLSearchParams(location.search).get("tab") === "payments" ? "payments" : "calendar");
+  const [viewMode, setViewMode] = useState<"calendar" | "dummy" | "payments">(() => new URLSearchParams(location.search).get("tab") === "payments" ? "payments" : "calendar");
   const [showDialog, setShowDialog] = useState(false);
   const [showDummyCastDialog, setShowDummyCastDialog] = useState(false);
   const [dummyCastSelection, setDummyCastSelection] = useState<string[]>([]);
@@ -550,14 +549,14 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
           <div className="flex flex-wrap items-center gap-2 mb-2">
             <h1 className={cn("text-lg font-bold mr-1", embedded && "sr-only")}>カレンダー</h1>
             {/* 月ナビ（まとまったグループ） */}
-            <div className={viewMode === "kpi" ? "hidden" : "flex items-center gap-1 shrink-0"}>
+            <div className="flex items-center gap-1 shrink-0">
               <Button size="sm" variant="outline" onClick={prevMonth} className="h-8 w-8 p-0"><ChevronLeft size={16} /></Button>
               <span className="text-sm font-medium w-[80px] text-center">
                 {format(selectedMonth, "yyyy年M月", { locale: ja })}
               </span>
               <Button size="sm" variant="outline" onClick={nextMonth} className="h-8 w-8 p-0"><ChevronRight size={16} /></Button>
             </div>
-            <Button onClick={() => openAdd()} size="sm" className={viewMode === "kpi" || viewMode === "payments" ? "hidden" : "ml-auto shrink-0"}>
+            <Button onClick={() => openAdd()} size="sm" className={viewMode === "payments" ? "hidden" : "ml-auto shrink-0"}>
               <Plus size={14} className="mr-1" />{viewMode === "dummy" ? "ダミーシフト追加" : "シフト追加"}
             </Button>
           </div>
@@ -576,7 +575,8 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
               >
                 <CalendarDays size={13} />ダミー用
               </button>
-              {isAdmin && <button onClick={() => setViewMode("kpi")} className={cn("px-3 py-1.5 text-sm border-l", viewMode === "kpi" ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>重要KPI</button>}
+              {/* 重要KPIは KPI管理（/kpi/dashboard）にまとめたので、ここからはそのタブを開く（2026-12-12） */}
+              {isAdmin && <button onClick={() => navigate("/kpi/dashboard?tab=shift")} className="px-3 py-1.5 text-xs border-l hover:bg-muted">重要KPI</button>}
               {isAdmin && <button onClick={() => setViewMode("payments")}
                 className={cn("px-3 py-1.5 text-xs border-l", viewMode === "payments" ? "bg-primary text-primary-foreground" : "hover:bg-muted")}>
                 支払い日カレンダー
@@ -674,7 +674,7 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
           </div>
         )}
 
-        {viewMode === "payments" && isAdmin ? <PaymentCalendar key={format(selectedMonth, "yyyy-MM") + storeId} month={selectedMonth} storeId={storeId} /> : viewMode === "kpi" && isAdmin ? <MonthlyShiftKpi storeId={storeId} /> : loading ? (
+        {viewMode === "payments" && isAdmin ? <PaymentCalendar key={format(selectedMonth, "yyyy-MM") + storeId} month={selectedMonth} storeId={storeId} /> : loading ? (
           <div className="text-center text-muted-foreground py-12">読み込み中...</div>
         ) : (
           <>

@@ -14,7 +14,7 @@ import {
   Users,
   UserCircle,
   ClipboardList,
-  Images,
+  Target,
   Calculator,
   WalletCards,
 } from "lucide-react";
@@ -81,10 +81,11 @@ const menuItems: MenuItem[] = [
     label: "売上ダッシュボード",
     icon: TrendingUp,
   },
+  // KPI（重要KPI・KPI目標・売上目標）は1ページのタブにまとめた（2026-12-12）
   {
-    href: "/image-stock",
-    label: "画像ストック",
-    icon: Images,
+    href: "/kpi/dashboard",
+    label: "KPI管理",
+    icon: Target,
   },
   {
     // 「媒体攻略」「問い合わせ集計」は「アナリティクスダッシュボード」のタブにまとめた（2026-12-11）
@@ -98,6 +99,7 @@ const menuItems: MenuItem[] = [
     icon: Cpu,
   },
   {
+    // 画像ストックはナレッジダッシュボードのタブ（?tab=images）に移した（2026-12-12）
     href: "/knowledge/dashboard",
     label: "ナレッジダッシュボード",
     icon: ClipboardList,
