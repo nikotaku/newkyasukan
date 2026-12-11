@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/hooks/useAuth";
+import { useAdminStore } from "@/hooks/useAdminStore";
+import { PhoneReceptionToggle } from "@/components/phone/PhoneReceptionToggle";
 import SchedulePage from "./Schedule";
 import WebBookings from "./WebBookings";
 import EstamaSyncHistory from "./EstamaSyncHistory";
@@ -14,6 +16,7 @@ import MonthlyShift from "./MonthlyShift";
 // ?tab= が無いとき（サイドバーや ?new=1・?date= などの予約表の指定で来たとき）は「スケジュール」を開く。
 // 空き枠（slots）・概要（overview）のタブは2026-12-11に削除。?tab=slots・?tab=overview で来たときは
 // 下の TABS.some の判定に引っかからず「スケジュール」を開く（以前の /schedule/available-slots も同じ）。
+// タブの上に電話受付（IVRy 050-1721-2589）のON/OFFボタンを置く（どのタブでも同じ位置で押せる）。
 const TABS = [
   { value: "schedule", label: "スケジュール" },
   { value: "calendar", label: "カレンダー" },
@@ -23,6 +26,7 @@ const TABS = [
 
 export default function ScheduleDashboard() {
   const { user, loading: authLoading } = useAuth();
+  const { storeId } = useAdminStore();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
@@ -39,6 +43,7 @@ export default function ScheduleDashboard() {
     <AdminPageShell mainClassName="pt-[60px] px-3 pb-3 sm:px-6 sm:pb-6">
       <h1 className="sr-only">スケジュールダッシュボード</h1>
       <div className="mx-auto max-w-6xl">
+        {user && storeId && <PhoneReceptionToggle storeId={storeId} />}
         <Tabs value={tab} onValueChange={(value) => setParams({ tab: value }, { replace: true })}>
           <TabsList className="scrollbar-hide mb-3 flex h-auto w-full justify-start overflow-x-auto">
             {TABS.map((item) => (
