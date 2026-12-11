@@ -12,13 +12,15 @@ import SchedulePage from "./Schedule";
 import WebBookings from "./WebBookings";
 import AvailableSlots from "./AvailableSlots";
 import EstamaSyncHistory from "./EstamaSyncHistory";
+import MonthlyShift from "./MonthlyShift";
 
 // スケジュールダッシュボード（/schedule-dashboard）：予約表（/admin-schedule）の画面をそのまま初期表示にして、
-// 上にタブを並べ、予約一覧・空き枠・エスたま自動化履歴・概要（以前のダッシュボード）を入れる。
+// 上にタブを並べ、カレンダー（月間シフト）・予約一覧・空き枠・エスたま自動化履歴・概要（以前のダッシュボード）を入れる。
 // 中身は各ページを embedded で入れる（外枠は AdminPageShell）。
 // ?tab= が無いとき（サイドバーや ?new=1・?date= などの予約表の指定で来たとき）は「スケジュール」を開く。
 const TABS = [
   { value: "schedule", label: "スケジュール" },
+  { value: "calendar", label: "カレンダー" },
   { value: "reservations", label: "予約一覧" },
   { value: "slots", label: "空き枠" },
   { value: "estama", label: "エスたま自動化履歴" },
@@ -66,9 +68,9 @@ function Overview({ onOpen }: { onOpen: (tab: string, extra?: Record<string, str
     })();
   }, [storeId, storeLoading]);
 
-  const stats = [
+  const stats: { label: string; value?: number; unit: string; alert?: boolean; href?: string; go?: () => void }[] = [
     { label: "本日の予約", value: summary?.reservationsToday, unit: "件", go: () => onOpen("reservations", { source: "staff" }) },
-    { label: "本日の出勤", value: summary?.castsToday, unit: "名", href: "/schedule/monthly-shift" },
+    { label: "本日の出勤", value: summary?.castsToday, unit: "名", go: () => onOpen("calendar") },
     { label: "今月の予約", value: summary?.reservationsMonth, unit: "件", go: () => onOpen("reservations", { source: "staff" }) },
     { label: "未対応のWEB予約", value: summary ? summary.webUnhandled + summary.castFormUnhandled : undefined, unit: "件", alert: true,
       go: () => onOpen("reservations", { source: summary && summary.webUnhandled === 0 && summary.castFormUnhandled > 0 ? "cast_form" : "web_form" }) },
@@ -76,7 +78,7 @@ function Overview({ onOpen }: { onOpen: (tab: string, extra?: Record<string, str
 
   const pages: { label: string; sub: string; icon: LucideIcon; href?: string; tab?: string }[] = [
     { label: "スケジュール（予約表）", sub: "日ごとの予約表で予約の入力・変更", icon: CalendarDays, tab: "schedule" },
-    { label: "カレンダー", sub: "シフトの入力・支払い日の確認", icon: CalendarRange, href: "/schedule/monthly-shift" },
+    { label: "カレンダー", sub: "シフトの入力・支払い日の確認", icon: CalendarRange, tab: "calendar" },
   ];
   const tabs = [
     { tab: "reservations", label: "予約一覧", sub: "WEBフォーム・セラピストフォーム・スタッフ受付・えすたま仮予約", icon: Inbox },
@@ -100,7 +102,7 @@ function Overview({ onOpen }: { onOpen: (tab: string, extra?: Record<string, str
           );
           return stat.href
             ? <Link key={stat.label} to={stat.href}>{body}</Link>
-            : <button key={stat.label} type="button" className="text-left" onClick={stat.go}>{body}</button>;
+            : <button key={stat.label} type="button" className="text-left" onClick={() => stat.go?.()}>{body}</button>;
         })}
       </div>
 
@@ -167,6 +169,7 @@ export default function ScheduleDashboard() {
           <TabsContent value="schedule">
             {tab === "schedule" && <SchedulePage embedded />}
           </TabsContent>
+          <TabsContent value="calendar">{tab === "calendar" && <MonthlyShift embedded />}</TabsContent>
           <TabsContent value="reservations">{tab === "reservations" && <WebBookings embedded />}</TabsContent>
           <TabsContent value="slots">{tab === "slots" && <AvailableSlots embedded />}</TabsContent>
           <TabsContent value="estama">{tab === "estama" && <EstamaSyncHistory embedded />}</TabsContent>

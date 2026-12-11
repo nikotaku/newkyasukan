@@ -104,7 +104,10 @@ const roomColor = (room: string | null) => {
   return ROOM_PALETTE[h % ROOM_PALETTE.length];
 };
 
-export default function MonthlyShift() {
+// 月間シフト（カレンダー）。/schedule-dashboard の「カレンダー」タブでは embedded で中身だけを出し、
+// ヘッダー・サイドバー・外枠の余白はダッシュボードの外枠（AdminPageShell）に任せる。
+// 直接 /schedule/monthly-shift を開いたとき（通知の ?changes=1&month= など）はこれまで通り。
+export default function MonthlyShift({ embedded = false }: { embedded?: boolean } = {}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [dummyShifts, setDummyShifts] = useState<DummyShift[]>([]);
@@ -531,16 +534,18 @@ export default function MonthlyShift() {
   const isEditing = Boolean(editingId || editingDummyId);
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+    <div className={cn("bg-background", !embedded && "min-h-screen")}>
+      {!embedded && <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />}
+      {!embedded && <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />}
 
-      <main className="pt-[60px] md:ml-[240px] px-2 md:px-6 pb-2 md:pb-6 overflow-x-auto">
+      <main className={cn(
+        !embedded && "pt-[60px] md:ml-[240px] px-2 md:px-6 pb-2 md:pb-6 overflow-x-auto",
+      )}>
         {/* ヘッダー */}
         <div className="mb-4">
           {/* 1行目: タイトル + 月ナビ + シフト追加 */}
           <div className="flex flex-wrap items-center gap-2 mb-2">
-            <h1 className="text-lg font-bold mr-1">カレンダー</h1>
+            <h1 className={cn("text-lg font-bold mr-1", embedded && "sr-only")}>カレンダー</h1>
             {/* 月ナビ（まとまったグループ） */}
             <div className={viewMode === "kpi" ? "hidden" : "flex items-center gap-1 shrink-0"}>
               <Button size="sm" variant="outline" onClick={prevMonth} className="h-8 w-8 p-0"><ChevronLeft size={16} /></Button>
