@@ -13,10 +13,9 @@ type Step = {
   action?: { label: string; icon: LucideIcon; onClick: () => void };
 };
 
-export function TherapistSettlementGuide({ onOpenMenu, onOpenTransport, onOpenSettlement, onOpenCleaning }: {
+export function TherapistSettlementGuide({ onOpenMenu, onOpenTransport, onOpenCleaning }: {
   onOpenMenu: () => void;
   onOpenTransport: () => void;
-  onOpenSettlement: () => void;
   onOpenCleaning: () => void;
 }) {
   const steps: Step[] = [
@@ -60,7 +59,7 @@ export function TherapistSettlementGuide({ onOpenMenu, onOpenTransport, onOpenSe
         "内容を見たら「確認しました」を押すとカードが消えます",
         "承認されたあとは売上を直せません。間違えたときはお店に連絡してください",
       ],
-      action: { label: "精算・売上確認を開く", icon: Receipt, onClick: onOpenSettlement },
+      action: { label: "承認された精算を見る", icon: Receipt, onClick: onOpenMenu },
     },
     {
       title: "現金を預ける・不足分の受け取り方を選ぶ",
@@ -72,7 +71,7 @@ export function TherapistSettlementGuide({ onOpenMenu, onOpenTransport, onOpenSe
         "「次回出勤日に相殺」は、次の出勤日の精算に「前回の不足分」として自動で足されます",
         "黄色い「受け取り方を選ぶ」カードは、選ぶまで消えません",
       ],
-      action: { label: "精算・売上確認を開く", icon: Landmark, onClick: onOpenSettlement },
+      action: { label: "承認された精算を見る", icon: Landmark, onClick: onOpenMenu },
     },
     {
       title: "退室までに清掃報告を送る",
