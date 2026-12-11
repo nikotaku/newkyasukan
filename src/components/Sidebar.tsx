@@ -61,10 +61,10 @@ const menuItems: MenuItem[] = [
     label: "スケジュール",
     icon: Calendar,
     children: [
-      // 予約表（以前の日別予約情報）・予約一覧（以前のWEB予約受付）・空き枠・エスたま自動化履歴はスケジュールダッシュボードのタブ
-      // （/admin-schedule はウィジェット・着信・通知のリンク用にそのまま残している）
+      // 予約表（以前の日別予約情報）・カレンダー（月間シフト）・予約一覧（以前のWEB予約受付）・空き枠・エスたま自動化履歴は
+      // スケジュールダッシュボードのタブ（/admin-schedule・/schedule/monthly-shift はウィジェット・着信・通知のリンク用にそのまま残している）
       { href: "/schedule-dashboard", label: "スケジュールダッシュボード" },
-      { href: "/schedule/monthly-shift", label: "カレンダー" },
+      { href: "/schedule-dashboard?tab=calendar", label: "カレンダー" },
     ],
   },
   {
