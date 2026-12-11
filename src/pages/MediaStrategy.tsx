@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Sidebar } from "@/components/Sidebar";
 import { useAuth } from "@/hooks/useAuth";
@@ -7,6 +7,8 @@ import { useAdminStore } from "@/hooks/useAdminStore";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { TrafficAnalytics } from "@/components/marketing/TrafficAnalytics";
+import HpXOperations from "@/pages/HpXOperations";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
   Loader2, Upload, Trash2, X, Megaphone, Plus, Save,
@@ -16,6 +18,7 @@ import {
 /**
  * 媒体攻略：広告媒体（エスたま等）の攻略ガイドと、媒体ごとの掲載設定シート。
  * 攻略ガイドのスクリーンショットは cast-photos バケットの estama-guide/<セクション>/ に保存する。
+ * 上の段のタブで「X運用」（以前の /hp/x-operations のX運用表）も同じ画面で開ける（?tab=x）。
  */
 
 const BUCKET = "cast-photos";
@@ -468,6 +471,10 @@ function CouponTable({ mediaList, onUpdated }: { mediaList: MediaSetting[]; onUp
 export default function MediaStrategy() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [tab, setTab] = useState<"guide" | "sheet" | "coupons" | "traffic">("guide");
+  // 上の段のタブ：媒体攻略（既定） / X運用（?tab=x）
+  const [params, setParams] = useSearchParams();
+  const view: "media" | "x" = params.get("tab") === "x" ? "x" : "media";
+  const setView = (next: "media" | "x") => setParams(next === "x" ? { tab: "x" } : {}, { replace: true });
   const [mediaList, setMediaList] = useState<MediaSetting[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -479,7 +486,7 @@ export default function MediaStrategy() {
     if (!authLoading && !user) navigate("/login");
   }, [user, authLoading, navigate]);
 
-  useEffect(() => { document.title = "媒体攻略"; }, []);
+  useEffect(() => { document.title = view === "x" ? "X運用表" : "媒体攻略"; }, [view]);
 
   const fetchMedia = useCallback(async () => {
     setLoading(true);
@@ -511,7 +518,7 @@ export default function MediaStrategy() {
       <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       <main className="pt-[60px] md:ml-[240px]">
-        <div className="container mx-auto px-4 py-6 max-w-4xl">
+        <div className={cn("container mx-auto px-4 py-6", view === "x" ? "max-w-6xl" : "max-w-4xl")}>
           <h1 className="text-xl font-bold flex items-center gap-2 mb-1">
             <Megaphone size={20} className="text-primary" />
             媒体攻略
@@ -520,16 +527,35 @@ export default function MediaStrategy() {
             )}
           </h1>
           <p className="text-xs text-muted-foreground mb-4">
-            広告媒体の攻略メモと、媒体ごとの掲載設定をまとめる内部ページです。公開サイトには表示されません。
+            広告媒体の攻略メモと、媒体ごとの掲載設定・X（Twitter）の運用表をまとめる内部ページです。公開サイトには表示されません。
           </p>
 
+          {/* 上の段：媒体攻略 / X運用（X運用は以前のX運用表） */}
+          <div className="mb-5 flex max-w-full gap-1 overflow-x-auto rounded-lg bg-muted p-1">
+            {([["media", "媒体攻略"], ["x", "X運用"]] as const).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setView(key)}
+                className={cn(
+                  "shrink-0 rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors",
+                  view === key
+                    ? "bg-background text-primary shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {view === "x" ? <HpXOperations embedded /> : <>
           {/* タブ */}
-          <div className="flex gap-1 border-b mb-5">
+          <div className="flex gap-1 border-b mb-5 overflow-x-auto">
             {([["guide", "エスたま攻略"], ["sheet", "媒体設定シート"], ["coupons", "クーポン一覧"], ["traffic", "流入元分析"]] as const).map(([key, label]) => (
               <button
                 key={key}
                 onClick={() => setTab(key)}
-                className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+                className={`shrink-0 px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
                   tab === key
                     ? "border-primary text-primary"
                     : "border-transparent text-muted-foreground hover:text-foreground"
@@ -596,6 +622,7 @@ export default function MediaStrategy() {
           ) : (
             <TrafficAnalytics store={adminStore} />
           )}
+          </>}
         </div>
       </main>
     </div>

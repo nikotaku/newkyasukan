@@ -62,9 +62,7 @@ import Agreement from "./pages/Agreement";
 import RoomSettings from "./pages/RoomSettings";
 import SchedulePage from "./pages/Schedule";
 import MonthlyShift from "./pages/MonthlyShift";
-import BusinessFlow from "./pages/BusinessFlow";
 import HpDashboard from "./pages/HpDashboard";
-import HpXOperations from "./pages/HpXOperations";
 import HpKpiGoals from "./pages/HpKpiGoals";
 import SalesCustomerInfo from "./pages/SalesCustomerInfo";
 import SalesTherapistBreakdown from "./pages/SalesTherapistBreakdown";
@@ -87,6 +85,7 @@ import CustomerImport from "./pages/CustomerImport";
 import SalesClosing from "./pages/SalesClosing";
 import ImageStock from "./pages/ImageStock";
 import MediaStrategy from "./pages/MediaStrategy";
+import { MediaTabRedirect } from "./components/marketing/MediaTabRedirect";
 import PromotionSchedule from "./pages/PromotionSchedule";
 import InquiryStats from "./pages/InquiryStats";
 import Tasks from "./pages/Tasks";
@@ -202,12 +201,16 @@ const App = () => {
           <Route path="/hp/blog" element={<Navigate to="/hp/dashboard?tab=blog" replace />} />
           <Route path="/hp/dashboard" element={<HpDashboard />} />
           <Route path="/hp/article-creation" element={<Navigate to="/hp/dashboard?tab=news" replace />} />
-          <Route path="/hp/business-flow" element={<BusinessFlow />} />
+          {/* 業務フローはナレッジダッシュボードの「業務フロー」タブへ移した（2026-12-11）。旧URLは転送する */}
+          <Route path="/hp/business-flow" element={<Navigate to="/knowledge/dashboard?tab=flows" replace />} />
+          <Route path="/business-flow" element={<Navigate to="/knowledge/dashboard?tab=flows" replace />} />
           <Route path="/hp/top-banners" element={<Navigate to="/hp/dashboard?tab=banners" replace />} />
           <Route path="/hp/kpi-goals" element={<SalesTabRedirect tab="kpi" />} />
           <Route path="/hp/store-info" element={<Navigate to="/hp/dashboard?tab=store" replace />} />
           <Route path="/hp/sns-links" element={<Navigate to="/hp/dashboard?tab=sns" replace />} />
-          <Route path="/hp/x-operations" element={<HpXOperations />} />
+          {/* X運用表は媒体攻略の「X運用」タブへ移した（2026-12-11）。旧URLは転送する */}
+          <Route path="/hp/x-operations" element={<Navigate to="/marketing/media?tab=x" replace />} />
+          <Route path="/x-operations" element={<Navigate to="/marketing/media?tab=x" replace />} />
           <Route path="/hp/recommended-menu" element={<Navigate to="/hp/dashboard?tab=banners" replace />} />
           <Route path="/report" element={<Report />} />
           <Route path="/salary" element={<Salary />} />
@@ -222,6 +225,7 @@ const App = () => {
           <Route path="/templates" element={<Navigate to="/knowledge/dashboard?tab=templates" replace />} />
           <Route path="/image-stock" element={<ImageStock />} />
           <Route path="/marketing/media" element={<MediaStrategy />} />
+          <Route path="/media-strategy" element={<MediaTabRedirect />} />
           <Route path="/marketing/o2" element={<Navigate to="/education?tab=media" replace />} />
           <Route path="/promotion-schedule" element={<PromotionSchedule />} />
           <Route path="/inquiry-stats" element={<InquiryStats />} />

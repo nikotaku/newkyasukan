@@ -32,7 +32,9 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const rowsFor = (text: string | null | undefined, min: number, max: number) =>
   Math.min(max, Math.max(min, (text || "").split("\n").length));
 
-export default function BusinessFlow() {
+// embedded：ナレッジダッシュボードの「業務フロー」タブの中に出すときは、外側のヘッダー・サイドバー・余白を付けない
+// （2026-12-11 に /hp/business-flow からナレッジダッシュボードへ移した）
+export default function BusinessFlow({ embedded = false }: { embedded?: boolean } = {}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [flows, setFlows] = useState<Flow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -182,12 +184,7 @@ export default function BusinessFlow() {
     persist(updated, true);
   };
 
-  return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-
-      <main className="pt-[60px] md:ml-[240px] p-6">
+  const content = (
         <div className="max-w-4xl mx-auto">
           <div className="flex justify-between items-center mb-6">
             <div>
@@ -349,7 +346,15 @@ export default function BusinessFlow() {
             </div>
           )}
         </div>
-      </main>
+  );
+
+  if (embedded) return content;
+
+  return (
+    <div className="min-h-screen bg-background">
+      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
+      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <main className="pt-[60px] md:ml-[240px] p-6">{content}</main>
     </div>
   );
 }

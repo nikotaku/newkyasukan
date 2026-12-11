@@ -67,14 +67,11 @@ const menuItems: MenuItem[] = [
       { href: "/schedule/monthly-shift", label: "カレンダー" },
     ],
   },
+  // 業務フローはナレッジダッシュボードのタブ（?tab=flows）、X運用表は媒体攻略のタブ（?tab=x）に移した（2026-12-11）
   {
+    href: "/hp/dashboard",
     label: "HP",
     icon: Globe,
-    children: [
-      { href: "/hp/business-flow", label: "業務フロー" },
-      { href: "/hp/dashboard", label: "HPダッシュボード" },
-      { href: "/hp/x-operations", label: "X運用表" },
-    ],
   },
   {
     // SMSの機能はここにまとめる（受信箱・自動送信テンプレート（予約確定・サンクス・クーポン）・送信履歴）

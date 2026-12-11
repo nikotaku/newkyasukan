@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { addDays, differenceInCalendarDays, format } from "date-fns";
-import { AlertTriangle, BookOpen, FileText, KeyRound, Loader2, Search, Wallet } from "lucide-react";
+import { AlertTriangle, BookOpen, FileText, KeyRound, ListChecks, Loader2, Search, Wallet } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
@@ -10,27 +10,28 @@ import { supabase } from "@/integrations/supabase/client";
 // 押すとそれぞれのタブ（契約は詳細画面）を開く。
 
 type Row = Record<string, any>;
-type Hit = { kind: "knowledge" | "passwords" | "contracts" | "money"; id: string; title: string; sub?: string | null };
+type Hit = { kind: "knowledge" | "passwords" | "contracts" | "money" | "flows"; id: string; title: string; sub?: string | null };
 
 const db = supabase as unknown as { from: (table: string) => any };
-const KIND_LABEL: Record<Hit["kind"], string> = { knowledge: "ナレッジ", passwords: "ID・パスワード", contracts: "契約", money: "固定費" };
+const KIND_LABEL: Record<Hit["kind"], string> = { knowledge: "ナレッジ", passwords: "ID・パスワード", contracts: "契約", money: "固定費", flows: "業務フロー" };
 const yen = (n: number) => `¥${Math.round(n).toLocaleString()}`;
 
 export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: Record<string, string>) => void }) {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
-  const [data, setData] = useState<{ articles: Row[]; passwords: Row[]; contracts: Row[]; fixed: Row[] }>({ articles: [], passwords: [], contracts: [], fixed: [] });
+  const [data, setData] = useState<{ articles: Row[]; passwords: Row[]; contracts: Row[]; fixed: Row[]; flows: Row[] }>({ articles: [], passwords: [], contracts: [], fixed: [], flows: [] });
   const [query, setQuery] = useState("");
 
   useEffect(() => {
     void (async () => {
-      const [a, p, c, f] = await Promise.all([
+      const [a, p, c, f, fl] = await Promise.all([
         db.from("knowledge_articles").select("id,title,content,category"),
         db.from("password_entries").select("id,name,category,email,login_id,url"),
         db.from("facility_contracts").select("id,name,tags,contract_status,management_company,end_date,amount"),
         db.from("business_fixed_costs").select("id,item_name,amount,renewal_date,payment_day,contract_holder"),
+        db.from("business_flows").select("id,title,description,steps"),
       ]);
-      setData({ articles: a.data ?? [], passwords: p.data ?? [], contracts: c.data ?? [], fixed: f.data ?? [] });
+      setData({ articles: a.data ?? [], passwords: p.data ?? [], contracts: c.data ?? [], fixed: f.data ?? [], flows: fl.data ?? [] });
       setLoading(false);
     })();
   }, []);
@@ -44,6 +45,8 @@ export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: R
       ...data.passwords.filter((r) => has(r.name, r.category, r.email, r.login_id, r.url)).map((r) => ({ kind: "passwords" as const, id: r.id, title: r.name, sub: r.category })),
       ...data.contracts.filter((r) => has(r.name, r.management_company, ...(r.tags ?? []))).map((r) => ({ kind: "contracts" as const, id: r.id, title: r.name, sub: (r.tags ?? [])[0] })),
       ...data.fixed.filter((r) => has(r.item_name, r.contract_holder)).map((r) => ({ kind: "money" as const, id: r.id, title: r.item_name, sub: r.amount ? yen(r.amount) : null })),
+      ...data.flows.filter((r) => has(r.title, r.description, ...(Array.isArray(r.steps) ? r.steps.flatMap((s: Row) => [s?.text, s?.note]) : [])))
+        .map((r) => ({ kind: "flows" as const, id: r.id, title: r.title, sub: `${(r.steps ?? []).length}ステップ` })),
     ].slice(0, 40);
   }, [data, query]);
 
@@ -51,6 +54,7 @@ export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: R
     if (hit.kind === "contracts") navigate(`/facilities/contracts/${hit.id}`);
     else if (hit.kind === "knowledge") onOpen("knowledge", { article: hit.id });
     else if (hit.kind === "passwords") onOpen("passwords", { q: hit.title });
+    else if (hit.kind === "flows") onOpen("flows");
     else onOpen("money");
   };
 
@@ -80,6 +84,7 @@ export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: R
     { label: "契約", value: `${activeContracts}件`, sub: "解約済みを除く", icon: FileText, tab: "contracts" },
     { label: "ID・パスワード", value: `${data.passwords.length}件`, sub: "サービスのログイン", icon: KeyRound, tab: "passwords" },
     { label: "ナレッジ", value: `${data.articles.length}件`, sub: "記事", icon: BookOpen, tab: "knowledge" },
+    { label: "業務フロー", value: `${data.flows.length}件`, sub: "業務の手順", icon: ListChecks, tab: "flows" },
   ];
 
   return (
@@ -87,7 +92,7 @@ export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: R
       <div className="relative">
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <Input value={query} onChange={(e) => setQuery(e.target.value)} className="h-11 pl-9"
-          placeholder="ナレッジ・ID・契約・固定費をまとめて探す" />
+          placeholder="ナレッジ・業務フロー・ID・契約・固定費をまとめて探す" />
       </div>
 
       {query.trim() ? (
@@ -114,7 +119,7 @@ export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: R
         <div className="flex justify-center py-10"><Loader2 className="animate-spin text-muted-foreground" /></div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
             {stats.map(({ label, value, sub, icon: Icon, tab }) => (
               <button key={label} type="button" onClick={() => onOpen(tab)} className="text-left">
                 <Card className="h-full transition-colors hover:border-primary/40">
