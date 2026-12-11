@@ -120,7 +120,7 @@ interface EntryPhotoViewer {
   total: number;
 }
 
-type View = "menu" | "settlement" | "transport" | "entry" | "customers" | "upcoming" | "promotion" | "sns" | "profile" | "photos" | "photo-review" | "notices" | "manual";
+type View = "menu" | "settlement" | "transport" | "entry" | "customers" | "upcoming" | "promotion" | "sns" | "profile" | "photos" | "photo-review" | "notices" | "manual" | "settlement-guide";
 
 interface UpcomingReservation {
   id: string;
