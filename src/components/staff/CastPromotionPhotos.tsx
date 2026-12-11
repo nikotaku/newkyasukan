@@ -251,7 +251,7 @@ export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: 
       {/* 拡大プレビュー（ダイアログの中でも開けるよう、body へ直接出す） */}
       {previewUrl && preview !== null && typeof document !== "undefined" && createPortal(
         <div
-          className="fixed inset-0 z-[120] flex flex-col bg-black/90 p-3"
+          className="pointer-events-auto fixed inset-0 z-[120] flex flex-col bg-black/90 p-3"
           onClick={(event) => { event.stopPropagation(); setPreview(null); }}
           onPointerDown={(event) => event.stopPropagation()}
           role="dialog"
