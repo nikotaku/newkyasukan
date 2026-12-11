@@ -18,7 +18,7 @@ import { Plus, ChevronLeft, ChevronRight, Trash2, LayoutGrid, CalendarDays, Chec
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { ESTHE_RANKING_ACTIVE } from "@/lib/mediaRegistration";
-import { useStore } from "@/hooks/useStore";
+import { useAdminStore } from "@/hooks/useAdminStore";
 import { runQueuedEstamaAutomation } from "@/lib/estamaAutomation";
 import { calculateMonthlyRoomOccupancy } from "@/lib/roomOccupancy";
 import { ENKA_ROOMS, ROOM_ADDRESS_HINT, canonicalRoomName } from "@/lib/storeRooms";
@@ -207,7 +207,10 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
   };
 
   const { user, isAdmin, loading: authLoading } = useAuth();
-  const { storeId } = useStore();
+  // どの店舗のシフトを出すかは、ほかの管理画面（予約表・概要・エスたま自動化履歴）と同じく
+  // ログイン中のアカウントの店舗（useAdminStore）で決める。ドメインから引く useStore では
+  // この画面が既定店舗（過去データ）を見てしまい、シフトが空になっていた（?store=tsuyaka では正しく出る）。
+  const { storeId } = useAdminStore();
   const navigate = useNavigate();
 
   const triggerEstamaSync = () => {
