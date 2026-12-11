@@ -1,4 +1,5 @@
 import { AdminPageShell } from "@/components/AdminPageShell";
+import { Link } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { addDays, format, startOfMonth, startOfWeek } from "date-fns";
 import { CheckCircle2, ExternalLink, Loader2, Minus, Pencil, Plus, Target, Trash2, X } from "lucide-react";
@@ -30,6 +31,7 @@ type KpiItem = {
 
 type Draft = { title: string; cadence: KpiCadence; target: string; note: string };
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as unknown as { from: (table: string) => any };
 
 const CADENCES: Array<{ value: KpiCadence; label: string; group: string; badge: string; bar: string }> = [
@@ -191,7 +193,7 @@ export default function HpKpiGoals({ embedded = false }: { embedded?: boolean } 
       <div className="mx-auto max-w-6xl space-y-6">
         <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h1 className="text-2xl font-bold">KPI管理</h1>
+            <h1 className={embedded ? "text-xl font-bold" : "text-2xl font-bold"}>{embedded ? "KPI目標・管理" : "KPI管理"}</h1>
             <p className="mt-1 text-sm text-muted-foreground">
               {store?.name ?? "店舗"}のKPIを自由に追加できます。作業を終えたら「＋」で実施数を記録してください。
             </p>
@@ -199,7 +201,7 @@ export default function HpKpiGoals({ embedded = false }: { embedded?: boolean } 
           <div className="flex gap-2">
             <Button onClick={() => startNew()} disabled={editingId !== null}><Plus size={16} className="mr-1" />KPIを追加</Button>
             <Button asChild variant="outline">
-              <a href="/sales/monthly-target"><ExternalLink size={16} className="mr-2" />売上目標</a>
+              <Link to="/kpi/dashboard?tab=monthly-target"><ExternalLink size={16} className="mr-2" />売上目標</Link>
             </Button>
           </div>
         </header>

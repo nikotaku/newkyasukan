@@ -12,11 +12,14 @@ import BusinessFixedCosts from "./BusinessFixedCosts";
 import BusinessBankAccounts from "./BusinessBankAccounts";
 import PurchaseOrders from "./PurchaseOrders";
 import BusinessFlow from "./BusinessFlow";
+import ImageStock from "./ImageStock";
 
 // ナレッジダッシュボード（/knowledge/dashboard）：以前の「引き継ぎセンター」を1ページのタブにまとめた（設定・HPダッシュボードと同じ作り）。
 // 中身は今までの各ページを embedded で入れている。以前のURLは App.tsx で該当のタブへ転送する。
 const TABS = [
   { value: "overview", label: "概要" },
+  // 画像ストック（以前の /image-stock）もナレッジのタブにまとめた（2026-12-12）。よく使うので概要の隣に置く
+  { value: "images", label: "画像ストック" },
   { value: "knowledge", label: "ナレッジ・テンプレート" },
   { value: "passwords", label: "ID・パスワード" },
   { value: "contracts", label: "契約・お金" },
@@ -71,6 +74,7 @@ export default function KnowledgeDashboard() {
           <TabsContent value="flows">{tab === "flows" && <BusinessFlow embedded />}</TabsContent>
           <TabsContent value="rooms"><FacilitiesEquipment embedded /></TabsContent>
           <TabsContent value="orders"><PurchaseOrders embedded /></TabsContent>
+          <TabsContent value="images">{tab === "images" && <ImageStock embedded />}</TabsContent>
         </Tabs>
       </div>
     </AdminPageShell>

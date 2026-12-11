@@ -2,15 +2,12 @@ import SalesMonthlyClosing from "./SalesMonthlyClosing";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import SalesDailySales from "./SalesDailySales";
-import HpKpiGoals from "./HpKpiGoals";
 import PaymentManagement from "./PaymentManagement";
 import SalesPendingReports from "./SalesPendingReports";
 import SalesMonthlySales from "./SalesMonthlySales";
 import SalesCardSales from "./SalesCardSales";
 import SalesPayPaySales from "./SalesPayPaySales";
 import SalesPriceAnalysis from "./SalesPriceAnalysis";
-import SalesMonthlySalesTarget from "./SalesMonthlySalesTarget";
-import SalesDailySalesTarget from "./SalesDailySalesTarget";
 import SalesExpenseInput from "./SalesExpenseInput";
 import Expenses from "./Expenses";
 import SalesDeductionSummary from "./SalesDeductionSummary";
@@ -211,6 +208,7 @@ function SalesOverview({ embedded = false }: { embedded?: boolean } = {}) {
 
 
 // 売上ダッシュボードのメニュー（すべて横スクロールのタブ。以前のページのURLは SalesTabRedirect でここへ）
+// KPI・目標（KPI管理・月別／日别売上目標）は「KPI管理」（/kpi/dashboard）のタブにまとめた（2026-12-12）。
 const SALES_TABS: { value: string; label: string; render: () => ReactNode }[] = [
   { value: "overview", label: "概要", render: () => <SalesOverview embedded /> },
   { value: "pending", label: "確認待ち", render: () => <SalesPendingReports embedded /> },
@@ -220,13 +218,10 @@ const SALES_TABS: { value: string; label: string; render: () => ReactNode }[] = 
   { value: "card", label: "カード売上", render: () => <SalesCardSales embedded /> },
   { value: "paypay", label: "PayPay売上", render: () => <SalesPayPaySales embedded /> },
   { value: "price", label: "単価分析", render: () => <SalesPriceAnalysis embedded /> },
-  { value: "monthly-target", label: "月別売上目標", render: () => <SalesMonthlySalesTarget embedded /> },
-  { value: "daily-target", label: "日別売上目標", render: () => <SalesDailySalesTarget embedded /> },
   { value: "expense-input", label: "経費入力", render: () => <SalesExpenseInput embedded /> },
   { value: "expense-list", label: "経費管理", render: () => <Expenses embedded /> },
   { value: "deduction", label: "控除集計", render: () => <SalesDeductionSummary embedded /> },
   { value: "referral", label: "紹介報酬", render: () => <SalesReferralFees embedded /> },
-  { value: "kpi", label: "KPI管理", render: () => <HpKpiGoals embedded /> },
   { value: "payments", label: "支払い管理", render: () => <PaymentManagement embedded /> },
 ];
 

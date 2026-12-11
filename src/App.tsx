@@ -83,8 +83,8 @@ import CastImport from "./pages/CastImport";
 import ReservationImport from "./pages/ReservationImport";
 import CustomerImport from "./pages/CustomerImport";
 import SalesClosing from "./pages/SalesClosing";
-import ImageStock from "./pages/ImageStock";
 import AnalyticsDashboard from "./pages/AnalyticsDashboard";
+import KpiDashboard from "./pages/KpiDashboard";
 import { AnalyticsTabRedirect } from "./components/marketing/AnalyticsTabRedirect";
 import PromotionSchedule from "./pages/PromotionSchedule";
 import Tasks from "./pages/Tasks";
@@ -205,7 +205,7 @@ const App = () => {
           <Route path="/hp/business-flow" element={<Navigate to="/knowledge/dashboard?tab=flows" replace />} />
           <Route path="/business-flow" element={<Navigate to="/knowledge/dashboard?tab=flows" replace />} />
           <Route path="/hp/top-banners" element={<Navigate to="/hp/dashboard?tab=banners" replace />} />
-          <Route path="/hp/kpi-goals" element={<SalesTabRedirect tab="kpi" />} />
+          <Route path="/hp/kpi-goals" element={<Navigate to="/kpi/dashboard?tab=goals" replace />} />
           <Route path="/hp/store-info" element={<Navigate to="/hp/dashboard?tab=store" replace />} />
           <Route path="/hp/sns-links" element={<Navigate to="/hp/dashboard?tab=sns" replace />} />
           {/* X運用表は媒体攻略の「X運用」タブへ移した（2026-12-11）。旧URLは転送する */}
@@ -223,7 +223,7 @@ const App = () => {
           <Route path="/knowledge" element={<Navigate to="/knowledge/dashboard?tab=knowledge" replace />} />
           <Route path="/knowledge/passwords" element={<Navigate to="/knowledge/dashboard?tab=passwords" replace />} />
           <Route path="/templates" element={<Navigate to="/knowledge/dashboard?tab=templates" replace />} />
-          <Route path="/image-stock" element={<ImageStock />} />
+          <Route path="/image-stock" element={<Navigate to="/knowledge/dashboard?tab=images" replace />} />
           {/* 媒体攻略・問い合わせ集計は「アナリティクスダッシュボード」にまとめた（2026-12-11）。旧URLは各タブへ転送する */}
           <Route path="/analytics/dashboard" element={<AnalyticsDashboard />} />
           <Route path="/marketing/media" element={<AnalyticsTabRedirect tab="media" />} />
@@ -233,6 +233,8 @@ const App = () => {
           <Route path="/inquiry-stats" element={<AnalyticsTabRedirect tab="inquiry" />} />
           <Route path="/cti-calls" element={<CtiCalls />} />
           <Route path="/sales" element={<SalesDashboard />} />
+          {/* KPI・目標（重要KPI・KPI目標・売上目標）は「KPI管理」のタブにまとめた（2026-12-12） */}
+          <Route path="/kpi/dashboard" element={<KpiDashboard />} />
           <Route path="/sales/data" element={<SalesData />} />
           <Route path="/sales/customer-info" element={<SalesCustomerInfo />} />
           <Route path="/sales/closing" element={<SalesClosing />} />
@@ -247,8 +249,8 @@ const App = () => {
           <Route path="/sales/paypay-sales" element={<SalesTabRedirect tab="paypay" />} />
           <Route path="/sales/advertising-cost" element={<SalesAdvertisingCost />} />
           <Route path="/sales/referral-fees" element={<SalesTabRedirect tab="referral" />} />
-          <Route path="/sales/monthly-target" element={<SalesTabRedirect tab="monthly-target" />} />
-          <Route path="/sales/daily-target" element={<SalesTabRedirect tab="daily-target" />} />
+          <Route path="/sales/monthly-target" element={<Navigate to="/kpi/dashboard?tab=monthly-target" replace />} />
+          <Route path="/sales/daily-target" element={<Navigate to="/kpi/dashboard?tab=daily-target" replace />} />
           <Route path="/sales/expense-input" element={<SalesTabRedirect tab="expense-input" />} />
           {/* システムの設定は設定ダッシュボード（/system/dashboard?tab=…）にまとめた。以前のURLは該当のタブへ */}
           <Route path="/system/dashboard" element={<SettingsDashboard />} />
