@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Edit, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera } from "lucide-react";
+import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Plus, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { format, addDays } from "date-fns";
@@ -590,7 +590,6 @@ export default function TherapistPortal() {
   };
 
   const menuItems = [
-    { title: "2媒体投稿", description: "O2・魂セラピストへ同時投稿", icon: Edit, action: () => navigate(`/therapist/${token}/posts`) },
     { title: "バック表", description: "コース別・オプション別のバック率を確認", icon: Receipt, action: () => setShowBackRates(true) },
     { title: "顧客カルテ", description: "担当したお客様の好み・来店履歴を確認", icon: Users, action: () => setView("customers") },
     { title: "プロフィール・写真・SNS", description: "プロフィールの入力・写真を送る・X/O2のログイン情報", icon: PencilLine, action: () => setView("profile") },
@@ -880,6 +879,9 @@ export default function TherapistPortal() {
               </div>
             );
           })()}
+
+          {/* ＋ボタン（右下固定）に隠れないよう、最後に余白をとる */}
+          <div className="h-16" aria-hidden="true" />
 
           </div>
         )}
@@ -1439,6 +1441,20 @@ export default function TherapistPortal() {
           </div>
         )}
       </main>
+
+      {/* 2媒体投稿（O2・魂セラピストへ同時投稿）は＋ボタンだけにする */}
+      {view === "menu" && token && (
+        <div className="fixed bottom-5 right-5 z-20">
+          <Button
+            aria-label="2媒体投稿"
+            title="2媒体投稿"
+            onClick={() => navigate(`/therapist/${token}/posts`)}
+            className="rounded-full h-14 w-14 shadow-lg p-0"
+          >
+            <Plus size={24} />
+          </Button>
+        </div>
+      )}
 
       {/* 入室案内写真の全画面表示 */}
       <Dialog
