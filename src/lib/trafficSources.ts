@@ -11,6 +11,8 @@ export interface TrafficRow {
   content: string;
   landing_path: string;
   visits: number;
+  /** HP内の記事・クーポン・バナーから予約ボタンを押した数（訪問とは別数え） */
+  cta_clicks?: number;
 }
 
 export interface SourceTotal {
@@ -20,6 +22,14 @@ export interface SourceTotal {
   label: string;
   visits: number;
   /** 全体に占める割合（％・小数第1位まで） */
+  share: number;
+}
+
+export interface CtaTotal {
+  source: string;
+  label: string;
+  clicks: number;
+  /** 予約ボタンのクリック全体に占める割合（％・小数第1位まで） */
   share: number;
 }
 
@@ -51,6 +61,18 @@ const SOURCE_LABELS: Record<string, string> = {
   "l.facebook.com": "Facebook",
   bing: "Bing",
   "bing.com": "Bing",
+  // 外部媒体・HP内導線のタグ（保存したタグと同じ名前で出す）
+  o2: "O2（m-sns.net）",
+  portal_other: "その他ポータル",
+  offline: "オフライン（QR・名刺）",
+  sms: "顧客SMS",
+  email: "メール" ,
+  hp_news: "HPニュース記事",
+  hp_blog: "店長ブログ記事",
+  hp_coupon: "HPクーポン・キャンペーン",
+  hp_home: "HPトップ・バナー",
+  hp_schedule: "HP出勤情報",
+  hp_cast: "HPセラピスト詳細",
 };
 
 export function sourceLabel(source: string): string {
@@ -82,6 +104,31 @@ export function summarizeTrafficBySource(rows: TrafficRow[]): SourceTotal[] {
 /** 全体の件数（期間内の流入セッション合計）。 */
 export function totalTraffic(rows: TrafficRow[]): number {
   return rows.reduce((sum, row) => sum + (Number(row.visits) || 0), 0);
+}
+
+/** HP内の予約ボタン（記事・クーポン・バナー）のクリック数合計。 */
+export function totalCtaClicks(rows: TrafficRow[]): number {
+  return rows.reduce((sum, row) => sum + (Number(row.cta_clicks) || 0), 0);
+}
+
+/** どの導線の予約ボタンから何件予約フォームへ進んだかを多い順にまとめる。 */
+export function summarizeCtaBySource(rows: TrafficRow[]): CtaTotal[] {
+  const totals = new Map<string, number>();
+  rows.forEach((row) => {
+    const clicks = Number(row.cta_clicks) || 0;
+    if (clicks <= 0) return;
+    const key = (row.source ?? "").trim() || "direct";
+    totals.set(key, (totals.get(key) ?? 0) + clicks);
+  });
+  const total = [...totals.values()].reduce((sum, clicks) => sum + clicks, 0);
+  return [...totals.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([source, clicks]) => ({
+      source,
+      label: sourceLabel(source),
+      clicks,
+      share: total > 0 ? Math.round((clicks / total) * 1000) / 10 : 0,
+    }));
 }
 
 /** 選んだ流入元だけで明細を絞り込む。null なら全件。 */

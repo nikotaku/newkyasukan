@@ -3366,6 +3366,7 @@ export type Database = {
         Row: {
           campaign: string
           content: string
+          cta_clicks: number
           date: string
           landing_path: string
           medium: string
@@ -3376,6 +3377,7 @@ export type Database = {
         Insert: {
           campaign?: string
           content?: string
+          cta_clicks?: number
           date: string
           landing_path?: string
           medium?: string
@@ -3386,6 +3388,7 @@ export type Database = {
         Update: {
           campaign?: string
           content?: string
+          cta_clicks?: number
           date?: string
           landing_path?: string
           medium?: string
@@ -6952,6 +6955,7 @@ export type Database = {
       }
       record_page_view: {
         Args: {
+          p_internal_cta?: boolean
           p_is_new_daily_visitor?: boolean
           p_is_new_session?: boolean
           p_path: string

@@ -24,7 +24,9 @@ import {
   filterTrafficRows,
   sourceLabel,
   suggestedLinkLabel,
+  summarizeCtaBySource,
   summarizeTrafficBySource,
+  totalCtaClicks,
   totalTraffic,
   type TrafficRow,
 } from "@/lib/trafficSources";
@@ -117,7 +119,7 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
     setLoading(true);
     const { data, error } = await supabase
       .from("hp_analytics_traffic")
-      .select("date,source,medium,campaign,content,landing_path,visits")
+      .select("date,source,medium,campaign,content,landing_path,visits,cta_clicks")
       .eq("store_id", store.id)
       .gte("date", localDate(days - 1))
       .order("date", { ascending: false })
@@ -166,6 +168,8 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
   }, [selectedSource, sourceTotals]);
 
   const total = useMemo(() => totalTraffic(analyticsRows), [analyticsRows]);
+  const ctaTotals = useMemo(() => summarizeCtaBySource(analyticsRows), [analyticsRows]);
+  const ctaTotal = useMemo(() => totalCtaClicks(analyticsRows), [analyticsRows]);
   const visibleRows = useMemo(() => filterTrafficRows(analyticsRows, selectedSource), [analyticsRows, selectedSource]);
   const campaignCount = useMemo(() => new Set(analyticsRows.map((row) => row.campaign).filter(Boolean)).size, [analyticsRows]);
   const landingCount = useMemo(() => new Set(analyticsRows.map((row) => row.landing_path || "/")).size, [analyticsRows]);
@@ -354,6 +358,29 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
               </ul>
             </div>
 
+            {ctaTotals.length > 0 && (
+              <div className="mb-4 rounded-lg border p-3">
+                <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="text-xs font-semibold">予約ボタンのクリック（HP内の記事・クーポン・バナーから）</p>
+                  <p className="text-[11px] text-muted-foreground">合計 {ctaTotal}件（訪問数とは別に数えています）</p>
+                </div>
+                <ul className="space-y-1.5">
+                  {ctaTotals.map((item) => (
+                    <li key={item.source} className="flex items-center gap-2 text-xs">
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      <span className="shrink-0 font-bold tabular-nums">{item.clicks}件</span>
+                      <span className="w-10 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">{formatShare(item.share)}%</span>
+                      <span className="w-24 shrink-0">
+                        <span className="block h-1.5 overflow-hidden rounded-full bg-muted">
+                          <span className="block h-full rounded-full bg-primary/60" style={{ width: `${Math.max(item.share, 2)}%` }} />
+                        </span>
+                      </span>
+                    </li>
+                   ))}
+                </ul>
+              </div>
+            )}
+
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <p className="text-xs font-semibold">日別・キャンペーン別の明細</p>
@@ -383,6 +410,7 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
                   <th className="px-3 py-2.5 text-left">設置場所</th>
                   <th className="px-3 py-2.5 text-left">入口ページ</th>
                   <th className="px-3 py-2.5 text-right">件数</th>
+                  <th className="px-3 py-2.5 text-right">予約CTA</th>
                 </tr></thead>
                 <tbody>
                   {visibleRows.map((row) => (
@@ -394,6 +422,7 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
                       <td className="px-3 py-2.5">{row.content || "-"}</td>
                       <td className="max-w-48 truncate px-3 py-2.5 font-mono">{row.landing_path || "/"}</td>
                       <td className="px-3 py-2.5 text-right font-bold">{row.visits}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{row.cta_clicks ? row.cta_clicks : "-"}</td>
                     </tr>
                   ))}
                 </tbody>

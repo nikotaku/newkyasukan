@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Gift, Megaphone, TicketPercent } from "lucide-react";
 import { PublicNavigation } from "@/components/public/PublicNavigation";
 import { PublicFooter } from "@/components/public/PublicFooter";
+import { bookingPath, withBookingUtm } from "@/lib/bookingAttribution";
 import { FixedBottomBar } from "@/components/public/FixedBottomBar";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
@@ -141,7 +142,7 @@ export default function Campaigns() {
                 return (
                   <article key={banner.id} className="overflow-hidden rounded-xl border shadow-lg" style={{ borderColor: "var(--pub-border,#4a2740)", backgroundColor: "var(--pub-card,#211320)" }}>
                     {banner.link_url ? (
-                      <a href={banner.link_url} target={banner.link_url.startsWith("http") ? "_blank" : undefined} rel="noreferrer">{image}</a>
+                      <a href={withBookingUtm(banner.link_url, { source: "hp_coupon", medium: "cta", campaign: `banner_${banner.id}`, content: "campaign_banner" })} target={banner.link_url.startsWith("http") ? "_blank" : undefined} rel="noreferrer">{image}</a>
                     ) : image}
                     {banner.title && <p className="px-4 py-3 text-sm font-medium">{banner.title}</p>}
                   </article>
@@ -199,7 +200,7 @@ export default function Campaigns() {
         )}
 
         <div className="text-center">
-          <Link to="/booking">
+          <Link to={bookingPath({ source: "hp_coupon", medium: "cta", campaign: "campaigns_page", content: "campaign_footer" })}>
             <Button size="lg" style={{ backgroundColor: "var(--pub-accent,#d4547a)", color: "#fff" }}>キャンペーンを使って予約する</Button>
           </Link>
         </div>

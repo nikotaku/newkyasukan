@@ -23,6 +23,7 @@ import { CastHeroBannerSlide } from "@/components/public/CastHeroBannerSlide";
 import { StorageImage } from "@/components/StorageImage";
 import { shiftBreaks } from "@/lib/shiftBreak";
 import { heroBannerDestination } from "@/lib/ririkaMomokaCampaign";
+import { bookingPath, withBookingUtm } from "@/lib/bookingAttribution";
 
 /**
  * 艶華専用トップページ（デフォルト店舗以外で "/" に表示）。
@@ -404,7 +405,7 @@ export default function EnkaHome() {
                 return (
                   <Link
                     key={item.key}
-                    to={`/booking?castId=${item.banner.castId}&date=${today}`}
+                    to={bookingPath({ source: "hp_home", medium: "hero", campaign: "cast_banner", content: item.banner.castId }, `castId=${item.banner.castId}&date=${today}`)}
                     aria-label={`${item.banner.name}さんを予約する`}
                     aria-hidden={!active}
                     tabIndex={active ? 0 : -1}
@@ -416,8 +417,12 @@ export default function EnkaHome() {
                   </Link>
                 );
               }
-              const destination = heroBannerDestination(item.url);
-              const isRirikaMomokaBanner = destination !== "/schedule";
+              const destination = withBookingUtm(heroBannerDestination(item.url), {
+                source: "hp_home",
+                medium: "hero",
+                campaign: "ririka_momoka_banner",
+              });
+              const isRirikaMomokaBanner = heroBannerDestination(item.url) !== "/schedule";
               return (
                 <Link
                   key={item.key}
@@ -517,7 +522,7 @@ export default function EnkaHome() {
                   </div>
                 </div>
                 <Link
-                  to="/booking"
+                  to={bookingPath({ source: "hp_coupon", medium: "cta", campaign: featuredDiscount.name, content: "home_news_coupon" })}
                   onClick={() => trackPublicEvent("booking_cta_click", { placement: "home_news_coupon", method: "web" })}
                   className="shrink-0 rounded-lg px-4 py-2.5 text-center text-sm font-bold text-white"
                   style={{ backgroundColor: "var(--pub-accent,#d4547a)" }}
@@ -595,7 +600,7 @@ export default function EnkaHome() {
                           </div>
                         )}
                         {article.action_url && (
-                          <a href={article.action_url} target={article.action_url.startsWith("http") ? "_blank" : undefined} rel="noopener noreferrer" className="mb-4 block rounded-lg px-4 py-3 text-center text-sm font-bold text-white" style={{ backgroundColor: "var(--pub-accent,#d4547a)" }} onClick={() => trackPublicEvent("booking_cta_click", { placement: "home_news_article", article_id: article.id })}>詳細・予約はこちら</a>
+                          <a href={withBookingUtm(article.action_url, { source: "hp_news", medium: "article", campaign: article.id, content: "news_article" })} target={article.action_url.startsWith("http") ? "_blank" : undefined} rel="noopener noreferrer" className="mb-4 block rounded-lg px-4 py-3 text-center text-sm font-bold text-white" style={{ backgroundColor: "var(--pub-accent,#d4547a)" }} onClick={() => trackPublicEvent("booking_cta_click", { placement: "home_news_article", article_id: article.id })}>詳細・予約はこちら</a>
                         )}
                         {article.content && (
                           <div className="space-y-2 text-sm leading-relaxed" style={{ color: "var(--pub-text-mid,#dfc0cf)" }}>
@@ -628,7 +633,7 @@ export default function EnkaHome() {
                             <a href={lineUrl} target="_blank" rel="noreferrer" className="rounded-lg border px-3 py-3 text-center text-sm font-bold" style={{ borderColor: "var(--pub-accent,#d4547a)" }}>
                               公式LINEで予約
                             </a>
-                            <Link to="/booking" className="rounded-lg px-3 py-3 text-center text-sm font-bold text-white" style={{ backgroundColor: "var(--pub-accent,#d4547a)" }}>
+                            <Link to={bookingPath({ source: "hp_news", medium: "article", campaign: article.id, content: "news_article_form" })} className="rounded-lg px-3 py-3 text-center text-sm font-bold text-white" style={{ backgroundColor: "var(--pub-accent,#d4547a)" }}>
                               Web予約フォーム
                             </Link>
                           </div>
@@ -688,7 +693,7 @@ export default function EnkaHome() {
             <Heading en="PLAN" ja="おすすめプラン" />
             <div className="space-y-4">
               {planBanners.map((b, i) => (
-                <Link key={i} to="/booking" className="block rounded-xl overflow-hidden border" style={{ borderColor: "var(--pub-border,#4a2740)" }}>
+                <Link key={i} to={bookingPath({ source: "hp_home", medium: "plan_banner", campaign: "plan_banner", content: `plan_${i + 1}` })} className="block rounded-xl overflow-hidden border" style={{ borderColor: "var(--pub-border,#4a2740)" }}>
                   <img src={b} alt={`${storeName} プラン${i + 1}`} loading="lazy" className="w-full h-auto" />
                 </Link>
               ))}
@@ -800,7 +805,7 @@ export default function EnkaHome() {
               </Button>
             </a>
           )}
-          <Link to="/booking">
+          <Link to={bookingPath({ source: "hp_home", medium: "footer_cta", campaign: "home_footer" })}>
             <Button
               size="lg"
               variant="outline"

@@ -4,10 +4,13 @@ import { supabase } from "@/integrations/supabase/client";
 import { useStore } from "@/hooks/useStore";
 import { isBot, isPublicPath } from "@/lib/publicTraffic";
 import { markSelfTrafficExcluded, selfTrafficMode } from "@/lib/selfTraffic";
+import { readInternalCta } from "@/lib/bookingAttribution";
 
 // 公開ページのアクセス計測。どこを数えるか（管理画面を数えない）は lib/publicTraffic で判定する。
 // 2026-12-11：管理画面のパス（/schedule-dashboard など）が計測されていたのと、
 // ログイン中（オーナー・スタッフ・セラピスト）の自分のアクセスも混ざっていたのを直した。
+// 同じ日に、HP内の記事・クーポン・バナーから予約フォームへ進んだCTAクリックも
+// hp_analytics_traffic（cta_clicks）に載るようにした。日次の訪問数（visits）は増やさない。
 
 interface Attribution {
   source: string;
@@ -110,6 +113,10 @@ export function usePageTracking() {
         }
       }
 
+      // HP内の記事・クーポン・バナーから予約フォームへ進んだ場合（同一セッションの2ページ目以降も記録する）
+      const internalCta = readInternalCta(location.search, location.pathname);
+      const trafficAttribution = internalCta ?? attribution;
+
       // 日次ユニーク訪問者（同一ブラウザ・同一日は1カウント）
       const today = new Date().toISOString().slice(0, 10);
       const visitorKey = `last_visit:${storeId}`;
@@ -123,11 +130,12 @@ export function usePageTracking() {
           p_store_id: storeId,
           p_is_new_session: isNewSession,
           p_is_new_daily_visitor: isNewDailyVisitor,
-          p_utm_source: attribution.source || null,
-          p_utm_medium: attribution.medium || null,
-          p_utm_campaign: attribution.campaign || null,
-          p_utm_content: attribution.content || null,
-          p_referrer_host: attribution.referrerHost || null,
+          p_utm_source: trafficAttribution.source || null,
+          p_utm_medium: trafficAttribution.medium || null,
+          p_utm_campaign: trafficAttribution.campaign || null,
+          p_utm_content: trafficAttribution.content || null,
+          p_referrer_host: internalCta ? null : attribution.referrerHost || null,
+          p_internal_cta: Boolean(internalCta),
         })
         .then(() => {}, () => {});
     })();

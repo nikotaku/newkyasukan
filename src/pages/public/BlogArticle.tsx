@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useStore } from "@/hooks/useStore";
 import { useStoreContact } from "@/hooks/useStoreContact";
 import { trackPublicEvent } from "@/lib/publicAnalytics";
+import { withBookingUtm } from "@/lib/bookingAttribution";
 import {
   PublicBlogArticle,
   blogCategoryLabel,
@@ -245,7 +246,7 @@ export default function BlogArticle() {
               <p className="mt-2 text-sm" style={{ color: "var(--pub-text-mid,#dfc0cf)" }}>{storeName}の出勤情報と空き状況を確認して、Webからご予約いただけます。</p>
               <div className="mt-4 grid gap-2 sm:grid-cols-2">
                 <Link to="/schedule" className="rounded-lg border px-4 py-3 text-sm font-bold" style={{ borderColor: "var(--pub-accent,#d4547a)", color: "var(--pub-text,#f7e9f0)" }}>出勤・空き状況を見る</Link>
-                <Link to="/booking" onClick={() => trackPublicEvent("booking_cta_click", { placement: "blog_article", method: "web", article_id: article.id })} className="rounded-lg px-4 py-3 text-sm font-bold text-white" style={{ backgroundColor: "var(--pub-accent,#d4547a)" }}>Web予約へ進む</Link>
+                <Link to={withBookingUtm("/booking", { source: "hp_blog", medium: "article", campaign: article.slug || article.id, content: "blog_article" })} onClick={() => trackPublicEvent("booking_cta_click", { placement: "blog_article", method: "web", article_id: article.id })} className="rounded-lg px-4 py-3 text-sm font-bold text-white" style={{ backgroundColor: "var(--pub-accent,#d4547a)" }}>Web予約へ進む</Link>
               </div>
               {lineUrl && <a href={lineUrl} target="_blank" rel="noreferrer" className="mt-3 inline-block text-xs underline underline-offset-4" style={{ color: "var(--pub-text-mid,#dfc0cf)" }}>LINEで相談・予約する</a>}
             </aside>
