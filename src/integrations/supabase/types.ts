@@ -3320,6 +3320,8 @@ export type Database = {
           base_url: string
           created_at: string
           id: string
+          install_note: string
+          install_status: string
           label: string
           store_id: string
           tagged_url: string
@@ -3327,11 +3329,14 @@ export type Database = {
           utm_content: string
           utm_medium: string
           utm_source: string
+          verified_at: string | null
         }
         Insert: {
           base_url: string
           created_at?: string
           id?: string
+          install_note?: string
+          install_status?: string
           label?: string
           store_id?: string
           tagged_url: string
@@ -3339,11 +3344,14 @@ export type Database = {
           utm_content?: string
           utm_medium?: string
           utm_source?: string
+          verified_at?: string | null
         }
         Update: {
           base_url?: string
           created_at?: string
           id?: string
+          install_note?: string
+          install_status?: string
           label?: string
           store_id?: string
           tagged_url?: string
@@ -3351,6 +3359,7 @@ export type Database = {
           utm_content?: string
           utm_medium?: string
           utm_source?: string
+          verified_at?: string | null
         }
         Relationships: [
           {

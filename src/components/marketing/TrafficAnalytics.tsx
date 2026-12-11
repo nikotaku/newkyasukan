@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
+  CheckCircle2,
   Copy,
   ExternalLink,
   Filter,
@@ -19,6 +20,19 @@ import { toast } from "sonner";
 import { copyText } from "@/lib/copyText";
 import { isAdminLandingPath } from "@/lib/publicTraffic";
 import { isSelfTrafficExcluded, markSelfTrafficExcluded, setSelfTrafficExcluded } from "@/lib/selfTraffic";
+import {
+  INSTALL_STATUSES,
+  INSTALL_STATUS_LABELS,
+  filterLinksByStatus,
+  formatVerifiedAt,
+  missingUtmParams,
+  normalizeInstallStatus,
+  statusAfterCheck,
+  statusBadge,
+  statusCounts,
+  type InstallStatus,
+  type StatusTone,
+} from "@/lib/savedLinkStatus";
 import {
   buildTaggedUrl,
   filterTrafficRows,
@@ -41,6 +55,32 @@ interface SavedLink {
   utm_content: string;
   tagged_url: string;
   created_at: string;
+  install_status: InstallStatus;
+  verified_at: string | null;
+  install_note: string;
+}
+
+const BADGE_CLASS: Record<StatusTone, string> = {
+  green: "border-emerald-200 bg-emerald-50 text-emerald-700",
+  amber: "border-amber-200 bg-amber-50 text-amber-700",
+  gray: "border-border bg-muted text-muted-foreground",
+};
+
+const STATUS_BUTTON_CLASS: Record<InstallStatus, string> = {
+  installed: "bg-emerald-600 text-white",
+  pending: "bg-amber-500 text-white",
+  unset: "bg-muted-foreground/20 text-foreground",
+};
+
+function StatusBadge({ status, verifiedAt }: { status: InstallStatus; verifiedAt: string | null }) {
+  const badge = statusBadge(status, verifiedAt);
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${BADGE_CLASS[badge.tone]}`}>
+      {badge.tone === "green" && <CheckCircle2 size={11} />}
+      {badge.label}
+      {verifiedAt && <span className="font-normal opacity-80">（{formatVerifiedAt(verifiedAt)}）</span>}
+    </span>
+  );
 }
 
 interface TrafficAnalyticsProps {
@@ -109,6 +149,10 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
   const [savedLinks, setSavedLinks] = useState<SavedLink[]>([]);
   const [linksLoading, setLinksLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // 設置ステータスでの絞り込みと、リンク確認中のタグ
+  const [statusFilter, setStatusFilter] = useState<InstallStatus | "all">("all");
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [statusSavingId, setStatusSavingId] = useState<string | null>(null);
 
   useEffect(() => {
     setBaseUrl(defaultBaseUrl(store?.custom_domain));
@@ -141,7 +185,7 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
     setLinksLoading(true);
     const { data, error } = await supabase
       .from("hp_analytics_saved_links")
-      .select("id,label,base_url,utm_source,utm_medium,utm_campaign,utm_content,tagged_url,created_at")
+      .select("id,label,base_url,utm_source,utm_medium,utm_campaign,utm_content,tagged_url,created_at,install_status,verified_at,install_note")
       .eq("store_id", store.id)
       .order("created_at", { ascending: false });
     setLinksLoading(false);
@@ -219,7 +263,7 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
         utm_content: content.trim(),
         tagged_url: taggedUrl,
       })
-      .select("id,label,base_url,utm_source,utm_medium,utm_campaign,utm_content,tagged_url,created_at")
+      .select("id,label,base_url,utm_source,utm_medium,utm_campaign,utm_content,tagged_url,created_at,install_status,verified_at,install_note")
       .single();
     setSaving(false);
     if (error) {
@@ -249,6 +293,63 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
     }
     setSavedLinks((prev) => prev.filter((item) => item.id !== link.id));
     toast.success("削除しました");
+  };
+
+  // ---------------- 設置ステータス ----------------
+  const visibleSavedLinks = useMemo(() => filterLinksByStatus(savedLinks, statusFilter), [savedLinks, statusFilter]);
+  const savedLinkCounts = useMemo(() => statusCounts(savedLinks), [savedLinks]);
+
+  const saveLinkStatus = async (link: SavedLink, status: InstallStatus) => {
+    setStatusSavingId(link.id);
+    // 「設置済み」に手で変えても、リンク確認日時は消さない（未設置・設置中に戻すときは消す）
+    const verifiedAt = status === "installed" ? link.verified_at : null;
+    const { error } = await supabase
+      .from("hp_analytics_saved_links")
+      .update({ install_status: status, verified_at: verifiedAt })
+      .eq("id", link.id);
+    setStatusSavingId(null);
+    if (error) {
+      console.error(error);
+      toast.error("ステータスの保存に失敗しました");
+      return;
+    }
+    setSavedLinks((prev) => prev.map((item) => (item.id === link.id ? { ...item, install_status: status, verified_at: verifiedAt } : item)));
+    toast.success(`「${link.label}」を「${INSTALL_STATUS_LABELS[status]}」にしました`);
+  };
+
+  // タグ付きURLを実際に開いて、UTMが最後まで残っているか（リダイレクトで落ちていないか）を確認する
+  const verifySavedLink = async (link: SavedLink) => {
+    setVerifyingId(link.id);
+    let ok = false;
+    let missing: string[] = ["url"];
+    try {
+      const response = await fetch(link.tagged_url, { redirect: "follow", cache: "no-store" });
+      ok = response.ok;
+      missing = missingUtmParams(response.url, {
+        source: link.utm_source,
+        medium: link.utm_medium,
+        campaign: link.utm_campaign,
+        content: link.utm_content,
+      });
+    } catch {
+      ok = false;
+    }
+    const next = statusAfterCheck({ ok, missing });
+    const verifiedAt = next.verified ? new Date().toISOString() : null;
+    const { error } = await supabase
+      .from("hp_analytics_saved_links")
+      .update({ install_status: next.install_status, verified_at: verifiedAt })
+      .eq("id", link.id);
+    setVerifyingId(null);
+    if (error) {
+      console.error(error);
+      toast.error("確認結果の保存に失敗しました");
+      return;
+    }
+    setSavedLinks((prev) => prev.map((item) => (item.id === link.id ? { ...item, install_status: next.install_status, verified_at: verifiedAt } : item)));
+    if (next.verified) toast.success(`「${link.label}」のリンクを確認しました（UTMも維持）`);
+    else if (!ok) toast.error("リンクを開けませんでした（設置中のままにしました）");
+    else toast.error(`リンクは開けましたが、UTMが残っていません: ${missing.join(" / ")}`);
   };
 
   return (
@@ -507,7 +608,7 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
           <div>
             <h2 className="font-bold">保存したタグ</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              保存したリンクはここからワンタップでコピーできます（{savedLinks.length}件）。
+              保存したリンクはここからワンタップでコピーできます（{savedLinks.length}件）。設置した媒体には「設置済み」を付けて、どこに設置したか分かるようにしておけます。
             </p>
           </div>
         </div>
@@ -519,39 +620,101 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
             まだ保存したタグがありません。上の「このリンクを保存」で残しておくと、次からコピーするだけで使えます。
           </div>
         ) : (
-          <ul className="space-y-2">
-            {savedLinks.map((link) => (
-              <li key={link.id} className="rounded-lg border p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="min-w-0 flex-1 truncate text-sm font-semibold">{link.label}</p>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <Button size="sm" variant="outline" className="h-8" onClick={() => copySavedLink(link)}>
-                      <Copy size={13} className="mr-1" />コピー
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                      onClick={() => deleteSavedLink(link)}
-                      disabled={deletingId === link.id}
-                      aria-label={`${link.label}を削除`}
-                    >
-                      {deletingId === link.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-                    </Button>
-                  </div>
-                </div>
-                <div className="mt-1.5 flex flex-wrap gap-1">
-                  {utmParts(link).map(([key, value]) => (
-                    <span key={key} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      {key.replace("utm_", "")}={value}
-                    </span>
-                  ))}
-                  <span className="px-1 py-0.5 text-[10px] text-muted-foreground">{link.created_at.slice(0, 10)}</span>
-                </div>
-                <p className="mt-1.5 break-all font-mono text-[11px] text-foreground/80">{link.tagged_url}</p>
-              </li>
-            ))}
-          </ul>
+          <>
+            <div className="mb-3 flex flex-wrap items-center gap-1.5">
+              {(["all", ...INSTALL_STATUSES] as Array<InstallStatus | "all">).map((status) => {
+                const active = statusFilter === status;
+                const label = status === "all" ? "すべて" : INSTALL_STATUS_LABELS[status];
+                return (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => setStatusFilter(status)}
+                    aria-pressed={active}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${active ? "border-primary bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"}`}
+                  >
+                    {label} {savedLinkCounts[status]}
+                  </button>
+                );
+              })}
+            </div>
+
+            {visibleSavedLinks.length === 0 ? (
+              <div className="rounded-lg border border-dashed py-8 text-center text-sm text-muted-foreground">
+                このステータスのタグはありません。
+              </div>
+            ) : (
+              <ul className="space-y-2">
+                {visibleSavedLinks.map((link) => {
+                  const status = normalizeInstallStatus(link.install_status);
+                  return (
+                    <li key={link.id} className="rounded-lg border p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="min-w-0 flex-1 truncate text-sm font-semibold">{link.label}</p>
+                        <StatusBadge status={status} verifiedAt={link.verified_at} />
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button size="sm" variant="outline" className="h-8" onClick={() => copySavedLink(link)}>
+                            <Copy size={13} className="mr-1" />コピー
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8"
+                            onClick={() => verifySavedLink(link)}
+                            disabled={verifyingId === link.id}
+                          >
+                            {verifyingId === link.id
+                              ? <Loader2 size={13} className="mr-1 animate-spin" />
+                              : <ShieldCheck size={13} className="mr-1" />}
+                            リンク確認
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                            onClick={() => deleteSavedLink(link)}
+                            disabled={deletingId === link.id}
+                            aria-label={`${link.label}を削除`}
+                          >
+                            {deletingId === link.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1">
+                        {utmParts(link).map(([key, value]) => (
+                          <span key={key} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                            {key.replace("utm_", "")}={value}
+                          </span>
+                        ))}
+                        <span className="px-1 py-0.5 text-[10px] text-muted-foreground">{link.created_at.slice(0, 10)}</span>
+                      </div>
+                      <p className="mt-1.5 break-all font-mono text-[11px] text-foreground/80">{link.tagged_url}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] text-muted-foreground">設置状況:</span>
+                        {INSTALL_STATUSES.map((option) => {
+                          const active = status === option;
+                          return (
+                            <button
+                              key={option}
+                              type="button"
+                              onClick={() => saveLinkStatus(link, option)}
+                              disabled={statusSavingId === link.id || active}
+                              aria-pressed={active}
+                              className={`rounded px-2 py-0.5 text-[10px] font-bold transition-opacity disabled:opacity-100 ${active ? STATUS_BUTTON_CLASS[option] : "bg-muted text-muted-foreground hover:text-foreground"}`}
+                            >
+                              {INSTALL_STATUS_LABELS[option]}
+                            </button>
+                          );
+                        })}
+                        {statusSavingId === link.id && <Loader2 size={12} className="animate-spin text-muted-foreground" />}
+                      </div>
+                      {link.install_note && <p className="mt-1 text-[10px] text-muted-foreground">{link.install_note}</p>}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
         )}
       </section>
     </div>
