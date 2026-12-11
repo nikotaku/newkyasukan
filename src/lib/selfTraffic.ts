@@ -53,3 +53,15 @@ export function markSelfTrafficExcluded() {
 export function setSelfTrafficExcluded(excluded: boolean) {
   writeFlag(excluded ? "1" : "0");
 }
+
+/**
+ * ページビューを計測しない条件。
+ * - 管理画面を開いたブラウザ（excluded）は、セッションの有無にかかわらず数えない
+ * - 未設定のブラウザにログインセッションがあれば、お店側とみなして数えない
+ * - 「計測する（included）」を選んだブラウザは、ログイン中でも数える（テスト用）
+ */
+export function shouldSkipTracking(mode: SelfTrafficMode, hasSession: boolean): boolean {
+  if (mode === "excluded") return true;
+  if (mode === "unset" && hasSession) return true;
+  return false;
+}
