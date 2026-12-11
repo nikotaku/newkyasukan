@@ -26,9 +26,9 @@ export function isSelfTrafficExcluded(): boolean {
   return readFlag() === "1";
 }
 
-/** 管理画面を開いたブラウザを計測対象外として記録する */
+/** 管理画面を開いたブラウザを計測対象外として記録する（「計測する」と明示した 0 は上書きしない） */
 export function markSelfTrafficExcluded() {
-  if (readFlag() === "1") return;
+  if (readFlag() !== null) return;
   writeFlag("1");
 }
 
