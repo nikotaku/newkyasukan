@@ -656,7 +656,7 @@ export default function EnkaHome() {
             <div
               role="tablist"
               aria-label="お知らせの種類"
-              className="grid grid-cols-4 overflow-hidden rounded-xl border"
+              className="-mx-8 mb-4 grid grid-cols-4 overflow-hidden rounded-xl border sm:mx-0"
               style={{ borderColor: "var(--pub-border,#4a2740)", backgroundColor: "var(--pub-bg,#150a11)" }}
             >
               {HOME_NEWS_TABS.map((tab, index) => {
@@ -673,7 +673,7 @@ export default function EnkaHome() {
                       setActiveNewsTab(tab.id);
                       trackPublicEvent("home_news_tab_click", { tab: tab.id, placement: "home_news" });
                     }}
-                    className="relative whitespace-nowrap px-0.5 py-3 text-center text-[10.5px] font-bold leading-none transition-colors sm:text-sm"
+                    className="relative whitespace-nowrap px-0.5 py-3 text-center text-[10.5px] font-bold leading-none transition-colors min-[360px]:text-[11px] sm:text-sm"
                     style={{
                       color: active ? "var(--pub-accent-light,#f2a0bc)" : "var(--pub-text-muted,#a98496)",
                       backgroundColor: active ? "var(--pub-accent-a10,#d4547a1a)" : "transparent",
