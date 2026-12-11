@@ -137,7 +137,7 @@ export function MonthlyShiftKpi({ storeId }: { storeId: string }) {
       title: "出勤枠",
       value: result.actual,
       target: settings.slots,
-      detail: `予定 ${result.planned}枠`,
+      detail: `確定シフト ${result.planned}枠 ／ 実施済み ${result.worked}枠`,
     },
     {
       title: "施術本数",
@@ -149,7 +149,7 @@ export function MonthlyShiftKpi({ storeId }: { storeId: string }) {
       title: `1出勤${settings.perShift}本達成率`,
       value: result.rate,
       target: 100,
-      detail: `${result.achieved} / ${result.actual}出勤枠`,
+      detail: `${result.achieved} / ${result.worked}出勤枠（実施済み）`,
     },
     {
       title: "売上金額",
@@ -432,8 +432,8 @@ export function MonthlyShiftKpi({ storeId }: { storeId: string }) {
               <tr>
                 {[
                   "対象者",
-                  "予定出勤",
-                  "実績出勤",
+                  "確定出勤",
+                  "実施出勤",
                   "目標本数",
                   "実績本数",
                   "平均／出勤",
@@ -455,11 +455,11 @@ export function MonthlyShiftKpi({ storeId }: { storeId: string }) {
                     <div className="text-muted-foreground">{m.training}</div>
                   </td>
                   {[
-                    m.planned,
                     m.actual,
+                    m.worked,
                     m.target * settings.perShift,
                     m.done,
-                    m.actual ? m.done / m.actual : null,
+                    m.worked ? m.done / m.worked : null,
                   ].map((v, j) => (
                     <td className="p-2" key={j}>
                       {m.id ? num(v) : "未集計"}
@@ -478,7 +478,8 @@ export function MonthlyShiftKpi({ storeId }: { storeId: string }) {
           </table>
         </div>
         <p className="text-sm text-muted-foreground">
-          出勤実績＝施術完了または精算完了がある営業日（同一人・同日を1枠）。実績未確認の過去シフト：
+          出勤枠＝確定（承認）済みシフトと施術完了・精算完了のあった営業日（同一人・同日を1枠。シフトを集めれば埋まる）。実施＝施術完了または精算完了があった営業日。
+          1出勤{settings.perShift}本達成率は実施した出勤日だけで計算。実績未確認の過去シフト：
           {result.unverified}
           枠。売上・粗利益は対象出勤日の精算完了後に表示。粗利益＝売上−セラピスト報酬（therapist_back）、固定費控除前。
         </p>
@@ -515,7 +516,7 @@ export function MonthlyShiftKpi({ storeId }: { storeId: string }) {
               <tr>
                 {[
                   "月",
-                  "出勤実績／目標",
+                  "出勤枠／目標",
                   "本数実績／目標",
                   "日別最低本数達成率",
                   "売上実績／目標",
@@ -559,8 +560,9 @@ export function MonthlyShiftKpi({ storeId }: { storeId: string }) {
           </table>
         </div>
         <p>
-          年間累計：出勤 {annual.reduce((n, a) => n + a.r.actual, 0)} /{" "}
-          {annual.reduce((n, a) => n + a.s.slots, 0)}枠（
+          年間累計：出勤枠 {annual.reduce((n, a) => n + a.r.actual, 0)} /{" "}
+          {annual.reduce((n, a) => n + a.s.slots, 0)}枠（実施済み{" "}
+          {annual.reduce((n, a) => n + a.r.worked, 0)}枠、
           {num(
             percent(
               annual.reduce((n, a) => n + a.r.actual, 0),

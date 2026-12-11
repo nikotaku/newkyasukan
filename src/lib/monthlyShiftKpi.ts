@@ -109,29 +109,34 @@ export function summarize(
     const rs = res.filter((r) => r.cast_id === m.id && !wIds.has(r.cast_id));
     const cs = clear.filter((c) => c.cast_id === m.id && !wIds.has(c.cast_id));
     const done = rs.filter((r) => r.status === "completed");
+    // 出勤枠は「これからシフトを集めるための目安」なので、確定（承認）済みシフトの日数で埋める。
+    // 過去の実施日（施術完了・精算済み）も同じ枠として数え、二重には数えない。
     const planned = new Set(
       shifts
         .filter((s) => s.cast_id === m.id && !wIds.has(s.cast_id))
         .map((s) => s.date),
     );
-    const actual = new Set([
+    const worked = new Set([
       ...done.map((r) => r.date),
       ...cs.map((c) => c.date),
     ]);
-    const achieved = [...actual].filter(
+    const actual = new Set([...planned, ...worked]);
+    // 1出勤あたりの本数・売上は「実施した日」だけで判定する（未来の確定シフトで達成率を下げない）。
+    const achieved = [...worked].filter(
       (d) => done.filter((r) => r.date === d).length >= settings.perShift,
     ).length;
-    const missing = [...actual].filter(
+    const missing = [...worked].filter(
       (d) => !cs.some((c) => c.date === d),
     ).length;
     // Do not mix provisional booking prices with finalized sales including options/discounts.
     const sales =
-      missing || !actual.size ? null : cs.reduce((n, c) => n + c.sales, 0);
+      missing || !worked.size ? null : cs.reduce((n, c) => n + c.sales, 0);
     const profit =
       sales === null ? null : sales - cs.reduce((n, c) => n + c.back, 0);
     return {
       ...m,
       planned: planned.size,
+      worked: worked.size,
       actual: actual.size,
       done: done.length,
       forecast: rs.filter((r) => r.status === "confirmed").length,
@@ -139,12 +144,19 @@ export function summarize(
       missing,
       sales,
       profit,
-      unverified: [...planned].filter((d) => d < today && !actual.has(d))
+      unverified: [...planned].filter((d) => d < today && !worked.has(d))
         .length,
     };
   });
   const sum = (
-    key: "planned" | "actual" | "done" | "forecast" | "achieved" | "unverified",
+    key:
+      | "planned"
+      | "worked"
+      | "actual"
+      | "done"
+      | "forecast"
+      | "achieved"
+      | "unverified",
   ) => members.reduce((n, m) => n + m[key], 0);
   const ids = new Set(settings.members.map((m) => m.id).filter(Boolean));
   const roomIntervals = new Map<
@@ -183,9 +195,10 @@ export function summarize(
     [...roomIntervals.values()].reduce((n, e) => n + union(e.resident), 0) /
     900;
   const actual = sum("actual");
+  const worked = sum("worked");
   const achieved = sum("achieved");
   const sales =
-    members.some((m) => m.sales === null && m.actual > 0) || !actual
+    members.some((m) => m.sales === null && m.worked > 0) || !worked
       ? null
       : members.reduce((n, m) => n + (m.sales ?? 0), 0);
   const profit =
@@ -194,11 +207,12 @@ export function summarize(
     members,
     progress,
     actual,
+    worked,
     done: sum("done"),
     planned: sum("planned"),
     forecast: sum("forecast"),
     achieved,
-    rate: actual ? percent(achieved, actual) : null,
+    rate: worked ? percent(achieved, worked) : null,
     sales,
     profit,
     unverified: sum("unverified"),
