@@ -59,7 +59,7 @@ const menuItems: MenuItem[] = [
   // 予約表（予約表・カレンダー・予約一覧・空き枠・エスたま自動化履歴・概要）はスケジュールダッシュボードのタブにまとめたので、
   // サイドバーはトグルにせず直接リンク1つ（/admin-schedule・/schedule/monthly-shift はウィジェット・着信・通知のリンク用にそのまま残している）
   { href: "/schedule-dashboard", label: "スケジュール", icon: Calendar },
-  // 業務フローはナレッジダッシュボードのタブ（?tab=flows）、X運用表は媒体攻略のタブ（?tab=x）に移した（2026-12-11）
+  // 業務フローはナレッジダッシュボードのタブ（?tab=flows）、X運用表はアナリティクスダッシュボードのタブ（?tab=x）に移した（2026-12-11）
   {
     href: "/hp/dashboard",
     label: "HP",
