@@ -112,6 +112,11 @@
 - **受講状況はチェックリスト**：講習（`training_modules`）ごとのチェック項目 `checklist`（[{ id, label }]）をカリキュラム管理の「チェック項目」で足す・直す・並べ替える（`src/components/education/ModuleChecklistEditor.tsx`）。カテゴリ名は見出しの鉛筆でまとめて変え、講習ごとのカテゴリ・名前・説明は各講習の鉛筆で直す。受講状況で講習を開いてチェックをタップするとすぐ保存（`cast_training_records.checked_items`）、講習・カテゴリ・全体の％はチェックした数で出す。項目が無い講習は「受講した」1つ。`checked_items` が空（null）の昔の「完了」は100%扱い。状態（未実施・受講中・完了）はチェックの数から自動。計算は `src/lib/trainingChecklist.ts`（テスト `npm run test:training-checklist`）。実施日・担当講師・習熟度・フィードバック・改善項目の入力欄は廃止（列は残っている）
 - **カリキュラム管理のカテゴリ**：先に「カテゴリを作る」で作り、講習のカテゴリはプルダウンで選ぶ。カテゴリの一覧と並び順は `site_content` の `training_categories`（JSON配列。講習にだけあるカテゴリは後ろに足して出す）。講習・カテゴリは左の ⋮⋮ を押したまま動かして並べ替え・別のカテゴリへ移動（Pointer Events なのでスマホの指でも動く）。動かすと `training_modules.display_order` をカテゴリの順に 10, 20, … と振り直す（`moveModule` / `renumberByCategories`）。講習の無いカテゴリだけ消せる。画面は `src/components/education/CurriculumManager.tsx`
 
+## セラピストの「成績」（/staff の成績タブ）
+
+- セラピストごとに、その月（営業日・朝6時切り替え）の売上・施術本数・本指名本数・本指名率・平均客単価・確定予約と、**女子給与**を出す（`src/pages/Staff.tsx` の `CastPerformance`）。売上・本数・本指名率は教育のゴールと同じ `src/lib/castGoals.ts` の `monthActual`
+- **女子給与**は日別精算（`daily_clearances`）から、月別清算の「給与合計（経費）」と同じ式で数える：バック − 雑費 − 宿泊費 − その他控除 ＋ 交通費 ＋ 追加支給。給与不足分の相殺・返金は入れない。精算していない日は入らず、未精算の施術の本数を別に出す。計算は `src/lib/castSalary.ts`（テスト `npm run test:cast-salary`）。並び替えは 売上順・本指名率順・施術本数順・女子給与順
+
 ## 宣伝ノルマ（/promotion-schedule の「露出ノルマ」タブ）
 
 - セラピストごとに、その月の**出勤日数**で媒体ごとの最低露出回数を決め、実績と比べる。媒体は**本人投稿**（本人X `self_x_post`・本人O2 `self_o2_post`）と**店舗投稿**（HPトップバナー（新人のみ）・HPニュース・店舗X `x_post`・店舗O2 `o2_post`・エスたまニュース・エスたまトップバナー）に分ける（`QUOTA_CHANNELS` の `group`、2026-11-20）。企画のX・O2の投稿は `promotionTaskOwner` で本人／店舗に振り分け、本人の分は本人の投稿報告（`therapist_promotion_task_completions`）か実際の投稿で完了。本人の実際の投稿＝マイページの同時投稿でO2に出たもの（`cast_posts`）・本人のX（`cast_x_posts`）で、同じ日の企画の本人の投稿とは二重に数えない。分ける前に保存した決まりには本人X・O2の既定の回数を入れて読む画面は `src/components/promotion/PromotionQuotaBoard.tsx`、計算は `src/lib/promotionQuota.ts`（テスト `npm run test:promotion-quota`）
