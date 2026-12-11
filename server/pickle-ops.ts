@@ -1597,6 +1597,51 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
     throw new ApiError(400, `target「${target}」は未対応です（${known.join(" / ")}）`, "invalid_target");
   },
 
+  // 流入計測用の保存タグ（hp_analytics_saved_links）の設置ステータス・メモ。
+  // 管理画面の「流入元・タグ」で押せる「設置済み／設置中／未設置」と同じで、メモは画面からは変えられない
+  async list_saved_links({ caller, params }) {
+    const store = await resolveStore(caller, params);
+    const { data, error } = await admin()
+      .from("hp_analytics_saved_links")
+      .select("id,label,tagged_url,install_status,verified_at,install_note")
+      .eq("store_id", store.id)
+      .order("label");
+    if (error) throw new ApiError(500, error.message, "saved_links_lookup_failed");
+    return { ok: true, store_id: store.id, count: (data || []).length, links: data || [] };
+  },
+
+  async set_saved_link({ caller, params }) {
+    const store = await resolveStore(caller, params);
+    const id = stringValue(params.id);
+    const label = stringValue(params.label);
+    if (!id && !label) throw new ApiError(400, "id か label（保存したタグの名前）が必要です", "invalid_target");
+    if (id && !UUID_RE.test(id)) throw new ApiError(400, "id の形式を確認してください", "invalid_id");
+
+    const patch: Row = {};
+    const status = stringValue(params.install_status) || stringValue(params.status);
+    if (status) {
+      if (!["unset", "pending", "installed"].includes(status)) {
+        throw new ApiError(400, "install_status は unset / pending / installed のいずれかです", "invalid_status");
+      }
+      patch.install_status = status;
+      // 未設置・設置中に戻すときはリンク確認日時を消す（画面の操作と同じ）
+      if (status !== "installed") patch.verified_at = null;
+    }
+    if (params.install_note !== undefined) patch.install_note = String(params.install_note ?? "").slice(0, 1000);
+    if (!Object.keys(patch).length) {
+      throw new ApiError(400, "install_status か install_note を指定してください", "nothing_to_update");
+    }
+
+    let query = admin().from("hp_analytics_saved_links").update(patch).eq("store_id", store.id);
+    query = id ? query.eq("id", id) : query.eq("label", label);
+    const { data, error } = await query
+      .select("id,label,tagged_url,install_status,verified_at,install_note")
+      .maybeSingle();
+    if (error) throw new ApiError(500, error.message, "saved_link_update_failed");
+    if (!data) throw new ApiError(404, "その名前の保存タグが見つかりません", "saved_link_not_found");
+    return { ok: true, link: data };
+  },
+
   // 電話受付（IVRy 050-1721-2589）のON/OFF。管理画面のスケジュールダッシュボードのボタンと同じ処理
   async get_phone_reception({ caller, params }) {
     const store = await resolveStore(caller, params);
