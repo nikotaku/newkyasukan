@@ -31,6 +31,8 @@ import { getEstamaJobStatus, runEstamaCastAutomation, startEstamaCastAutomation,
 import { getCastBookingUrl, getCustomDomainBaseUrl } from "@/lib/bookingUrl";
 import O2Management from "@/pages/O2Management";
 import { CastBannerAssetsEditor } from "@/components/CastBannerAssetsEditor";
+import { CastPromotionPhotosButton, CastPromotionPhotosPanel } from "@/components/staff/CastPromotionPhotos";
+import { promotionPhotoCount } from "@/lib/castPromotionPhotos";
 import { CAST_PROFILE_ITEMS, castAdminLabel, castProfileCompletion, isStageNamePending, PENDING_STAGE_NAME } from "@/lib/castProfileCompletion";
 import { estamaFingerprint, estamaProfileCompletion, type EstamaConfirmation, type EstamaFingerprint } from "@/lib/estamaProfileCompletion";
 import { ENKA_ROOMS } from "@/lib/storeRooms";
@@ -184,6 +186,7 @@ interface Cast {
   referral_reward_id: string | null;
   profile_format: string | null;
   management_photos: string[] | null;
+  promotion_photos?: string[] | null;
 }
 
 interface ReferralReward {
@@ -697,6 +700,12 @@ export default function Staff() {
       title: "エスたまから情報を取り込みました",
       description: "内容を確認・修正してから登録してください",
     });
+  };
+
+  // 宣伝用写真フォルダを置いた・消したとき：一覧のカードと編集画面の両方の枚数をそろえる
+  const applyPromotionPhotos = (castId: string, next: string[]) => {
+    setCasts((current) => current.map((cast) => (cast.id === castId ? { ...cast, promotion_photos: next } : cast)));
+    setEditingCast((current) => (current && current.id === castId ? { ...current, promotion_photos: next } : current));
   };
 
   const handleEditCast = async (cast: Cast, tab = "basic") => {
@@ -2011,6 +2020,29 @@ export default function Staff() {
                     </TabsContent>
 
                     <TabsContent value="photos" className="space-y-5 pb-4">
+                      {/* 宣伝用写真フォルダ（女の子ごと。HPに出す写真とは別に、宣伝用の写真を何枚でもためる） */}
+                      {editingCast.id && (
+                        <div className="space-y-2 rounded-lg border p-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <Label className="font-semibold">📁 宣伝用写真</Label>
+                              <p className="mt-0.5 text-xs text-muted-foreground">
+                                バナー・SNSなど宣伝に使う写真を、この子のフォルダにまとめて置けます。置いた写真はHPには出ません（HPに出す写真は下の「HP表示」）。下の写真の欄とは別で、置いた・消したはすぐ保存されます。
+                              </p>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] tabular-nums text-muted-foreground">
+                              {promotionPhotoCount(editingCast.promotion_photos)}枚
+                            </span>
+                          </div>
+                          <CastPromotionPhotosPanel
+                            castId={editingCast.id}
+                            castName={castAdminLabel(editingCast)}
+                            photos={editingCast.promotion_photos ?? []}
+                            onSaved={(next) => applyPromotionPhotos(editingCast.id, next)}
+                          />
+                        </div>
+                      )}
+
                       {/* 写真（アップロードは1か所。HP表示のオン・オフで、HPに出す写真を選ぶ） */}
                       <div className="space-y-2">
                         {(() => {
@@ -2498,6 +2530,14 @@ export default function Staff() {
                         )}
                       </p>
                     </div>
+
+                    {/* 宣伝用写真フォルダ（女の子ごと。押しても編集は開かず、その場でフォルダを開く） */}
+                    <CastPromotionPhotosButton
+                      castId={cast.id}
+                      castName={castAdminLabel(cast)}
+                      photos={cast.promotion_photos}
+                      onSaved={(next) => applyPromotionPhotos(cast.id, next)}
+                    />
 
                     {/* 詳細へ */}
                     <ChevronRight size={16} className="flex-shrink-0 text-muted-foreground" />

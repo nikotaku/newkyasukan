@@ -1367,6 +1367,7 @@ export type Database = {
           photos: string[] | null
           profile: string | null
           profile_format: string | null
+          promotion_photos: string[]
           ranking_cast_id: string | null
           real_name: string | null
           recent_dispatch_details: string | null
@@ -1470,6 +1471,7 @@ export type Database = {
           photos?: string[] | null
           profile?: string | null
           profile_format?: string | null
+          promotion_photos?: string[]
           ranking_cast_id?: string | null
           real_name?: string | null
           recent_dispatch_details?: string | null
@@ -1572,6 +1574,7 @@ export type Database = {
           photos?: string[] | null
           profile?: string | null
           profile_format?: string | null
+          promotion_photos?: string[]
           ranking_cast_id?: string | null
           real_name?: string | null
           recent_dispatch_details?: string | null
@@ -6111,6 +6114,7 @@ export type Database = {
           photos: string[] | null
           profile: string | null
           profile_format: string | null
+          promotion_photos: string[] | null
           ranking_cast_id: string | null
           real_name: string | null
           recent_dispatch_details: string | null
@@ -6208,6 +6212,7 @@ export type Database = {
           photos?: string[] | null
           profile?: string | null
           profile_format?: string | null
+          promotion_photos?: string[] | null
           ranking_cast_id?: string | null
           real_name?: string | null
           recent_dispatch_details?: string | null
@@ -6305,6 +6310,7 @@ export type Database = {
           photos?: string[] | null
           profile?: string | null
           profile_format?: string | null
+          promotion_photos?: string[] | null
           ranking_cast_id?: string | null
           real_name?: string | null
           recent_dispatch_details?: string | null
