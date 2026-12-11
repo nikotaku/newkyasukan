@@ -92,6 +92,10 @@ test("短縮リダイレクト /e は店舗トップのタグ付きURLへ（一�
     "/?utm_source=estama&utm_medium=portal&utm_campaign=shop_profile",
   );
   assert.equal(redirect.permanent, false);
+  // Cloudflareの中継がページ要求を /api/spa に置き換えるため、画面側の /e ルートも同じ行き先にしておく
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  assert.ok(app.includes('path="/e"'), "App.tsx に /e のルートがある");
+  assert.ok(app.includes(redirect.destination), "App.tsx の /e と vercel.json の行き先が同じ");
   assert.equal(ESTAMA_NEWS_UTM_SOURCE, "estama");
   assert.equal(ESTAMA_NEWS_UTM_MEDIUM, "news");
 });
