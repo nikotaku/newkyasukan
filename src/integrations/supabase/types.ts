@@ -3315,6 +3315,53 @@ export type Database = {
           },
         ]
       }
+      hp_analytics_saved_links: {
+        Row: {
+          base_url: string
+          created_at: string
+          id: string
+          label: string
+          store_id: string
+          tagged_url: string
+          utm_campaign: string
+          utm_content: string
+          utm_medium: string
+          utm_source: string
+        }
+        Insert: {
+          base_url: string
+          created_at?: string
+          id?: string
+          label?: string
+          store_id?: string
+          tagged_url: string
+          utm_campaign?: string
+          utm_content?: string
+          utm_medium?: string
+          utm_source?: string
+        }
+        Update: {
+          base_url?: string
+          created_at?: string
+          id?: string
+          label?: string
+          store_id?: string
+          tagged_url?: string
+          utm_campaign?: string
+          utm_content?: string
+          utm_medium?: string
+          utm_source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "hp_analytics_saved_links_store_id_fkey"
+            columns: ["store_id"]
+            isOneToOne: false
+            referencedRelation: "stores"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       hp_analytics_traffic: {
         Row: {
           campaign: string
