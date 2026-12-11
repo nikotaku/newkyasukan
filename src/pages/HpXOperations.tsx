@@ -132,7 +132,9 @@ const routineColumns: Column<XAccountPlan["routines"][number]>[] = [
 
 /* ---------------- ページ本体 ---------------- */
 
-export default function HpXOperations() {
+// embedded：媒体攻略（/marketing/media?tab=x）のタブの中に出すときは、外側のヘッダー・サイドバー・余白を付けない
+// （2026-12-11 に /hp/x-operations から媒体攻略へ移した）
+export default function HpXOperations({ embedded = false }: { embedded?: boolean } = {}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [plan, setPlan] = useState<XOperationsPlan>(DEFAULT_X_OPERATIONS_PLAN);
   const [loading, setLoading] = useState(true);
@@ -210,15 +212,11 @@ export default function HpXOperations() {
     URL.revokeObjectURL(url);
   };
 
-  return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <main className="pt-[60px] md:ml-[240px] p-6">
-        <div className="mx-auto max-w-6xl">
+  const body = (
+        <div className={embedded ? "" : "mx-auto max-w-6xl"}>
           <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
             <div>
-              <p className="mb-1 text-xs text-muted-foreground">HP</p>
+              {!embedded && <p className="mb-1 text-xs text-muted-foreground">HP</p>}
               <h1 className="text-2xl font-bold">X運用表</h1>
               <p className="text-sm text-muted-foreground">
                 集客・求人・店長の3アカウントで「毎日いつ・何を投稿するか」をまとめた運用表です。「今日の投稿」にその日の投稿文が毎日用意されます。
@@ -392,7 +390,15 @@ export default function HpXOperations() {
             </Tabs>
           )}
         </div>
-      </main>
+  );
+
+  if (embedded) return body;
+
+  return (
+    <div className="min-h-screen bg-background">
+      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
+      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+      <main className="pt-[60px] md:ml-[240px] p-6">{body}</main>
     </div>
   );
 }

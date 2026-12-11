@@ -11,6 +11,7 @@ import FacilitiesContracts from "./FacilitiesContracts";
 import BusinessFixedCosts from "./BusinessFixedCosts";
 import BusinessBankAccounts from "./BusinessBankAccounts";
 import PurchaseOrders from "./PurchaseOrders";
+import BusinessFlow from "./BusinessFlow";
 
 // ナレッジダッシュボード（/knowledge/dashboard）：以前の「引き継ぎセンター」を1ページのタブにまとめた（設定・HPダッシュボードと同じ作り）。
 // 中身は今までの各ページを embedded で入れている。以前のURLは App.tsx で該当のタブへ転送する。
@@ -19,6 +20,7 @@ const TABS = [
   { value: "knowledge", label: "ナレッジ・テンプレート" },
   { value: "passwords", label: "ID・パスワード" },
   { value: "contracts", label: "契約・お金" },
+  { value: "flows", label: "業務フロー" },
   { value: "rooms", label: "ルーム・備品" },
   { value: "orders", label: "発注" },
 ];
@@ -37,7 +39,8 @@ export default function KnowledgeDashboard() {
   }, [setParams]);
 
   return (
-    <AdminPageShell mainClassName="p-3 sm:p-6">
+    // p-3 sm:p-6 だと sm 以上で padding-top が上書きされて固定ヘッダーにタブが隠れるので、上下左右を別々に指定する
+    <AdminPageShell mainClassName="pt-[60px] px-3 pb-3 sm:px-6 sm:pb-6">
       <div className="mx-auto max-w-5xl">
         <h1 className="mb-4 text-2xl font-bold">ナレッジダッシュボード</h1>
         <Tabs value={tab} onValueChange={(value) => setParams({ tab: value }, { replace: true })}>
@@ -64,6 +67,8 @@ export default function KnowledgeDashboard() {
               <TabsContent value="accounts"><BusinessBankAccounts embedded /></TabsContent>
             </Tabs>
           </TabsContent>
+          {/* 業務フロー：以前の /hp/business-flow。業務の手順をナレッジの中で確認する */}
+          <TabsContent value="flows">{tab === "flows" && <BusinessFlow embedded />}</TabsContent>
           <TabsContent value="rooms"><FacilitiesEquipment embedded /></TabsContent>
           <TabsContent value="orders"><PurchaseOrders embedded /></TabsContent>
         </Tabs>
