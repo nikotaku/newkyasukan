@@ -1,0 +1,49 @@
+name: IVRy rule switch
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "open=受付中（ルール③） / closed=本日受付終了（ルール④） / verify=切り替えずに確認"
+        type: choice
+        options: [open, closed, verify]
+        default: verify
+      open_rule:
+        description: 受付中のルール名（タブの表示）
+        type: string
+        default: ルール③
+      closed_rule:
+        description: 本日受付終了のルール名（タブの表示）
+        type: string
+        default: ルール④
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: ivry-rule-switch
+  cancel-in-progress: false
+jobs:
+  switch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npx --no-install playwright-core install --with-deps chromium
+      - run: npx --no-install esbuild scripts/ivry-rule-switch.ts --bundle --platform=node --format=esm --packages=external --outfile=.runner/ivry-rule-switch.mjs
+      - name: Switch the IVRy reception rule
+        env:
+          IVRY_TARGET: ${{ inputs.target }}
+          IVRY_OPEN_RULE: ${{ inputs.open_rule }}
+          IVRY_CLOSED_RULE: ${{ inputs.closed_rule }}
+          IVRY_EMAIL: ${{ secrets.IVRY_EMAIL }}
+          IVRY_PASSWORD: ${{ secrets.IVRY_PASSWORD }}
+        run: node .runner/ivry-rule-switch.mjs
+      - name: Remove ephemeral executable
+        if: always()
+        run: rm -rf .runner
