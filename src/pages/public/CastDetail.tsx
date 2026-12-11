@@ -15,6 +15,7 @@ import { ReviewStars } from "@/components/public/ReviewStars";
 import { ReviewCategoryScores } from "@/components/public/ReviewCategoryScores";
 import { ESTAMA_CAST_PHOTO_STYLE } from "@/lib/publicCastPhoto";
 import { shouldDisplayXSubAccount } from "@/lib/xAccountVisibility";
+import { withBookingUtm } from "@/lib/bookingAttribution";
 
 interface Cast {
   id: string;
@@ -216,9 +217,15 @@ const CastDetail = () => {
   }
 
   const isPairCast = /[&＆]/.test(cast.name);
-  const bookingPath = isPairCast
-    ? `/r/${getBookingKey(cast.id)}`
-    : `/booking?castId=${encodeURIComponent(cast.id)}`;
+  const bookingHref = withBookingUtm(
+    isPairCast ? `/r/${getBookingKey(cast.id)}` : `/booking?castId=${encodeURIComponent(cast.id)}`,
+    {
+      source: "hp_cast",
+      medium: "cast_detail",
+      campaign: cast.id,
+      content: isPairCast ? "pair_cast" : "cast_detail",
+    },
+  );
 
   // Parse profile JSON if stored as JSON in the profile field
   let profileJson: ProfileJson | null = null;
@@ -426,7 +433,7 @@ const CastDetail = () => {
 
             {/* ── CTA buttons ── */}
             <div className="px-5 py-4 flex flex-col gap-3 border-b border-[var(--pub-border,#3a2f1c)]">
-              <Link to={bookingPath}
+              <Link to={bookingHref}
                 onClick={() => trackPublicEvent("booking_cta_click", { placement: "cast_detail_primary", method: "web", cast_id: cast.id, is_pair_cast: isPairCast })}
                 className="flex items-center justify-center gap-2 py-3.5 rounded-lg text-white font-bold text-base transition-opacity hover:opacity-90"
                 style={{ background: "linear-gradient(135deg, var(--pub-accent,#c6a15b), var(--pub-accent-deep,#a87c2a))" }}>

@@ -16,6 +16,7 @@ import {
   formatAvailabilityTime,
 } from "@/lib/availability";
 import { shiftBreaks } from "@/lib/shiftBreak";
+import { withBookingUtm } from "@/lib/bookingAttribution";
 
 interface Shift {
   id: string;
@@ -190,7 +191,12 @@ const Schedule = () => {
 
   const handleBook = (castId: string, time: string) => {
     const dateStr = format(selectedDate, "yyyy-MM-dd");
-    navigate(`/booking?castId=${castId}&date=${dateStr}&time=${time}`);
+    navigate(withBookingUtm(`/booking?castId=${castId}&date=${dateStr}&time=${time}`, {
+      source: "hp_schedule",
+      medium: "schedule",
+      campaign: "schedule_slot",
+      content: castId,
+    }));
   };
 
   return (
