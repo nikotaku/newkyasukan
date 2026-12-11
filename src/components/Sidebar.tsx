@@ -15,7 +15,6 @@ import {
   UserCircle,
   ClipboardList,
   Images,
-  Megaphone,
   Calculator,
   WalletCards,
 } from "lucide-react";
@@ -88,13 +87,9 @@ const menuItems: MenuItem[] = [
     icon: Images,
   },
   {
-    href: "/marketing/media",
-    label: "媒体攻略",
-    icon: Megaphone,
-  },
-  {
-    href: "/inquiry-stats",
-    label: "問い合わせ集計",
+    // 「媒体攻略」「問い合わせ集計」は「アナリティクスダッシュボード」のタブにまとめた（2026-12-11）
+    href: "/analytics/dashboard",
+    label: "アナリティクスダッシュボード",
     icon: BarChart3,
   },
   {

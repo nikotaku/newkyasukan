@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-import { DashboardHeader } from "@/components/DashboardHeader";
-import { Sidebar } from "@/components/Sidebar";
+import { AdminPageShell } from "@/components/AdminPageShell";
 import { useAuth } from "@/hooks/useAuth";
 import { useAdminStore } from "@/hooks/useAdminStore";
 import { supabase } from "@/integrations/supabase/client";
@@ -75,8 +74,8 @@ interface Counts { phone: number; estamaProvisional: number; line: number; other
 const emptyCounts = (): Counts => ({ phone: 0, estamaProvisional: 0, line: 0, other: 0, web: 0, estama: 0, estamaViews: 0, hpViews: 0 });
 const total = (c: Counts) => c.phone + c.estamaProvisional + c.line + c.other + c.web;
 
-export default function InquiryStats() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+// 問い合わせ集計。/analytics/dashboard の「問い合わせ集計」タブでは embedded で中身だけを出す。
+export default function InquiryStats({ embedded = false }: { embedded?: boolean } = {}) {
   const [inquiries, setInquiries] = useState<InquiryRow[]>([]);
   const [webDates, setWebDates] = useState<string[]>([]);
   const [estamaDates, setEstamaDates] = useState<string[]>([]);
@@ -97,7 +96,7 @@ export default function InquiryStats() {
   const navigate = useNavigate();
 
   useEffect(() => { if (!authLoading && !user) navigate("/login"); }, [user, authLoading, navigate]);
-  useEffect(() => { document.title = "問い合わせ集計"; }, []);
+  useEffect(() => { if (!embedded) document.title = "問い合わせ集計"; }, [embedded]);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -261,11 +260,8 @@ export default function InquiryStats() {
   const CH_ICON = { phone: Phone, line: MessageCircle, other: HelpCircle } as const;
 
   return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <Sidebar isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
-      <main className="pt-[60px] md:ml-[240px] p-4 md:p-6">
-        <div className="max-w-4xl mx-auto">
+    <AdminPageShell embedded={embedded} mainClassName="pt-[60px] px-3 pb-4 sm:px-6 sm:pb-6">
+      <div className={embedded ? "mx-auto max-w-none" : "mx-auto max-w-4xl"}>
           <div className="flex items-center justify-between mb-1">
             <h1 className="text-xl font-bold flex items-center gap-2">
               <BarChart3 size={20} className="text-primary" />
@@ -415,8 +411,7 @@ export default function InquiryStats() {
               </div>
             </>
           )}
-        </div>
-      </main>
+      </div>
 
       {/* 手動記録ダイアログ */}
       <Dialog open={showAdd} onOpenChange={setShowAdd}>
@@ -452,6 +447,6 @@ export default function InquiryStats() {
           </div>
         </DialogContent>
       </Dialog>
-    </div>
+    </AdminPageShell>
   );
 }

@@ -84,10 +84,9 @@ import ReservationImport from "./pages/ReservationImport";
 import CustomerImport from "./pages/CustomerImport";
 import SalesClosing from "./pages/SalesClosing";
 import ImageStock from "./pages/ImageStock";
-import MediaStrategy from "./pages/MediaStrategy";
-import { MediaTabRedirect } from "./components/marketing/MediaTabRedirect";
+import AnalyticsDashboard from "./pages/AnalyticsDashboard";
+import { AnalyticsTabRedirect } from "./components/marketing/AnalyticsTabRedirect";
 import PromotionSchedule from "./pages/PromotionSchedule";
-import InquiryStats from "./pages/InquiryStats";
 import Tasks from "./pages/Tasks";
 import SmsInbox from "./pages/SmsInbox";
 import LineInbox from "./pages/LineInbox";
@@ -209,8 +208,8 @@ const App = () => {
           <Route path="/hp/store-info" element={<Navigate to="/hp/dashboard?tab=store" replace />} />
           <Route path="/hp/sns-links" element={<Navigate to="/hp/dashboard?tab=sns" replace />} />
           {/* X運用表は媒体攻略の「X運用」タブへ移した（2026-12-11）。旧URLは転送する */}
-          <Route path="/hp/x-operations" element={<Navigate to="/marketing/media?tab=x" replace />} />
-          <Route path="/x-operations" element={<Navigate to="/marketing/media?tab=x" replace />} />
+          <Route path="/hp/x-operations" element={<Navigate to="/analytics/dashboard?tab=x" replace />} />
+          <Route path="/x-operations" element={<Navigate to="/analytics/dashboard?tab=x" replace />} />
           <Route path="/hp/recommended-menu" element={<Navigate to="/hp/dashboard?tab=banners" replace />} />
           <Route path="/report" element={<Report />} />
           <Route path="/salary" element={<Salary />} />
@@ -224,11 +223,13 @@ const App = () => {
           <Route path="/knowledge/passwords" element={<Navigate to="/knowledge/dashboard?tab=passwords" replace />} />
           <Route path="/templates" element={<Navigate to="/knowledge/dashboard?tab=templates" replace />} />
           <Route path="/image-stock" element={<ImageStock />} />
-          <Route path="/marketing/media" element={<MediaStrategy />} />
-          <Route path="/media-strategy" element={<MediaTabRedirect />} />
+          {/* 媒体攻略・問い合わせ集計は「アナリティクスダッシュボード」にまとめた（2026-12-11）。旧URLは各タブへ転送する */}
+          <Route path="/analytics/dashboard" element={<AnalyticsDashboard />} />
+          <Route path="/marketing/media" element={<AnalyticsTabRedirect tab="media" />} />
+          <Route path="/media-strategy" element={<AnalyticsTabRedirect tab="media" />} />
           <Route path="/marketing/o2" element={<Navigate to="/education?tab=media" replace />} />
           <Route path="/promotion-schedule" element={<PromotionSchedule />} />
-          <Route path="/inquiry-stats" element={<InquiryStats />} />
+          <Route path="/inquiry-stats" element={<AnalyticsTabRedirect tab="inquiry" />} />
           <Route path="/cti-calls" element={<CtiCalls />} />
           <Route path="/sales" element={<SalesDashboard />} />
           <Route path="/sales/data" element={<SalesData />} />

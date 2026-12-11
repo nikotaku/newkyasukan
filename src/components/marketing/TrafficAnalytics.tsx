@@ -1,17 +1,41 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { BarChart3, Copy, ExternalLink, Link2, Loader2, RefreshCw } from "lucide-react";
+import {
+  BarChart3,
+  Copy,
+  ExternalLink,
+  Filter,
+  Link2,
+  Loader2,
+  RefreshCw,
+  Save,
+  Tags,
+  Trash2,
+  X,
+} from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { copyText } from "@/lib/copyText";
+import {
+  buildTaggedUrl,
+  filterTrafficRows,
+  sourceLabel,
+  suggestedLinkLabel,
+  summarizeTrafficBySource,
+  totalTraffic,
+  type TrafficRow,
+} from "@/lib/trafficSources";
 
-interface TrafficRow {
-  date: string;
-  source: string;
-  medium: string;
-  campaign: string;
-  content: string;
-  landing_path: string;
-  visits: number;
+interface SavedLink {
+  id: string;
+  label: string;
+  base_url: string;
+  utm_source: string;
+  utm_medium: string;
+  utm_campaign: string;
+  utm_content: string;
+  tagged_url: string;
+  created_at: string;
 }
 
 interface TrafficAnalyticsProps {
@@ -37,15 +61,40 @@ function defaultBaseUrl(customDomain?: string | null) {
   return customDomain ? `https://${customDomain}/` : "https://zenryokuesthe.com/";
 }
 
+/** 割合の表示（小数第1位。割り切れるなら整数で出す） */
+function formatShare(share: number) {
+  return Number.isInteger(share) ? String(share) : share.toFixed(1);
+}
+
+/** 保存したリンクのUTMパラメータを「utm_source=instagram」の形で並べる */
+function utmParts(link: SavedLink) {
+  return [
+    ["utm_source", link.utm_source],
+    ["utm_medium", link.utm_medium],
+    ["utm_campaign", link.utm_campaign],
+    ["utm_content", link.utm_content],
+  ].filter(([, value]) => (value ?? "").trim().length > 0) as [string, string][];
+}
+
 export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
   const [days, setDays] = useState(30);
   const [rows, setRows] = useState<TrafficRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedSource, setSelectedSource] = useState<string | null>(null);
+
+  // 流入計測用リンクを作る欄
   const [baseUrl, setBaseUrl] = useState(defaultBaseUrl(store?.custom_domain));
   const [source, setSource] = useState("");
   const [medium, setMedium] = useState("");
   const [campaign, setCampaign] = useState("");
   const [content, setContent] = useState("");
+  const [linkLabel, setLinkLabel] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  // 保存したタグ
+  const [savedLinks, setSavedLinks] = useState<SavedLink[]>([]);
+  const [linksLoading, setLinksLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     setBaseUrl(defaultBaseUrl(store?.custom_domain));
@@ -73,60 +122,261 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
 
   useEffect(() => { fetchTraffic(); }, [fetchTraffic]);
 
-  const taggedUrl = useMemo(() => {
-    try {
-      const url = new URL(baseUrl);
-      const dimensions = {
-        utm_source: source.trim(),
-        utm_medium: medium.trim(),
-        utm_campaign: campaign.trim(),
-        utm_content: content.trim(),
-      };
-      Object.entries(dimensions).forEach(([key, value]) => {
-        if (value) url.searchParams.set(key, value);
-        else url.searchParams.delete(key);
-      });
-      return url.toString();
-    } catch {
-      return "";
+  const fetchSavedLinks = useCallback(async () => {
+    if (!store?.id) return;
+    setLinksLoading(true);
+    const { data, error } = await supabase
+      .from("hp_analytics_saved_links")
+      .select("id,label,base_url,utm_source,utm_medium,utm_campaign,utm_content,tagged_url,created_at")
+      .eq("store_id", store.id)
+      .order("created_at", { ascending: false });
+    setLinksLoading(false);
+    if (error) {
+      console.error(error);
+      toast.error("保存したタグの取得に失敗しました");
+      return;
     }
-  }, [baseUrl, source, medium, campaign, content]);
+    setSavedLinks((data ?? []) as SavedLink[]);
+  }, [store?.id]);
 
-  const summary = useMemo(() => {
-    const bySource = new Map<string, number>();
-    const campaigns = new Set<string>();
-    let total = 0;
-    rows.forEach((row) => {
-      total += row.visits;
-      bySource.set(row.source, (bySource.get(row.source) ?? 0) + row.visits);
-      if (row.campaign) campaigns.add(row.campaign);
-    });
-    const topSource = [...bySource.entries()].sort((a, b) => b[1] - a[1])[0];
-    return { total, campaigns: campaigns.size, topSource };
-  }, [rows]);
+  useEffect(() => { fetchSavedLinks(); }, [fetchSavedLinks]);
+
+  // 期間のデータが変わったら、絞り込み中の流入元が無くなっていないか確かめる
+  const sourceTotals = useMemo(() => summarizeTrafficBySource(rows), [rows]);
+  useEffect(() => {
+    if (selectedSource && !sourceTotals.some((item) => item.source === selectedSource)) {
+      setSelectedSource(null);
+    }
+  }, [selectedSource, sourceTotals]);
+
+  const total = useMemo(() => totalTraffic(rows), [rows]);
+  const visibleRows = useMemo(() => filterTrafficRows(rows, selectedSource), [rows, selectedSource]);
+  const campaignCount = useMemo(() => new Set(rows.map((row) => row.campaign).filter(Boolean)).size, [rows]);
+  const landingCount = useMemo(() => new Set(rows.map((row) => row.landing_path || "/")).size, [rows]);
+
+  const taggedUrl = useMemo(
+    () => buildTaggedUrl(baseUrl, { source, medium, campaign, content }),
+    [baseUrl, source, medium, campaign, content],
+  );
 
   const copyTaggedUrl = async () => {
     if (!taggedUrl) {
       toast.error("正しいリンク先URLを入力してください");
       return;
     }
-    try {
-      await navigator.clipboard.writeText(taggedUrl);
-      toast.success("タグ付きURLをコピーしました");
-    } catch {
-      toast.error("コピーできませんでした");
+    if (await copyText(taggedUrl)) toast.success("タグ付きURLをコピーしました");
+    else toast.error("コピーできませんでした");
+  };
+
+  const saveTaggedLink = async () => {
+    if (!store?.id) return;
+    if (!taggedUrl) {
+      toast.error("正しいリンク先URLを入力してください");
+      return;
     }
+    if (savedLinks.some((link) => link.tagged_url === taggedUrl)) {
+      toast.info("同じURLがすでに保存されています");
+      return;
+    }
+    setSaving(true);
+    const label = linkLabel.trim() || suggestedLinkLabel({ source, medium, campaign, content }, localDate(0));
+    const { data, error } = await supabase
+      .from("hp_analytics_saved_links")
+      .insert({
+        store_id: store.id,
+        label,
+        base_url: baseUrl.trim(),
+        utm_source: source.trim(),
+        utm_medium: medium.trim(),
+        utm_campaign: campaign.trim(),
+        utm_content: content.trim(),
+        tagged_url: taggedUrl,
+      })
+      .select("id,label,base_url,utm_source,utm_medium,utm_campaign,utm_content,tagged_url,created_at")
+      .single();
+    setSaving(false);
+    if (error) {
+      console.error(error);
+      toast.error("タグの保存に失敗しました");
+      return;
+    }
+    setSavedLinks((prev) => [data as SavedLink, ...prev]);
+    setLinkLabel("");
+    toast.success("タグを保存しました");
+  };
+
+  const copySavedLink = async (link: SavedLink) => {
+    if (await copyText(link.tagged_url)) toast.success(`「${link.label}」をコピーしました`);
+    else toast.error("コピーできませんでした");
+  };
+
+  const deleteSavedLink = async (link: SavedLink) => {
+    if (!confirm(`「${link.label}」を削除しますか？`)) return;
+    setDeletingId(link.id);
+    const { error } = await supabase.from("hp_analytics_saved_links").delete().eq("id", link.id);
+    setDeletingId(null);
+    if (error) {
+      console.error(error);
+      toast.error("削除に失敗しました");
+      return;
+    }
+    setSavedLinks((prev) => prev.filter((item) => item.id !== link.id));
+    toast.success("削除しました");
   };
 
   return (
     <div className="space-y-5">
+      {/* ---------------- 流入元の集計（どこから何件来ているか） ---------------- */}
+      <section className="rounded-xl border bg-card p-4 sm:p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <BarChart3 size={18} className="mt-0.5 shrink-0 text-primary" />
+            <div>
+              <h2 className="font-bold">流入元分析</h2>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {store?.name ?? "現在の店舗"}の新規セッションを、どこから何件来たかで集計します。
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1">
+            {[7, 30, 90].map((value) => (
+              <button
+                key={value}
+                onClick={() => setDays(value)}
+                className={`rounded-md px-2.5 py-1.5 text-xs ${days === value ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"}`}
+              >
+                {value}日
+              </button>
+            ))}
+            <Button size="icon" variant="ghost" className="h-8 w-8" onClick={fetchTraffic} aria-label="再読み込み">
+              <RefreshCw size={14} />
+            </Button>
+          </div>
+        </div>
+
+        <div className="mb-4 grid grid-cols-3 gap-2">
+          <div className="rounded-lg bg-muted/40 p-3">
+            <p className="text-[11px] text-muted-foreground">流入セッション</p>
+            <p className="mt-1 text-xl font-bold tabular-nums">{total}</p>
+          </div>
+          <div className="rounded-lg bg-muted/40 p-3">
+            <p className="text-[11px] text-muted-foreground">最多流入元</p>
+            <p className="mt-1 truncate text-sm font-bold">{sourceTotals[0]?.label ?? "-"}</p>
+            <p className="text-[11px] text-muted-foreground">
+              {sourceTotals[0] ? `${sourceTotals[0].visits}件 (${formatShare(sourceTotals[0].share)}%)` : "データなし"}
+            </p>
+          </div>
+          <div className="rounded-lg bg-muted/40 p-3">
+            <p className="text-[11px] text-muted-foreground">流入元の数</p>
+            <p className="mt-1 text-xl font-bold tabular-nums">{sourceTotals.length}</p>
+            <p className="text-[11px] text-muted-foreground">キャンペーン {campaignCount}件</p>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="py-12 text-center"><Loader2 className="mx-auto h-6 w-6 animate-spin text-primary" /></div>
+        ) : rows.length === 0 ? (
+          <div className="rounded-lg border border-dashed py-12 text-center text-sm text-muted-foreground">
+            まだ流入データがありません。下で作ったタグ付きURLを導線に設置すると、次回アクセスから記録されます。
+          </div>
+        ) : (
+          <>
+            <div className="mb-4">
+              <div className="mb-2 flex items-center justify-between">
+                <p className="text-xs font-semibold">流入元ごとの件数（{days}日間）</p>
+                <p className="text-[11px] text-muted-foreground">タップで下の明細を絞り込み</p>
+              </div>
+              <ul className="divide-y rounded-lg border">
+                {sourceTotals.map((item, index) => {
+                  const active = selectedSource === item.source;
+                  return (
+                    <li key={item.source}>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSource(active ? null : item.source)}
+                        className={`w-full px-3 py-2.5 text-left transition-colors ${active ? "bg-primary/5" : "hover:bg-muted/40"}`}
+                        aria-pressed={active}
+                      >
+                        <div className="flex items-baseline gap-2">
+                          <span className="w-5 shrink-0 text-right text-[11px] font-semibold text-muted-foreground tabular-nums">{index + 1}</span>
+                          <span className={`min-w-0 flex-1 truncate text-sm ${active ? "font-bold text-primary" : "font-medium"}`}>{item.label}</span>
+                          {item.label !== item.source && (
+                            <span className="hidden max-w-32 truncate font-mono text-[10px] text-muted-foreground sm:inline">{item.source}</span>
+                          )}
+                          <span className="shrink-0 text-sm font-bold tabular-nums">{item.visits}件</span>
+                          <span className="w-12 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">{formatShare(item.share)}%</span>
+                        </div>
+                        <div className="mt-1.5 ml-7 h-1.5 overflow-hidden rounded-full bg-muted">
+                          <div
+                            className={`h-full rounded-full ${active ? "bg-primary" : "bg-primary/50"}`}
+                            style={{ width: `${Math.max(item.share, 1)}%` }}
+                          />
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-semibold">日別・キャンペーン別の明細</p>
+                {selectedSource && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSource(null)}
+                    className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
+                  >
+                    <Filter size={11} />
+                    {sourceLabel(selectedSource)}のみ
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {selectedSource ? `${visibleRows.length}行` : `${rows.length}行`}／入口ページ {landingCount}種類
+              </p>
+            </div>
+            <div className="overflow-x-auto rounded-lg border">
+              <table className="w-full min-w-[820px] border-collapse text-xs">
+                <thead><tr className="border-b bg-muted/60">
+                  <th className="px-3 py-2.5 text-left">日付</th>
+                  <th className="px-3 py-2.5 text-left">流入元</th>
+                  <th className="px-3 py-2.5 text-left">媒体種別</th>
+                  <th className="px-3 py-2.5 text-left">キャンペーン</th>
+                  <th className="px-3 py-2.5 text-left">設置場所</th>
+                  <th className="px-3 py-2.5 text-left">入口ページ</th>
+                  <th className="px-3 py-2.5 text-right">件数</th>
+                </tr></thead>
+                <tbody>
+                  {visibleRows.map((row) => (
+                    <tr key={`${row.date}-${row.source}-${row.medium}-${row.campaign}-${row.content}-${row.landing_path}`} className="border-b last:border-b-0 hover:bg-muted/20">
+                      <td className="whitespace-nowrap px-3 py-2.5">{row.date}</td>
+                      <td className="px-3 py-2.5 font-medium">{sourceLabel(row.source)}</td>
+                      <td className="px-3 py-2.5">{row.medium || "-"}</td>
+                      <td className="px-3 py-2.5">{row.campaign || "-"}</td>
+                      <td className="px-3 py-2.5">{row.content || "-"}</td>
+                      <td className="max-w-48 truncate px-3 py-2.5 font-mono">{row.landing_path || "/"}</td>
+                      <td className="px-3 py-2.5 text-right font-bold">{row.visits}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+        <p className="mt-3 text-[11px] text-muted-foreground">UTMタグがないアクセスも、外部サイトの参照元または「direct」として記録されます。</p>
+      </section>
+
+      {/* ---------------- 流入計測用リンクを作る ---------------- */}
       <section className="rounded-xl border bg-card p-4 sm:p-5">
         <div className="mb-4 flex items-start gap-2">
           <Link2 size={18} className="mt-0.5 shrink-0 text-primary" />
           <div>
             <h2 className="font-bold">流入計測用リンクを作る</h2>
             <p className="mt-1 text-xs text-muted-foreground">
-              SNS・広告・バナーごとにタグを変えて設置すると、どの導線から来店サイトへ流入したか判別できます。
+              SNS・広告・バナーごとにタグを変えて設置すると、どの導線から来店サイトへ流入したか判別できます。作ったリンクは下に保存しておけます。
             </p>
           </div>
         </div>
@@ -157,7 +407,7 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
         <div className="mt-3 rounded-lg border bg-muted/30 p-3">
           <p className="mb-1 text-[11px] font-medium text-muted-foreground">生成されたURL</p>
           <p className="break-all font-mono text-xs">{taggedUrl || "URLを確認してください"}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button size="sm" onClick={copyTaggedUrl}><Copy size={14} className="mr-1.5" />コピー</Button>
             {taggedUrl && (
               <Button size="sm" variant="outline" asChild>
@@ -165,63 +415,77 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
               </Button>
             )}
           </div>
-        </div>
-      </section>
-
-      <section className="rounded-xl border bg-card p-4 sm:p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-2">
-            <BarChart3 size={18} className="mt-0.5 text-primary" />
-            <div>
-              <h2 className="font-bold">流入元分析</h2>
-              <p className="mt-1 text-xs text-muted-foreground">{store?.name ?? "現在の店舗"}の新規セッションを集計します。</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            {[7, 30, 90].map((value) => (
-              <button key={value} onClick={() => setDays(value)} className={`rounded-md px-2.5 py-1.5 text-xs ${days === value ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground hover:text-foreground"}`}>
-                {value}日
-              </button>
-            ))}
-            <Button size="icon" variant="ghost" className="h-8 w-8" onClick={fetchTraffic} aria-label="再読み込み">
-              <RefreshCw size={14} />
+          <div className="mt-3 flex flex-col gap-2 border-t pt-3 sm:flex-row sm:items-end">
+            <label className="min-w-0 flex-1">
+              <span className="mb-1 block text-xs font-medium">ラベル（あとで見分ける名前・任意）</span>
+              <input
+                className={inputClass}
+                value={linkLabel}
+                onChange={(event) => setLinkLabel(event.target.value)}
+                placeholder={suggestedLinkLabel({ source, medium, campaign, content }, localDate(0))}
+              />
+            </label>
+            <Button size="sm" onClick={saveTaggedLink} disabled={saving || !taggedUrl}>
+              {saving ? <Loader2 size={14} className="mr-1.5 animate-spin" /> : <Save size={14} className="mr-1.5" />}
+              このリンクを保存
             </Button>
           </div>
         </div>
+      </section>
 
-        <div className="mb-4 grid grid-cols-3 gap-2">
-          <div className="rounded-lg bg-muted/40 p-3"><p className="text-[11px] text-muted-foreground">流入セッション</p><p className="mt-1 text-xl font-bold">{summary.total}</p></div>
-          <div className="rounded-lg bg-muted/40 p-3"><p className="text-[11px] text-muted-foreground">最多流入元</p><p className="mt-1 truncate text-sm font-bold">{summary.topSource?.[0] ?? "-"}</p><p className="text-[11px] text-muted-foreground">{summary.topSource ? `${summary.topSource[1]}件` : "データなし"}</p></div>
-          <div className="rounded-lg bg-muted/40 p-3"><p className="text-[11px] text-muted-foreground">キャンペーン数</p><p className="mt-1 text-xl font-bold">{summary.campaigns}</p></div>
+      {/* ---------------- 保存したタグ ---------------- */}
+      <section className="rounded-xl border bg-card p-4 sm:p-5">
+        <div className="mb-4 flex items-start gap-2">
+          <Tags size={18} className="mt-0.5 shrink-0 text-primary" />
+          <div>
+            <h2 className="font-bold">保存したタグ</h2>
+            <p className="mt-1 text-xs text-muted-foreground">
+              保存したリンクはここからワンタップでコピーできます（{savedLinks.length}件）。
+            </p>
+          </div>
         </div>
 
-        {loading ? (
-          <div className="py-12 text-center"><Loader2 className="mx-auto h-6 w-6 animate-spin text-primary" /></div>
-        ) : rows.length === 0 ? (
-          <div className="rounded-lg border border-dashed py-12 text-center text-sm text-muted-foreground">
-            まだ流入データがありません。上で作ったタグ付きURLを導線に設置すると、次回アクセスから記録されます。
+        {linksLoading ? (
+          <div className="py-8 text-center"><Loader2 className="mx-auto h-5 w-5 animate-spin text-primary" /></div>
+        ) : savedLinks.length === 0 ? (
+          <div className="rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
+            まだ保存したタグがありません。上の「このリンクを保存」で残しておくと、次からコピーするだけで使えます。
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-[820px] border-collapse text-xs">
-              <thead><tr className="border-b bg-muted/60">
-                <th className="px-3 py-2.5 text-left">日付</th><th className="px-3 py-2.5 text-left">流入元</th><th className="px-3 py-2.5 text-left">媒体種別</th><th className="px-3 py-2.5 text-left">キャンペーン</th><th className="px-3 py-2.5 text-left">設置場所</th><th className="px-3 py-2.5 text-left">入口ページ</th><th className="px-3 py-2.5 text-right">件数</th>
-              </tr></thead>
-              <tbody>{rows.map((row) => (
-                <tr key={`${row.date}-${row.source}-${row.medium}-${row.campaign}-${row.content}-${row.landing_path}`} className="border-b last:border-b-0 hover:bg-muted/20">
-                  <td className="whitespace-nowrap px-3 py-2.5">{row.date}</td>
-                  <td className="px-3 py-2.5 font-medium">{row.source}</td>
-                  <td className="px-3 py-2.5">{row.medium || "-"}</td>
-                  <td className="px-3 py-2.5">{row.campaign || "-"}</td>
-                  <td className="px-3 py-2.5">{row.content || "-"}</td>
-                  <td className="max-w-48 truncate px-3 py-2.5 font-mono">{row.landing_path || "/"}</td>
-                  <td className="px-3 py-2.5 text-right font-bold">{row.visits}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
+          <ul className="space-y-2">
+            {savedLinks.map((link) => (
+              <li key={link.id} className="rounded-lg border p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="min-w-0 flex-1 truncate text-sm font-semibold">{link.label}</p>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Button size="sm" variant="outline" className="h-8" onClick={() => copySavedLink(link)}>
+                      <Copy size={13} className="mr-1" />コピー
+                    </Button>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                      onClick={() => deleteSavedLink(link)}
+                      disabled={deletingId === link.id}
+                      aria-label={`${link.label}を削除`}
+                    >
+                      {deletingId === link.id ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                    </Button>
+                  </div>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {utmParts(link).map(([key, value]) => (
+                    <span key={key} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                      {key.replace("utm_", "")}={value}
+                    </span>
+                  ))}
+                  <span className="px-1 py-0.5 text-[10px] text-muted-foreground">{link.created_at.slice(0, 10)}</span>
+                </div>
+                <p className="mt-1.5 break-all font-mono text-[11px] text-foreground/80">{link.tagged_url}</p>
+              </li>
+            ))}
+          </ul>
         )}
-        <p className="mt-3 text-[11px] text-muted-foreground">UTMタグがないアクセスも、外部サイトの参照元または「direct」として記録されます。</p>
       </section>
     </div>
   );
