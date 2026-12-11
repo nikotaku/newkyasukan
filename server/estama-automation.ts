@@ -55,6 +55,13 @@ import {
   isConfirmedEstamaSubmission,
 } from "./playwright-actions.js";
 import {
+  describeEstamaSnsIssues,
+  estamaSnsMismatchIssues,
+  estamaSnsNotClearedFields,
+  estamaSnsSentValues,
+  type EstamaSnsKey,
+} from "./estama-sns-fields.js";
+import {
   classifyEstamaScheduleDate,
   estamaIndividualShiftAdminUrl,
   estamaNotListedMessage,
@@ -1256,12 +1263,14 @@ export async function runProfileJobOnPage(
     await setField(page, selector, value);
   }
   // ブログ・SNS 欄（外部ブログ＝O2、X＝SNS運用管理のX）。見つからない欄は結果に残す
-  const snsFields: Array<[string, string, string]> = [
-    ["blog", ESTAMA_BLOG_FIELD, data.blog],
-    ["twitter", ESTAMA_TWITTER_FIELD, data.twitter],
-    ["instagram", ESTAMA_INSTAGRAM_FIELD, data.instagram],
+  // 前後の空白が付いたままだと保存後にズレて見えるので、そろえてから入れる
+  const sentSns = estamaSnsSentValues(data);
+  const snsFields: Array<[EstamaSnsKey, string, string]> = [
+    ["blog", ESTAMA_BLOG_FIELD, sentSns.blog],
+    ["twitter", ESTAMA_TWITTER_FIELD, sentSns.twitter],
+    ["instagram", ESTAMA_INSTAGRAM_FIELD, sentSns.instagram],
   ];
-  const missingSnsFields: string[] = [];
+  const missingSnsFields: EstamaSnsKey[] = [];
   for (const [key, selector, value] of snsFields) {
     if (!await setField(page, selector, value)) missingSnsFields.push(key);
   }
@@ -1408,12 +1417,21 @@ export async function finishProfileJob(
   const { data, syncFields } = plan;
   const { externalId, savedSns, photoRemoval } = outcome;
   const photoRemovalPending = photoRemoval.marked < photoRemoval.requested;
-  const snsMismatch = !externalId || outcome.missingSnsFields.length > 0
-    || savedSns.blog !== data.blog || savedSns.twitter !== data.twitter || savedSns.instagram !== data.instagram;
+  // 送りたい値が空の欄（Instagram 欄が無い人など）は、欄が見つからない・空で保存されても失敗にしない。
+  // 値があるのに残っていないときだけ失敗にし、どの欄がどうズレたかを文に出す（2026-12-11）
+  const sentSns = estamaSnsSentValues(data);
+  const snsIssues = estamaSnsMismatchIssues({ sent: sentSns, saved: savedSns, missingFields: outcome.missingSnsFields });
+  const snsNotCleared = estamaSnsNotClearedFields({ sent: sentSns, saved: savedSns });
+  const snsProblem = !externalId
+    ? "エステ魂のセラピストIDを確認できませんでした"
+    : snsIssues.length
+      ? `エステ魂のブログ・SNS欄が保存後に変わっていませんでした（${describeEstamaSnsIssues(snsIssues)}）`
+      : null;
+  const snsMismatch = Boolean(snsProblem);
   const soulResult: SoulOutcome | null = plan.soulLogin ? outcome.soul : plan.soulProblem ? { status: "error", error: plan.soulProblem } : null;
   const soulErrorMessage = soulResult ? String(soulResult.error || "").slice(0, 180) : "";
   const lastError = snsMismatch
-    ? `エステ魂のブログ・SNS欄が保存後に変わっていませんでした（${outcome.saveTrace}）`
+    ? `${snsProblem}（${outcome.saveTrace}）`
     : photoRemovalPending ? "エステ魂の削除対象写真を自動判別できませんでした"
       : soulErrorMessage ? `魂セラピスト: ${soulErrorMessage}` : null;
   const profilePatch = {
@@ -1443,7 +1461,7 @@ export async function finishProfileJob(
     throw new EstamaSubmissionUncertainError("エステ魂の新規登録の保存後にセラピストのIDを確認できませんでした。エステ魂のセラピスト一覧を確かめてから登録し直してください");
   }
   if (snsMismatch) {
-    throw new Error(`エステ魂のブログ・SNS欄が保存後に変わっていませんでした（送った値: ${data.blog || "空"} / ${data.twitter || "空"}、編集画面: ${savedSns.blog || "空"} / ${savedSns.twitter || "空"}／${outcome.saveTrace}）`);
+    throw new Error(`${snsProblem}（${outcome.saveTrace}）`);
   }
   return {
     externalId,
@@ -1455,9 +1473,11 @@ export async function finishProfileJob(
     photoRemoval,
     soul: soulResult || {},
     snsLinks: {
-      sent: { blog: data.blog, twitter: data.twitter },
+      sent: sentSns,
       saved: savedSns,
       missing: outcome.missingSnsFields,
+      // 送る値が空なのに編集画面に残っている欄（失敗にはしない）
+      notCleared: snsNotCleared,
     },
   };
 }
