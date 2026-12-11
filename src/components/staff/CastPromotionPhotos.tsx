@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
+import { createPortal } from "react-dom";
 import { ChevronLeft, ChevronRight, Download, FolderOpen, ImagePlus, Loader2, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -54,7 +55,13 @@ export function CastPromotionPhotosButton({ castId, castName, photos, onSaved, c
         宣伝写真{count > 0 ? `（${count}枚）` : ""}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        {/* ポータルの中のクリックは React の流れでカードの onClick まで届いてしまうので、ここで止める
+            （止めないと写真を押すたびに後ろの「セラピスト編集」が開く） */}
+        <DialogContent
+          className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"
+          onClick={(event) => event.stopPropagation()}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
           <DialogHeader>
             <DialogTitle>📁 {castName} 宣伝用写真</DialogTitle>
             <DialogDescription>
@@ -178,7 +185,7 @@ export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: 
   const previewUrl = preview !== null ? items[preview] : null;
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
       <div
         onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
@@ -245,8 +252,8 @@ export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: 
 
       <p className="text-[11px] text-muted-foreground">写真をタップすると大きく見られます（{items.length}枚）。</p>
 
-      {/* 拡大プレビュー（ダイアログの中でも開けるよう、普通の全画面の重ねで出す） */}
-      {previewUrl && preview !== null && (
+      {/* 拡大プレビュー（ダイアログの中でも開けるよう、body へ直接出す） */}
+      {previewUrl && preview !== null && typeof document !== "undefined" && createPortal(
         <div className="fixed inset-0 z-[120] flex flex-col bg-black/90 p-3" onClick={() => setPreview(null)} role="dialog" aria-label="宣伝写真を拡大">
           <div className="flex items-center justify-between gap-2 text-white">
             <span className="text-xs">{castName}・{preview + 1} / {items.length}</span>
@@ -276,7 +283,8 @@ export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: 
               </button>
             )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
