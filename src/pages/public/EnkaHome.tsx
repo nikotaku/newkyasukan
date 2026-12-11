@@ -536,24 +536,37 @@ export default function EnkaHome() {
                   <article key={article.id} className="overflow-hidden rounded-2xl border px-4 py-4 shadow-sm sm:px-5" style={{ borderColor: article.is_featured ? "var(--pub-accent,#d4547a)" : "var(--pub-border,#4a2740)", backgroundColor: "var(--pub-card,#211320)" }}>
                     <button
                       type="button"
-                      className="flex w-full items-start gap-3 text-left"
+                      className="flex w-full flex-col gap-2.5 text-left"
                       onClick={() => setExpandedArticle(expanded ? null : article.id)}
                       aria-expanded={expanded}
                     >
-                      <time className="shrink-0 pt-1 text-[11px]" style={{ color: "var(--pub-text-muted,#a98496)" }} dateTime={article.created_at}>
-                        {new Date(article.created_at).toLocaleDateString("ja-JP", { month: "2-digit", day: "2-digit" })}
-                      </time>
-                      <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px]" style={{ backgroundColor: "var(--pub-accent-a10,#d4547a1a)", color: "var(--pub-accent-light,#f2a0bc)" }}>
-                        {CATEGORY_LABEL[article.category] ?? "お知らせ"}
+                      {/* 上段：日付・カテゴリ・注目ラベル＋開閉アイコン */}
+                      <span className="flex w-full items-center gap-2">
+                        <time className="shrink-0 text-[11px]" style={{ color: "var(--pub-text-muted,#a98496)" }} dateTime={article.created_at}>
+                          {new Date(article.created_at).toLocaleDateString("ja-JP", { month: "2-digit", day: "2-digit" })}
+                        </time>
+                        <span className="shrink-0 rounded-full px-2 py-0.5 text-[10px]" style={{ backgroundColor: "var(--pub-accent-a10,#d4547a1a)", color: "var(--pub-accent-light,#f2a0bc)" }}>
+                          {CATEGORY_LABEL[article.category] ?? "お知らせ"}
+                        </span>
+                        {article.is_featured && (
+                          <span className="shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold" style={{ borderColor: "var(--pub-accent,#d4547a)", color: "var(--pub-accent-light,#f2a0bc)" }}>注目ニュース</span>
+                        )}
+                        <ChevronDown size={16} className={`ml-auto shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} style={{ color: "var(--pub-text-muted,#a98496)" }} />
                       </span>
-                      <span className="min-w-0 flex-1 space-y-1.5">
-                        {article.is_featured && <span className="block text-[11px] font-bold" style={{ color: "var(--pub-accent-light,#f2a0bc)" }}>注目ニュース</span>}
-                        <span className="block text-base font-bold leading-relaxed sm:text-lg" style={{ color: "var(--pub-text,#f7e9f0)" }}>{article.title}</span>
-                        {!expanded && article.content && <span className="block text-xs leading-relaxed line-clamp-2" style={{ color: "var(--pub-text-muted,#a98496)" }}>{article.content.replace(/[#*]/g, "").slice(0, 110)}</span>}
-                        {!expanded && imageUrls.length > 0 && <img loading="lazy" src={imageUrls[0]} alt="" className="mt-2 aspect-[16/9] w-full rounded-lg object-cover" />}
+                      {/* 下段：タイトル・本文抜粋・画像をカード全幅で見せる */}
+                      <span className="block w-full space-y-2">
+                        <span className="block break-words text-base font-bold leading-snug sm:text-lg" style={{ color: "var(--pub-text,#f7e9f0)" }}>{article.title}</span>
+                        {!expanded && article.content && (
+                          <span
+                            className="block overflow-hidden text-xs leading-relaxed"
+                            style={{ color: "var(--pub-text-muted,#a98496)", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}
+                          >
+                            {article.content.replace(/[#*]/g, "").slice(0, 110)}
+                          </span>
+                        )}
+                        {!expanded && imageUrls.length > 0 && <img loading="lazy" src={imageUrls[0]} alt="" className="aspect-[16/9] w-full rounded-lg object-cover" />}
                         <span className="block text-xs font-semibold" style={{ color: "var(--pub-accent-light,#f2a0bc)" }}>{expanded ? "閉じる" : "詳しく見る"}</span>
                       </span>
-                      <ChevronDown size={16} className={`mt-0.5 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`} style={{ color: "var(--pub-text-muted,#a98496)" }} />
                     </button>
                     {expanded && (
                       <div className="mt-4 border-t pt-4" style={{ borderColor: "var(--pub-border,#4a2740)" }}>
