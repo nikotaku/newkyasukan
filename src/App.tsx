@@ -186,7 +186,8 @@ const App = () => {
           <Route path="/schedule/web-bookings" element={<ScheduleTabRedirect tab="reservations" />} />
           <Route path="/schedule/reservations-list" element={<ScheduleTabRedirect tab="reservations" source="staff" />} />
           <Route path="/schedule/estama-sync-history" element={<ScheduleTabRedirect tab="estama" />} />
-          <Route path="/schedule/available-slots" element={<ScheduleTabRedirect tab="slots" />} />
+          {/* 空き枠のタブは2026-12-11に削除したので、以前のURLは予約表（スケジュール）を開く */}
+          <Route path="/schedule/available-slots" element={<Navigate to="/schedule-dashboard" replace />} />
           <Route path="/therapists/dashboard" element={<TherapistDashboard />} />
           <Route path="/staff" element={<Staff />} />
           <Route path="/staff/dispatch-registration" element={<DispatchRegistrationAdmin />} />
