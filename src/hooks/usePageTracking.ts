@@ -3,7 +3,7 @@ import { useLocation } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useStore } from "@/hooks/useStore";
 import { isBot, isPublicPath } from "@/lib/publicTraffic";
-import { markSelfTrafficExcluded, selfTrafficMode } from "@/lib/selfTraffic";
+import { markSelfTrafficExcluded, selfTrafficMode, shouldSkipTracking } from "@/lib/selfTraffic";
 import { readInternalCta } from "@/lib/bookingAttribution";
 
 // 公開ページのアクセス計測。どこを数えるか（管理画面を数えない）は lib/publicTraffic で判定する。
@@ -86,11 +86,10 @@ export function usePageTracking() {
     void (async () => {
       // このブラウザの計測設定（管理画面を開いたブラウザは自動で除外される）
       const mode = selfTrafficMode();
-      if (mode === "excluded") return;
-      // 未設定のブラウザにログインセッションがあれば、お店側のブラウザとみなして除外する。
-      // 「このブラウザも計測する（テスト用）」を選んだ included のときは、ログイン中でも数える。
-      if (mode === "unset" && (await hasAuthSession())) {
-        markSelfTrafficExcluded();
+      const hasSession = mode === "unset" ? await hasAuthSession() : false;
+      if (shouldSkipTracking(mode, hasSession)) {
+        // 未設定のブラウザにログインセッションがあった＝お店側のブラウザ。以後のため記録する
+        if (mode === "unset" && hasSession) markSelfTrafficExcluded();
         return;
       }
       if (cancelled) return;
