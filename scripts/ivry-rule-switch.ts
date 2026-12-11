@@ -21,6 +21,9 @@ const PICKLE_OPS_SECRET = process.env.PICKLE_OPS_SECRET || "";
 const OIDC_AUDIENCE = "https://enka-salon.jp/ivry-rule-switch";
 const RULE_URL = "https://ivry.jp/setting/rule/";
 
+/** 表示中のタブの「適用」スイッチ（タブを切り替えても前のパネルがDOMに残ることがあるので、見えているものだけ） */
+const receptionSwitch = (page: Page) => page.locator('[role="switch"]:visible').first();
+
 type RuleReading = { open: boolean; closed: boolean };
 
 let stage = "start";
@@ -132,7 +135,7 @@ async function readRules(page: Page): Promise<RuleReading> {
 
 async function ruleApplied(page: Page, label: string) {
   await page.getByRole("tab", { name: label, exact: true }).click();
-  const toggle = page.getByRole("switch").first();
+  const toggle = receptionSwitch(page);
   await toggle.waitFor({ state: "visible", timeout: 30000 });
   for (let attempt = 0; attempt < 30; attempt += 1) {
     if ((await toggle.getAttribute("aria-checked")) !== null) break;
@@ -141,11 +144,32 @@ async function ruleApplied(page: Page, label: string) {
   return (await toggle.getAttribute("aria-checked")) === "true";
 }
 
+/** 「変更を保存」が押せるようになるのを待って押し、保存が終わる（ボタンが無効に戻る）まで待つ */
+async function saveChanges(page: Page, stageName: string) {
+  stage = stageName;
+  const save = page.getByRole("button", { name: "変更を保存" });
+  await save.waitFor({ state: "visible", timeout: 20000 });
+  let enabled = false;
+  for (let attempt = 0; attempt < 40 && !enabled; attempt += 1) {
+    enabled = await save.isEnabled();
+    if (!enabled) await page.waitForTimeout(300);
+  }
+  if (!enabled) throw new Error("「変更を保存」が押せる状態になりませんでした");
+  await save.click();
+
+  stage = `${stageName}_saved`;
+  // 保存が終わるとボタンはまた無効に戻る
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    await page.waitForTimeout(300);
+    if (!(await save.isEnabled())) break;
+  }
+}
+
 /** 対象ルールの「適用」を入れて「変更を保存」する */
 async function applyRule(page: Page, label: string) {
   stage = "apply_open_tab";
   await page.getByRole("tab", { name: label, exact: true }).click();
-  const toggle = page.getByRole("switch").first();
+  const toggle = receptionSwitch(page);
   await toggle.waitFor({ state: "visible", timeout: 30000 });
 
   if ((await toggle.getAttribute("aria-checked")) !== "true") {
@@ -159,23 +183,32 @@ async function applyRule(page: Page, label: string) {
     if (!checked) throw new Error("「適用」スイッチが入りませんでした");
   }
 
-  stage = "apply_save";
-  const save = page.getByRole("button", { name: "変更を保存" });
-  await save.waitFor({ state: "visible", timeout: 20000 });
-  let enabled = false;
-  for (let attempt = 0; attempt < 40 && !enabled; attempt += 1) {
-    enabled = await save.isEnabled();
-    if (!enabled) await page.waitForTimeout(300);
-  }
-  if (!enabled) throw new Error("「変更を保存」が押せる状態になりませんでした");
-  await save.click();
+  await saveChanges(page, "apply_save");
+}
 
-  stage = "apply_saved";
-  // 保存が終わるとボタンはまた無効に戻る
-  for (let attempt = 0; attempt < 80; attempt += 1) {
+/**
+ * 相手側のルールの「適用」を外す（ルールが「1つだけ適用」ではなく各ルールのオン・オフだった場合の保険）。
+ * スイッチが無効（適用中のルールは直接外せない）なら false を返して何もしない
+ */
+async function clearRule(page: Page, label: string) {
+  stage = "clear_other_tab";
+  await page.getByRole("tab", { name: label, exact: true }).click();
+  const toggle = receptionSwitch(page);
+  await toggle.waitFor({ state: "visible", timeout: 30000 });
+  if ((await toggle.getAttribute("aria-checked")) !== "true") return false;
+  if ((await toggle.getAttribute("aria-disabled")) === "true") return false;
+
+  stage = "clear_other_toggle";
+  await toggle.click();
+  let unchecked = false;
+  for (let attempt = 0; attempt < 40 && !unchecked; attempt += 1) {
     await page.waitForTimeout(300);
-    if (!(await save.isEnabled())) break;
+    unchecked = (await toggle.getAttribute("aria-checked")) === "false";
   }
+  if (!unchecked) return false;
+
+  await saveChanges(page, "clear_other_save");
+  return true;
 }
 
 async function main() {
@@ -207,14 +240,23 @@ async function main() {
   }
 
   const label = TARGET === "open" ? OPEN_RULE : CLOSED_RULE;
+  const otherLabel = TARGET === "open" ? CLOSED_RULE : OPEN_RULE;
   const alreadyApplied = TARGET === "open" ? before.open : before.closed;
   if (!alreadyApplied) await applyRule(page, label);
 
   // 読み直して、対象のルールが適用されていることを確かめる
-  const after = await readRules(page);
-  const applied = TARGET === "open" ? after.open : after.closed;
-  const otherApplied = TARGET === "open" ? after.closed : after.open;
+  let after = await readRules(page);
+  let applied = TARGET === "open" ? after.open : after.closed;
+  let otherApplied = TARGET === "open" ? after.closed : after.open;
   if (!applied) throw new Error(`保存後に ${label} の適用が確認できませんでした`);
+
+  // 相手側も適用のままなら、そちらを外す（各ルールが独立のオン・オフだった場合の保険）
+  if (otherApplied && (await clearRule(page, otherLabel))) {
+    after = await readRules(page);
+    applied = TARGET === "open" ? after.open : after.closed;
+    otherApplied = TARGET === "open" ? after.closed : after.open;
+    if (!applied) throw new Error(`${otherLabel} を外したあと ${label} の適用が確認できませんでした`);
+  }
   if (otherApplied) throw new Error(`${OPEN_RULE} と ${CLOSED_RULE} の両方が適用されています。IVRy で確認してください`);
 
   await report({
