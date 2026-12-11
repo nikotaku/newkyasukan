@@ -31,6 +31,7 @@ type CastPromotionPhotosTarget = {
 export function CastPromotionPhotosButton({ castId, castName, photos, onSaved, className = "" }: CastPromotionPhotosTarget & { className?: string }) {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState<string[]>(photos ?? []);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   useEffect(() => {
     setItems(photos ?? []);
@@ -61,6 +62,9 @@ export function CastPromotionPhotosButton({ castId, castName, photos, onSaved, c
           className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"
           onClick={(event) => event.stopPropagation()}
           onPointerDown={(event) => event.stopPropagation()}
+          // 拡大している間は、外を押してもフォルダを閉じない（写真だけ閉じる）
+          onPointerDownOutside={(event) => { if (previewOpen) event.preventDefault(); }}
+          onInteractOutside={(event) => { if (previewOpen) event.preventDefault(); }}
         >
           <DialogHeader>
             <DialogTitle>📁 {castName} 宣伝用写真</DialogTitle>
@@ -72,6 +76,7 @@ export function CastPromotionPhotosButton({ castId, castName, photos, onSaved, c
             castId={castId}
             castName={castName}
             photos={items}
+            onPreviewChange={setPreviewOpen}
             onSaved={(next) => {
               setItems(next);
               onSaved?.(next);
@@ -84,7 +89,7 @@ export function CastPromotionPhotosButton({ castId, castName, photos, onSaved, c
 }
 
 /** フォルダの中身（アップロード・拡大・保存・削除）。編集画面の「写真」タブにも同じものを置く */
-export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: CastPromotionPhotosTarget) {
+export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved, onPreviewChange }: CastPromotionPhotosTarget & { onPreviewChange?: (open: boolean) => void }) {
   const [items, setItems] = useState<string[]>(photos ?? []);
   const [uploading, setUploading] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -95,6 +100,10 @@ export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: 
   useEffect(() => {
     setItems(photos ?? []);
   }, [photos]);
+
+  useEffect(() => {
+    onPreviewChange?.(preview !== null);
+  }, [preview, onPreviewChange]);
 
   // 並び（public URL の配列）を casts.promotion_photos に保存し、画面の状態もそろえる
   const savePhotos = async (next: string[]) => {
@@ -254,7 +263,13 @@ export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: 
 
       {/* 拡大プレビュー（ダイアログの中でも開けるよう、body へ直接出す） */}
       {previewUrl && preview !== null && typeof document !== "undefined" && createPortal(
-        <div className="fixed inset-0 z-[120] flex flex-col bg-black/90 p-3" onClick={() => setPreview(null)} role="dialog" aria-label="宣伝写真を拡大">
+        <div
+          className="fixed inset-0 z-[120] flex flex-col bg-black/90 p-3"
+          onClick={(event) => { event.stopPropagation(); setPreview(null); }}
+          onPointerDown={(event) => event.stopPropagation()}
+          role="dialog"
+          aria-label="宣伝写真を拡大"
+        >
           <div className="flex items-center justify-between gap-2 text-white">
             <span className="text-xs">{castName}・{preview + 1} / {items.length}</span>
             <div className="flex items-center gap-1">
