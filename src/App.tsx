@@ -172,6 +172,9 @@ const App = () => {
           <Route path="/book/:castId" element={<CastBooking />} />
           <Route path="/r/:castKey" element={<CastBooking />} />
           <Route path="/haru" element={<Navigate to="/r/4b2fc0c8" replace />} />
+          {/* エステ魂の「公式ホームページ」欄用の短縮URL。vercel.json の /e リダイレクトが効かない経路
+              （Cloudflareの中継が全ページを /api/spa に置き換えて呼ぶ）でも、店舗トップへタグ付きで送る */}
+          <Route path="/e" element={<Navigate to="/?utm_source=estama&utm_medium=portal&utm_campaign=shop_profile" replace />} />
           <Route path="/voice" element={<Voice />} />
           <Route path="/newsletter/unsubscribe" element={<NewsletterUnsubscribe />} />
           <Route path="/dispatch-registration/:token" element={<DispatchRegistration />} />
