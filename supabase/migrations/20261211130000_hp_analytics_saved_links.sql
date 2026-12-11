@@ -4,7 +4,8 @@
 
 create table if not exists public.hp_analytics_saved_links (
   id           uuid primary key default gen_random_uuid(),
-  store_id     uuid not null default '00000000-0000-0000-0000-000000000001' references public.stores(id),
+  -- store_id は挿入時にトリガー set_store_id() がログイン中の店舗で埋める（既定店舗への固定値は置かない）
+  store_id     uuid not null references public.stores(id),
   label        text not null default '',
   base_url     text not null,
   utm_source   text not null default '',
