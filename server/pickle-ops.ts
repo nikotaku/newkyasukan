@@ -15,6 +15,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { calcPaymentFee, type PaymentSetting } from "../src/lib/paymentFee.js";
+import { verifyActionsIdentity } from "./github-actions-identity.js";
 import { DEFAULT_RESERVATION_INTERVAL_MINUTES, isAvailabilitySlotOpen } from "../src/lib/availability.js";
 import { shiftBreaks } from "../src/lib/shiftBreak.js";
 import { formatMinutes } from "../src/lib/shiftOpenSlots.js";
@@ -23,6 +24,11 @@ import { processO2StoreAvailabilityPost } from "./o2-store-availability.js";
 
 const API_VERSION = "1.0.0";
 const ENKA_STORE_ID = "404499ab-5350-490f-9608-5814faffda6f";
+const IVRY_PHONE = "050-1721-2589";
+// 電話受付の切り替えは GitHub Actions のランナーが行う。そのランナーだけが結果を書き戻せるよう、
+// ワークフローの OIDC トークン（audience / workflow_ref）で本人確認する
+const IVRY_RULE_AUDIENCE = "https://enka-salon.jp/ivry-rule-switch";
+const IVRY_RULE_WORKFLOW = "nikotaku/newkyasukan/.github/workflows/ivry-rule-switch.yml@refs/heads/main";
 const SUPABASE_BASE = (
   process.env.SUPABASE_URL ||
   process.env.VITE_SUPABASE_URL ||
@@ -119,7 +125,7 @@ const headerValue = (req: RequestLike, name: string) => {
 };
 
 // ── 認証 ───────────────────────────────────────────────────────────
-type Caller = { mode: "secret" } | { mode: "user"; userId: string; roles: Record<string, string> };
+type Caller = { mode: "secret" } | { mode: "user"; userId: string; roles: Record<string, string> } | { mode: "runner"; runId: string };
 
 let adminClient: SupabaseClient | null = null;
 function admin(): SupabaseClient {
@@ -144,6 +150,16 @@ async function authenticate(req: RequestLike): Promise<Caller> {
     return { mode: "secret" };
   }
   if (!bearer) throw new ApiError(401, "シークレットが一致しません", "invalid_secret");
+
+  // GitHub Actions のランナー（ivry-rule-switch.yml）の OIDC トークン。シークレットを渡さずに書き戻せる
+  if (bearer.split(".").length === 3) {
+    try {
+      const identity = await verifyActionsIdentity(bearer, { audience: IVRY_RULE_AUDIENCE, workflow: IVRY_RULE_WORKFLOW });
+      return { mode: "runner", runId: `${identity.run_id}:${identity.run_attempt}` };
+    } catch {
+      // ランナーのトークンでなければ、スタッフのトークンとして調べる
+    }
+  }
 
   const client = admin();
   const { data, error } = await client.auth.getUser(bearer);
@@ -1579,6 +1595,48 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       return { ok: true, target, result };
     }
     throw new ApiError(400, `target「${target}」は未対応です（${known.join(" / ")}）`, "invalid_target");
+  },
+
+  // 電話受付（IVRy 050-1721-2589）のON/OFF。管理画面のスケジュールダッシュボードのボタンと同じ処理
+  async get_phone_reception({ caller, params }) {
+    const store = await resolveStore(caller, params);
+    const { data, error } = await admin().rpc("get_ivry_reception_state", { p_store_id: store.id });
+    if (error) throw new ApiError(500, error.message, "reception_state_failed");
+    return { ok: true, store_id: store.id, phone: IVRY_PHONE, reception: data };
+  },
+
+  async set_phone_reception({ caller, params }) {
+    const store = await resolveStore(caller, params);
+    const target = stringValue(params.target) || stringValue(params.state) || (boolValue(params.open) ? "open" : "");
+    if (target !== "open" && target !== "closed") {
+      throw new ApiError(400, "target は open（受付中）か closed（本日受付終了）です", "invalid_target");
+    }
+    const { data, error } = await admin().rpc("request_ivry_reception_switch", { p_store_id: store.id, p_target: target });
+    if (error) throw new ApiError(500, error.message, "reception_switch_failed");
+    return { ok: true, store_id: store.id, phone: IVRY_PHONE, result: data };
+  },
+
+  // GitHub Actions のランナー（scripts/ivry-rule-switch.ts）が結果を書き戻す。ランナーの OIDC かシークレット認証のみ
+  async finish_phone_reception({ caller, params }) {
+    if (caller.mode !== "secret" && caller.mode !== "runner") {
+      throw new ApiError(403, "この操作はランナー（GitHub Actions の OIDC かシークレット認証）専用です", "forbidden");
+    }
+    const state = stringValue(params.state);
+    if (state !== "open" && state !== "closed") {
+      throw new ApiError(400, "state は open か closed（IVRy で実際に適用されていたルール）です", "invalid_state");
+    }
+    const ok = params.ok === undefined ? true : boolValue(params.ok);
+    const detail = stringValue(params.detail) || null;
+    const rawResult = params.result;
+    const result = rawResult && typeof rawResult === "object" && !Array.isArray(rawResult) ? rawResult : null;
+    const { data, error } = await admin().rpc("finish_ivry_reception_switch", {
+      p_state: state,
+      p_ok: ok,
+      p_detail: detail,
+      p_result: result,
+    });
+    if (error) throw new ApiError(500, error.message, "reception_finish_failed");
+    return { ok, store_id: ENKA_STORE_ID, reception: data };
   },
 };
 
