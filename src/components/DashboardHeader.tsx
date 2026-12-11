@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Menu, User, LogOut, Bell } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -11,6 +12,7 @@ import { EstamaPendingAlert } from "@/components/EstamaPendingAlert";
 import { TherapistNotifyAlert } from "@/components/TherapistNotifyAlert";
 import { AdminNotificationBell } from "@/components/AdminNotificationBell";
 import caskanLogo from "@/assets/caskan-logo.png";
+import { markSelfTrafficExcluded } from "@/lib/selfTraffic";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,6 +30,11 @@ export const DashboardHeader = ({ onToggleSidebar }: DashboardHeaderProps) => {
   const navigate = useNavigate();
   const noticesPage = useLocation().pathname === "/admin-notices";
   useAdminAppManifest();
+
+  // 管理画面を開いたブラウザはお店側のもの。HPの流入計測からは外す（ログアウト後も除外が続く）
+  useEffect(() => {
+    if (user) markSelfTrafficExcluded();
+  }, [user]);
 
   return (
     <header className="fixed top-0 left-0 right-0 h-[52px] sm:h-[60px] bg-card border-b border-border z-40">

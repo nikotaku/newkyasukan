@@ -8,6 +8,7 @@ import {
   Loader2,
   RefreshCw,
   Save,
+  ShieldCheck,
   Tags,
   Trash2,
   X,
@@ -16,6 +17,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { copyText } from "@/lib/copyText";
+import { isAdminLandingPath } from "@/lib/publicTraffic";
+import { isSelfTrafficExcluded, setSelfTrafficExcluded } from "@/lib/selfTraffic";
 import {
   buildTaggedUrl,
   filterTrafficRows,
@@ -81,6 +84,8 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
   const [rows, setRows] = useState<TrafficRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedSource, setSelectedSource] = useState<string | null>(null);
+  // このブラウザのアクセスを計測するか（管理画面を開いたブラウザは自動で除外される）
+  const [selfExcluded, setSelfExcludedState] = useState(() => isSelfTrafficExcluded());
 
   // 流入計測用リンクを作る欄
   const [baseUrl, setBaseUrl] = useState(defaultBaseUrl(store?.custom_domain));
@@ -141,23 +146,34 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
 
   useEffect(() => { fetchSavedLinks(); }, [fetchSavedLinks]);
 
+  // 管理画面の入口（/schedule-dashboard や /system/... など）は過去データに混ざっていても集計から外す
+  const analyticsRows = useMemo(() => rows.filter((row) => !isAdminLandingPath(row.landing_path)), [rows]);
+  const excludedRowCount = rows.length - analyticsRows.length;
+
   // 期間のデータが変わったら、絞り込み中の流入元が無くなっていないか確かめる
-  const sourceTotals = useMemo(() => summarizeTrafficBySource(rows), [rows]);
+  const sourceTotals = useMemo(() => summarizeTrafficBySource(analyticsRows), [analyticsRows]);
   useEffect(() => {
     if (selectedSource && !sourceTotals.some((item) => item.source === selectedSource)) {
       setSelectedSource(null);
     }
   }, [selectedSource, sourceTotals]);
 
-  const total = useMemo(() => totalTraffic(rows), [rows]);
-  const visibleRows = useMemo(() => filterTrafficRows(rows, selectedSource), [rows, selectedSource]);
-  const campaignCount = useMemo(() => new Set(rows.map((row) => row.campaign).filter(Boolean)).size, [rows]);
-  const landingCount = useMemo(() => new Set(rows.map((row) => row.landing_path || "/")).size, [rows]);
+  const total = useMemo(() => totalTraffic(analyticsRows), [analyticsRows]);
+  const visibleRows = useMemo(() => filterTrafficRows(analyticsRows, selectedSource), [analyticsRows, selectedSource]);
+  const campaignCount = useMemo(() => new Set(analyticsRows.map((row) => row.campaign).filter(Boolean)).size, [analyticsRows]);
+  const landingCount = useMemo(() => new Set(analyticsRows.map((row) => row.landing_path || "/")).size, [analyticsRows]);
 
   const taggedUrl = useMemo(
     () => buildTaggedUrl(baseUrl, { source, medium, campaign, content }),
     [baseUrl, source, medium, campaign, content],
   );
+
+  const toggleSelfExclusion = () => {
+    const next = !selfExcluded;
+    setSelfTrafficExcluded(next);
+    setSelfExcludedState(next);
+    toast.success(next ? "このブラウザを計測対象外にしました" : "このブラウザも計測するようにしました（テスト用）");
+  };
 
   const copyTaggedUrl = async () => {
     if (!taggedUrl) {
@@ -254,6 +270,18 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
           </div>
         </div>
 
+        <div className={`mb-4 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-[11px] ${selfExcluded ? "border-emerald-200 bg-emerald-50/60 text-emerald-800" : "border-amber-200 bg-amber-50/60 text-amber-800"}`}>
+          <ShieldCheck size={14} className="shrink-0" />
+          <span className="min-w-0 flex-1">
+            {selfExcluded
+              ? "このブラウザからのアクセスは集計から除外しています（管理画面を開いたブラウザ）。ログアウトしても同じブラウザは数えません。"
+              : "このブラウザからのアクセスも集計に含まれます。自分のアクセスを数えたくないときは除外してください。"}
+          </span>
+          <Button size="sm" variant="outline" className="h-7 shrink-0 px-2 text-[11px]" onClick={toggleSelfExclusion}>
+            {selfExcluded ? "このブラウザも計測する（テスト用）" : "このブラウザを除外する"}
+          </Button>
+        </div>
+
         <div className="mb-4 grid grid-cols-3 gap-2">
           <div className="rounded-lg bg-muted/40 p-3">
             <p className="text-[11px] text-muted-foreground">流入セッション</p>
@@ -275,7 +303,7 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
 
         {loading ? (
           <div className="py-12 text-center"><Loader2 className="mx-auto h-6 w-6 animate-spin text-primary" /></div>
-        ) : rows.length === 0 ? (
+        ) : analyticsRows.length === 0 ? (
           <div className="rounded-lg border border-dashed py-12 text-center text-sm text-muted-foreground">
             まだ流入データがありません。下で作ったタグ付きURLを導線に設置すると、次回アクセスから記録されます。
           </div>
@@ -367,6 +395,9 @@ export function TrafficAnalytics({ store }: TrafficAnalyticsProps) {
           </>
         )}
         <p className="mt-3 text-[11px] text-muted-foreground">UTMタグがないアクセスも、外部サイトの参照元または「direct」として記録されます。</p>
+        {excludedRowCount > 0 && (
+          <p className="mt-1 text-[11px] text-muted-foreground">管理画面のアクセス（{excludedRowCount}行）は集計から除いています。</p>
+        )}
       </section>
 
       {/* ---------------- 流入計測用リンクを作る ---------------- */}
