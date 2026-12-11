@@ -39,6 +39,7 @@ import { TherapistPromotionSchedule, TherapistPromotionSummary } from "@/compone
 import { TherapistSectionTabs, type SectionTab } from "@/components/therapist/TherapistSectionTabs";
 import { PROFILE_TABS, isEntryTab, isProfileTab, type EntryTab, type ProfileTab } from "@/lib/therapistPortalTabs";
 import { TherapistAfterEntryManual } from "@/components/therapist/TherapistAfterEntryManual";
+import { TherapistSettlementGuide } from "@/components/therapist/TherapistSettlementGuide";
 import type { CalendarFocus } from "@/components/therapist/TherapistShiftCalendar";
 import { TherapistCalendarCard } from "@/components/therapist/TherapistCalendarCard";
 import { shrinkImageToDataUrl } from "@/lib/receiptImage";
@@ -594,7 +595,7 @@ export default function TherapistPortal() {
     { title: "顧客カルテ", description: "担当したお客様の好み・来店履歴を確認", icon: Users, action: () => setView("customers") },
     { title: "プロフィール・写真・SNS", description: "プロフィールの入力・写真を送る・X/O2のログイン情報", icon: PencilLine, action: () => setView("profile") },
     { title: "お知らせ", description: unreadNotices.length ? `お店からのお知らせ（まだ確認していない ${unreadNotices.length}件）` : "お店からのお知らせ・注意事項", icon: Megaphone, action: () => setView("notices") },
-    { title: "入室方法・マニュアル", description: "ルームへの入室手順・鍵の場所と、入室後の報告・備品の置き場（動画）", icon: DoorOpen, action: () => setView("entry") },
+    { title: "入室方法・マニュアル", description: "入室手順・鍵・入室後のマニュアル（動画）と精算の流れ", icon: DoorOpen, action: () => setView("entry") },
   ];
 
   // メニューで1つにまとめた画面の上のタブ
@@ -605,7 +606,8 @@ export default function TherapistPortal() {
   ];
   const entryTabs: SectionTab<EntryTab>[] = [
     { value: "entry", label: "入室方法", icon: DoorOpen },
-    { value: "manual", label: "入室後のマニュアル", icon: BookOpen },
+    { value: "manual", label: "マニュアル", icon: BookOpen },
+    { value: "settlement-guide", label: "精算の流れ", icon: Banknote },
   ];
 
   const REGISTER_URLS: Record<"o2" | "esutama", string> = {
@@ -1310,6 +1312,16 @@ export default function TherapistPortal() {
         {view === "manual" && token && (
           <div role="tabpanel" id="entry-panel-manual" aria-labelledby="entry-tab-manual">
             <TherapistAfterEntryManual token={token} onOpenTransport={() => setView("transport")} />
+          </div>
+        )}
+        {view === "settlement-guide" && token && (
+          <div role="tabpanel" id="entry-panel-settlement-guide" aria-labelledby="entry-tab-settlement-guide">
+            <TherapistSettlementGuide
+              onOpenMenu={() => setView("menu")}
+              onOpenTransport={() => setView("transport")}
+              onOpenSettlement={() => setView("settlement")}
+              onOpenCleaning={() => navigate(`/therapist/${token}/cleaning-report`)}
+            />
           </div>
         )}
 
