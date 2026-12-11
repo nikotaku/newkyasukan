@@ -15,7 +15,7 @@
    `ivry-rule-switch.yml` を `workflow_dispatch` で起動する（pg_net・Vault の
    `estama_github_actions_dispatch_token`。エステ魂の直接実行と同じやり方）
 3. ランナー `scripts/ivry-rule-switch.ts` が IVRy にログインし、`/setting/rule/` の対象タブの
-   「適用」スイッチを入れて「変更を保存」、読み直して適用を確認する
+   「適用」スイッチを入れて「変更を保存」、読み直して適用を確認する（相手側のルールも適用のままだった場合は、そちらを外して保存する）
 4. 結果を `/api/pickle-ops` の `finish_phone_reception` に書き戻す。この呼び出しだけは
    GitHub Actions の OIDC トークン（audience `https://enka-salon.jp/ivry-rule-switch`）で本人確認するので、
    シークレットをランナーに渡さなくてよい。画面は `switching` の間だけ5秒おきに見に行く
