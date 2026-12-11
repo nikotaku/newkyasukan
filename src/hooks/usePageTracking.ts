@@ -2,13 +2,12 @@ import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useStore } from "@/hooks/useStore";
+import { isBot, isPublicPath } from "@/lib/publicTraffic";
+import { isSelfTrafficExcluded, markSelfTrafficExcluded } from "@/lib/selfTraffic";
 
-const PUBLIC_PATHS: string[] = [
-  "/", "/lp", "/system", "/campaigns", "/pricing", "/access", "/booking",
-  "/survey", "/review", "/review-maker", "/voice", "/recruit-talk", "/haru", "/links",
-];
-const PUBLIC_PREFIXES: string[] = ["/schedule", "/casts", "/page/", "/book/", "/r/"];
-// /system は公開ページ（/system/... は管理画面なので除外）
+// 公開ページのアクセス計測。どこを数えるか（管理画面を数えない）は lib/publicTraffic で判定する。
+// 2026-12-11：管理画面のパス（/schedule-dashboard など）が計測されていたのと、
+// ログイン中（オーナー・スタッフ・セラピスト）の自分のアクセスも混ざっていたのを直した。
 
 interface Attribution {
   source: string;
@@ -19,16 +18,6 @@ interface Attribution {
 }
 
 const ATTRIBUTION_KEY = "traffic_attribution";
-
-function isPublicPath(path: string): boolean {
-  if (PUBLIC_PATHS.includes(path)) return true;
-  return PUBLIC_PREFIXES.some(prefix => path.startsWith(prefix));
-}
-
-function isBot(): boolean {
-  const ua = navigator.userAgent.toLowerCase();
-  return /bot|crawler|spider|crawling|googlebot|bingbot|slurp|duckduckbot|baiduspider|yandexbot|facebot|ia_archiver|semrushbot|ahrefsbot/.test(ua);
-}
 
 function compact(value: string | null, maxLength: number): string {
   return (value ?? "").trim().slice(0, maxLength);
@@ -72,50 +61,76 @@ function setLocalItem(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* storage may be blocked */ }
 }
 
+/** ログイン中のセッションがあるか（取得に失敗したときは「無い」として計測を続ける） */
+async function hasAuthSession(): Promise<boolean> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    return Boolean(data.session);
+  } catch {
+    return false;
+  }
+}
+
 export function usePageTracking() {
   const location = useLocation();
   const { storeId, loading: storeLoading } = useStore();
 
   useEffect(() => {
     if (storeLoading) return;
-    if (!isPublicPath(location.pathname)) return;
-    if (isBot()) return;
 
-    // 同一タブ内でのセッション（新規タブ=新規セッション）
-    const isNewSession = !getSessionItem("tracked");
-    if (isNewSession) setSessionItem("tracked", "1");
+    let cancelled = false;
 
-    let attribution = readLandingAttribution(location.search);
-    if (isNewSession) {
-      setSessionItem(ATTRIBUTION_KEY, JSON.stringify(attribution));
-    } else {
-      try {
-        const saved = getSessionItem(ATTRIBUTION_KEY);
-        if (saved) attribution = { ...attribution, ...JSON.parse(saved) } as Attribution;
-      } catch {
-        // Keep the current-page attribution if saved data is malformed.
+    void (async () => {
+      // 管理画面にログインできるブラウザ＝お店側のアクセス。セッションがあれば
+      // このブラウザを計測対象外として記録し、公開ページの閲覧も数えない。
+      if (await hasAuthSession()) {
+        markSelfTrafficExcluded();
+        return;
       }
-    }
+      if (cancelled) return;
+      // ログアウト後も同じブラウザは数えない（TrafficAnalytics から一時解除できる）
+      if (isSelfTrafficExcluded()) return;
+      if (!isPublicPath(location.pathname)) return;
+      if (isBot()) return;
 
-    // 日次ユニーク訪問者（同一ブラウザ・同一日は1カウント）
-    const today = new Date().toISOString().slice(0, 10);
-    const visitorKey = `last_visit:${storeId}`;
-    const lastDate = getLocalItem(visitorKey);
-    const isNewDailyVisitor = lastDate !== today;
-    if (isNewDailyVisitor) setLocalItem(visitorKey, today);
+      // 同一タブ内でのセッション（新規タブ=新規セッション）
+      const isNewSession = !getSessionItem("tracked");
+      if (isNewSession) setSessionItem("tracked", "1");
 
-    supabase
-      .rpc("record_page_view", {
-        p_path: location.pathname,
-        p_store_id: storeId,
-        p_is_new_session: isNewSession,
-        p_is_new_daily_visitor: isNewDailyVisitor,
-        p_utm_source: attribution.source || null,
-        p_utm_medium: attribution.medium || null,
-        p_utm_campaign: attribution.campaign || null,
-        p_utm_content: attribution.content || null,
-        p_referrer_host: attribution.referrerHost || null,
-      })
-      .then(() => {}, () => {});
+      let attribution = readLandingAttribution(location.search);
+      if (isNewSession) {
+        setSessionItem(ATTRIBUTION_KEY, JSON.stringify(attribution));
+      } else {
+        try {
+          const saved = getSessionItem(ATTRIBUTION_KEY);
+          if (saved) attribution = { ...attribution, ...JSON.parse(saved) } as Attribution;
+        } catch {
+          // Keep the current-page attribution if saved data is malformed.
+        }
+      }
+
+      // 日次ユニーク訪問者（同一ブラウザ・同一日は1カウント）
+      const today = new Date().toISOString().slice(0, 10);
+      const visitorKey = `last_visit:${storeId}`;
+      const lastDate = getLocalItem(visitorKey);
+      const isNewDailyVisitor = lastDate !== today;
+      if (isNewDailyVisitor) setLocalItem(visitorKey, today);
+
+      supabase
+        .rpc("record_page_view", {
+          p_path: location.pathname,
+          p_store_id: storeId,
+          p_is_new_session: isNewSession,
+          p_is_new_daily_visitor: isNewDailyVisitor,
+          p_utm_source: attribution.source || null,
+          p_utm_medium: attribution.medium || null,
+          p_utm_campaign: attribution.campaign || null,
+          p_utm_content: attribution.content || null,
+          p_referrer_host: attribution.referrerHost || null,
+        })
+        .then(() => {}, () => {});
+    })();
+
+    return () => { cancelled = true; };
   }, [location.pathname, location.search, storeId, storeLoading]);
 }
