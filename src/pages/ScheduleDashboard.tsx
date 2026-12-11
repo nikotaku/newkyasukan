@@ -150,8 +150,10 @@ export default function ScheduleDashboard() {
     window.scrollTo({ top: 0 });
   }, [setParams]);
 
+  // 上は固定ヘッダー（60px）の分を空ける。p-3 sm:p-6 を渡すと sm 以上で padding-top が上書きされて
+  // タブがヘッダーの下に隠れるので、上下左右を別々に指定する
   return (
-    <AdminPageShell mainClassName="p-3 sm:p-6">
+    <AdminPageShell mainClassName="pt-[60px] px-3 pb-3 sm:px-6 sm:pb-6">
       <h1 className="sr-only">スケジュールダッシュボード</h1>
       <div className="mx-auto max-w-6xl">
         <Tabs value={tab} onValueChange={(value) => setParams({ tab: value }, { replace: true })}>
