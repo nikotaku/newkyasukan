@@ -72,16 +72,12 @@ test("店舗設定画面はログイン中の店舗設定だけを取得する",
   assert.match(source, /eq\('store_id', adminStore!\.id\)/);
 });
 
-test("管理画面の最短案内と空き枠も共通の20分計算を使う", async () => {
+// 空き枠（AvailableSlots）は 2026-12-11 に画面ごと削除したので、管理画面で残っているのは予約表の最短案内だけ
+// （公開ページの空き枠は上のテストが見ている）
+test("管理画面の最短案内も共通の20分計算を使う", async () => {
   const schedule = await readFile(
     new URL("../src/pages/Schedule.tsx", import.meta.url),
     "utf8",
   );
-  const slots = await readFile(
-    new URL("../src/pages/AvailableSlots.tsx", import.meta.url),
-    "utf8",
-  );
   assert.match(schedule, /findNextAvailableStart/);
-  assert.match(slots, /isAvailabilitySlotOpen/);
-  assert.match(slots, /intervalMinutes/);
 });
