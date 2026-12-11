@@ -67,6 +67,24 @@ test("プロフィールの画面の結果：ID・URL・数・文字を切りそ
   );
 });
 
+test("SNS欄の保存後の値は、@を含むURLでも消さずにそのまま返す（送った値と比べられるように）", () => {
+  const plan = { kind: "register", soulLogin: null } as never;
+  const outcome = sanitizeProfileOutcome(plan, {
+    kind: "register",
+    externalId: "12345",
+    savedSns: {
+      blog: "https://m-sns.net/profile/@enka_ebihara",
+      twitter: "https://x.com/enka_ebihara",
+      instagram: null,
+    },
+  });
+  assert.equal(outcome.kind, "register");
+  if (outcome.kind !== "register") return;
+  // ここを [mail] にすると、送った値（同じURL）と必ず違って同期が失敗し続ける
+  assert.equal(outcome.savedSns.blog, "https://m-sns.net/profile/@enka_ebihara");
+  assert.equal(outcome.savedSns.twitter, "https://x.com/enka_ebihara");
+});
+
 test("作業の記録には魂セラピストのパスワードを残さない", () => {
   const plan = {
     kind: "soul",
