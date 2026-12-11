@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Sidebar } from "@/components/Sidebar";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,6 +14,7 @@ import { ja } from "date-fns/locale";
 import { ChevronLeft, ChevronRight, ChevronDown, Loader2, CheckCircle, AlertCircle, AlertTriangle, Users, Receipt, Wallet, TrendingUp, Plus, Trash2, Lock, Download, PieChart, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { downloadMonthlyReport } from "@/lib/monthlyClosingReport";
+import { buildMonthlyKpi, type KpiCustomerRow, type KpiReservationRow, type MonthlyKpiResult } from "@/lib/monthlyReportKpi";
 import { splitClearanceExtraItems, splitSalaryAdjustments, sumClearanceExtraItems } from "@/lib/clearanceExtraItems";
 import { ENKA_STORE_ID } from "@/lib/storeSwitch";
 import { expenseSuggestions, type ExpenseSuggestion, type WatchForSuggestion } from "@/lib/expenseSuggestions";
@@ -127,6 +128,70 @@ type TherapistMetricTab = "sales" | "nominations" | "repeatRate";
 
 const yen = (v: number) => `¥${v.toLocaleString()}`;
 
+/** レポート2ページ目のKPIで使う広告費の費目 */
+const KPI_AD_CATEGORIES = [
+  "広告媒体費（エスたま）",
+  "広告媒体費（エスラン）",
+  "広告媒体費（キャスカン）",
+  "紹介広告費",
+];
+
+/** 予約を全件（1000件ずつ）取る。新規/既存の判定と再来店率に、入店からの履歴が要るため */
+async function fetchReservationsForKpi(): Promise<KpiReservationRow[]> {
+  const rows: KpiReservationRow[] = [];
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("reservations")
+      .select("customer_name, customer_phone, reservation_date, price, status, cast_id, referral_source, booking_origin")
+      .eq("store_id", ENKA_STORE_ID)
+      .order("reservation_date", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw new Error(error.message);
+    for (const row of data ?? []) {
+      rows.push({
+        customerName: row.customer_name,
+        customerPhone: row.customer_phone,
+        reservationDate: row.reservation_date,
+        price: row.price ?? 0,
+        status: row.status,
+        castId: row.cast_id,
+        referralSource: row.referral_source,
+        bookingOrigin: row.booking_origin,
+      });
+    }
+    if (!data || data.length < pageSize) break;
+  }
+  return rows;
+}
+
+/** 顧客生涯売上（累計）用の顧客一覧 */
+async function fetchCustomersForKpi(): Promise<KpiCustomerRow[]> {
+  const rows: KpiCustomerRow[] = [];
+  const pageSize = 1000;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from("customers")
+      .select("phone, visit_count, total_spent, last_visited, created_at")
+      .eq("store_id", ENKA_STORE_ID)
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw new Error(error.message);
+    for (const row of data ?? []) {
+      rows.push({
+        phone: row.phone,
+        visitCount: row.visit_count ?? 0,
+        totalSpent: row.total_spent ?? 0,
+        lastVisited: row.last_visited,
+        createdAt: row.created_at,
+      });
+    }
+    if (!data || data.length < pageSize) break;
+  }
+  return rows;
+}
+
 const normalizeFixedCostItemName = (value: string) =>
   value
     .replace(/^賃借料[（(](.+)[）)]$/, "$1")
@@ -220,6 +285,12 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
   // 締め状態
   const [closing, setClosing] = useState<MonthlyClosingState | null>(null);
   const [closingBusy, setClosingBusy] = useState(false);
+  // レポート2ページ目（毎月確認するKPI）の元データ
+  const [kpiSource, setKpiSource] = useState<{
+    reservations: KpiReservationRow[];
+    customers: KpiCustomerRow[];
+    salesTarget: number | null;
+  } | null>(null);
 
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
@@ -239,6 +310,7 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
     setOtherSuggestions({});
     setPay({ cash: 0, card: 0, paypay: 0, cashOnHand: 0 });
     setClosing(null);
+    setKpiSource(null);
     const monthStart = format(startOfMonth(selectedMonth), "yyyy-MM-dd");
     const monthEnd = format(endOfMonth(selectedMonth), "yyyy-MM-dd");
     const [expRes, clrRes, rewardsRes, resvRes, closeRes, fixedCostsRes, waterRes] = await Promise.all([
@@ -357,6 +429,28 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
       };
     }));
     setReferralSuggested(reservationRows.reduce((sum, r) => sum + (r.referral_reward_amount ?? 0), 0));
+
+    // レポート2ページ目のKPI（全履歴の予約・顧客・売上目標）。取れなくても締め作業は続けられるようにする
+    try {
+      const [kpiReservations, kpiCustomers, targetRes] = await Promise.all([
+        fetchReservationsForKpi(),
+        fetchCustomersForKpi(),
+        supabase
+          .from("monthly_sales_targets")
+          .select("target_revenue")
+          .eq("store_id", ENKA_STORE_ID)
+          .eq("month_date", monthStart)
+          .maybeSingle(),
+      ]);
+      setKpiSource({
+        reservations: kpiReservations,
+        customers: kpiCustomers,
+        salesTarget: targetRes.error ? null : targetRes.data?.target_revenue ?? null,
+      });
+    } catch (error) {
+      console.warn("月次KPIの集計データを取得できませんでした", error);
+      setKpiSource(null);
+    }
     setLoading(false);
 
     // 目安：支払い管理の金額と、今月なら Twilio の使用額（取れなくても締めには関係ないので黙って飛ばす）
@@ -652,6 +746,30 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
     toast.success("削除しました");
   };
 
+  // ── レポート2ページ目「毎月確認するKPI」 ──
+  const monthlyKpi = useMemo<MonthlyKpiResult | null>(() => {
+    if (!kpiSource) return null;
+    const adCosts = KPI_AD_CATEGORIES.map((category) => ({
+      category,
+      amount: records.filter((r) => r.category === category).reduce((sum, r) => sum + (r.amount || 0), 0),
+    })).filter((cost) => cost.amount > 0);
+    return buildMonthlyKpi({
+      month: format(selectedMonth, "yyyy-MM"),
+      asOf: format(new Date(), "yyyy-MM-dd"),
+      monthSales: totalSales,
+      salesTarget: kpiSource.salesTarget,
+      reservations: kpiSource.reservations,
+      customers: kpiSource.customers,
+      adCosts,
+      therapists: therapistMetrics.map((row) => ({
+        castId: row.castId,
+        name: row.name,
+        sales: row.totalSales,
+        completedCount: row.completedCount,
+      })),
+    });
+  }, [kpiSource, records, selectedMonth, totalSales, therapistMetrics]);
+
   const reportData = () => ({
     month: selectedMonth,
     totalSales, therapistPaid: totalSalaryPaid, expensesTotal: totalExpenses,
@@ -659,6 +777,7 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
     cash: pay.cash, card: pay.card, paypay: pay.paypay, cashOnHand: pay.cashOnHand,
     cashRemaining: pay.cashOnHand - totalExpenses,
     breakdown: expenseBreakdown,
+    kpi: monthlyKpi,
   });
 
   const handleClose = async () => {
