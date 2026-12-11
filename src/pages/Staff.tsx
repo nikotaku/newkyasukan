@@ -31,7 +31,7 @@ import { getEstamaJobStatus, runEstamaCastAutomation, startEstamaCastAutomation,
 import { getCastBookingUrl, getCustomDomainBaseUrl } from "@/lib/bookingUrl";
 import O2Management from "@/pages/O2Management";
 import { CastBannerAssetsEditor } from "@/components/CastBannerAssetsEditor";
-import { CastPromotionPhotosButton, CastPromotionPhotosPanel } from "@/components/staff/CastPromotionPhotos";
+import { CastPromotionPhotosButton, CastPromotionPhotosDialog, CastPromotionPhotosPanel, type PromotionPhotoCast } from "@/components/staff/CastPromotionPhotos";
 import { promotionPhotoCount } from "@/lib/castPromotionPhotos";
 import { CAST_PROFILE_ITEMS, castAdminLabel, castProfileCompletion, isStageNamePending, PENDING_STAGE_NAME } from "@/lib/castProfileCompletion";
 import { estamaFingerprint, estamaProfileCompletion, type EstamaConfirmation, type EstamaFingerprint } from "@/lib/estamaProfileCompletion";
@@ -205,6 +205,8 @@ export default function Staff() {
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [editingCast, setEditingCast] = useState<Cast | null>(null);
   const [bannerBusy, setBannerBusy] = useState(false);
+  // 一覧から開く宣伝用写真フォルダ（カードの中ではなく、一覧の外に1つ出す）
+  const [promotionPhotoCast, setPromotionPhotoCast] = useState<PromotionPhotoCast | null>(null);
   const [mgmtProps, setMgmtProps] = useState<{ key: string; value: string }[]>([]);
   const [categoryTab, setCategoryTab] = useState<CategoryTag>("ノーステータス");
   const [archiveView, setArchiveView] = useState<"active" | "archived">("active");
@@ -706,6 +708,7 @@ export default function Staff() {
   const applyPromotionPhotos = (castId: string, next: string[]) => {
     setCasts((current) => current.map((cast) => (cast.id === castId ? { ...cast, promotion_photos: next } : cast)));
     setEditingCast((current) => (current && current.id === castId ? { ...current, promotion_photos: next } : current));
+    setPromotionPhotoCast((current) => (current && current.castId === castId ? { ...current, photos: next } : current));
   };
 
   const handleEditCast = async (cast: Cast, tab = "basic") => {
@@ -2533,10 +2536,9 @@ export default function Staff() {
 
                     {/* 宣伝用写真フォルダ（女の子ごと。押しても編集は開かず、その場でフォルダを開く） */}
                     <CastPromotionPhotosButton
-                      castId={cast.id}
                       castName={castAdminLabel(cast)}
                       photos={cast.promotion_photos}
-                      onSaved={(next) => applyPromotionPhotos(cast.id, next)}
+                      onOpen={() => setPromotionPhotoCast({ castId: cast.id, castName: castAdminLabel(cast), photos: cast.promotion_photos ?? [] })}
                     />
 
                     {/* 詳細へ */}
@@ -2562,6 +2564,12 @@ export default function Staff() {
           </div>
         </main>
       </div>
+      {/* 一覧のカードから開く宣伝用写真フォルダ（カードの中に置くと、外側のクリックで編集が開いてしまうためここに出す） */}
+      <CastPromotionPhotosDialog
+        cast={promotionPhotoCast}
+        onClose={() => setPromotionPhotoCast(null)}
+        onSaved={applyPromotionPhotos}
+      />
       <ImportModal
         open={isImportOpen}
         onClose={() => setIsImportOpen(false)}

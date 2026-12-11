@@ -19,77 +19,68 @@ import {
 //  - 写真は cast-photos の promotion-folder/<cast_id>/ に置き、並びは casts.promotion_photos で持つ
 //  - 何枚でも置ける・タップで拡大・保存（ダウンロード）・削除ができる。HPに出す写真とは別（HPは写真タブの「HP表示」）
 // 置いた・消したはその場で保存する（セラピスト編集の「保存する」を押さなくてよい）。
+// ダイアログはカードの中ではなく一覧の外（ページ側）に出す。カードの中に置くと、ダイアログの
+// 外側を押したクリックが React の流れでカードの onClick（編集を開く）まで届いてしまうため。
 
-type CastPromotionPhotosTarget = {
+export interface PromotionPhotoCast {
   castId: string;
   castName: string;
   photos?: string[] | null;
-  onSaved?: (next: string[]) => void;
-};
+}
 
-/** 一覧のカードに置く「📁 宣伝写真（〇枚）」。押しても編集ダイアログは開かない */
-export function CastPromotionPhotosButton({ castId, castName, photos, onSaved, className = "" }: CastPromotionPhotosTarget & { className?: string }) {
-  const [open, setOpen] = useState(false);
-  const [items, setItems] = useState<string[]>(photos ?? []);
-  const [previewOpen, setPreviewOpen] = useState(false);
-
-  useEffect(() => {
-    setItems(photos ?? []);
-  }, [photos]);
-
-  const count = promotionPhotoCount(items);
-
+/** 一覧のカードに置く「📁 宣伝写真（〇枚）」。押しても編集ダイアログは開かず、フォルダを開くだけ */
+export function CastPromotionPhotosButton({ castName, photos, onOpen, className = "" }: Omit<PromotionPhotoCast, "castId"> & { onOpen: () => void; className?: string }) {
+  const count = promotionPhotoCount(photos);
   return (
-    <>
-      <button
-        type="button"
-        onClick={(event) => {
-          event.stopPropagation();
-          setOpen(true);
-        }}
-        onMouseDown={(event) => event.stopPropagation()}
-        className={`inline-flex shrink-0 items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary hover:text-primary ${className}`}
-        title="宣伝用写真のフォルダを開く"
-        aria-label={`${castName}の宣伝用写真フォルダを開く（${count}枚）`}
-      >
-        <FolderOpen size={11} />
-        宣伝写真{count > 0 ? `（${count}枚）` : ""}
-      </button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        {/* ポータルの中のクリックは React の流れでカードの onClick まで届いてしまうので、ここで止める
-            （止めないと写真を押すたびに後ろの「セラピスト編集」が開く） */}
-        <DialogContent
-          className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl"
-          onClick={(event) => event.stopPropagation()}
-          onPointerDown={(event) => event.stopPropagation()}
-          // 拡大している間は、外を押してもフォルダを閉じない（写真だけ閉じる）
-          onPointerDownOutside={(event) => { if (previewOpen) event.preventDefault(); }}
-          onInteractOutside={(event) => { if (previewOpen) event.preventDefault(); }}
-        >
-          <DialogHeader>
-            <DialogTitle>📁 {castName} 宣伝用写真</DialogTitle>
-            <DialogDescription>
-              この子の宣伝用の写真をまとめて置いておくフォルダです。ここに置いた写真はHPには出ません（HPに出す写真は編集画面の「HP表示」）。
-            </DialogDescription>
-          </DialogHeader>
-          <CastPromotionPhotosPanel
-            castId={castId}
-            castName={castName}
-            photos={items}
-            onPreviewChange={setPreviewOpen}
-            onSaved={(next) => {
-              setItems(next);
-              onSaved?.(next);
-            }}
-          />
-        </DialogContent>
-      </Dialog>
-    </>
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        onOpen();
+      }}
+      onMouseDown={(event) => event.stopPropagation()}
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:border-primary hover:text-primary ${className}`}
+      title="宣伝用写真のフォルダを開く"
+      aria-label={`${castName}の宣伝用写真フォルダを開く（${count}枚）`}
+    >
+      <FolderOpen size={11} />
+      宣伝写真{count > 0 ? `（${count}枚）` : ""}
+    </button>
+  );
+}
+
+/** フォルダのダイアログ（一覧のページ側に1つ置く）。cast が null のときは閉じている */
+export function CastPromotionPhotosDialog({ cast, onClose, onSaved }: {
+  cast: PromotionPhotoCast | null;
+  onClose: () => void;
+  onSaved?: (castId: string, next: string[]) => void;
+}) {
+  return (
+    <Dialog open={!!cast} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+        {cast && (
+          <>
+            <DialogHeader>
+              <DialogTitle>📁 {cast.castName} 宣伝用写真</DialogTitle>
+              <DialogDescription>
+                この子の宣伝用の写真をまとめて置いておくフォルダです。ここに置いた写真はHPには出ません（HPに出す写真は編集画面の「HP表示」）。
+              </DialogDescription>
+            </DialogHeader>
+            <CastPromotionPhotosPanel
+              castId={cast.castId}
+              castName={cast.castName}
+              photos={cast.photos ?? []}
+              onSaved={(next) => onSaved?.(cast.castId, next)}
+            />
+          </>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 
 /** フォルダの中身（アップロード・拡大・保存・削除）。編集画面の「写真」タブにも同じものを置く */
-export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved, onPreviewChange }: CastPromotionPhotosTarget & { onPreviewChange?: (open: boolean) => void }) {
+export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: Omit<PromotionPhotoCast, "castName"> & { castName: string; onSaved?: (next: string[]) => void }) {
   const [items, setItems] = useState<string[]>(photos ?? []);
   const [uploading, setUploading] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -100,10 +91,6 @@ export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved, on
   useEffect(() => {
     setItems(photos ?? []);
   }, [photos]);
-
-  useEffect(() => {
-    onPreviewChange?.(preview !== null);
-  }, [preview, onPreviewChange]);
 
   // 並び（public URL の配列）を casts.promotion_photos に保存し、画面の状態もそろえる
   const savePhotos = async (next: string[]) => {
