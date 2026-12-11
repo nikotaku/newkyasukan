@@ -84,16 +84,25 @@ export function estamaSnsNotClearedFields(input: {
   });
 }
 
+/** エラー文に出す値。保存されるエラーはメールを [mail] に置きかえるので、@ を含むURL（O2のプロフィール）が
+ * まるごと消えないよう「(at)」に直して出す（どの欄がどう違うか読めるように） */
+export function readableEstamaSnsValue(value: string | null): string {
+  if (value === null) return "欄なし";
+  const text = value.replace(/@/g, "(at)");
+  return text.length > 120 ? `${text.slice(0, 117)}…` : text;
+}
+
 /** エラーの文に出す「どの欄がどうズレたか」 */
 export function describeEstamaSnsIssues(issues: readonly EstamaSnsIssue[]): string {
   return issues.map((issue) => {
     const label = `${ESTAMA_SNS_LABELS[issue.field]}(${issue.field})`;
+    const sent = readableEstamaSnsValue(issue.sent);
     if (issue.reason === "missing_field") {
-      return `${label}: 送った値 ${issue.sent} を入れる欄が見つかりません`;
+      return `${label}: 送った値 ${sent} を入れる欄が見つかりません`;
     }
     if (issue.reason === "unreadable") {
-      return `${label}: 保存後の値を読み取れません（送った値 ${issue.sent}）`;
+      return `${label}: 保存後の値を読み取れません（送った値 ${sent}）`;
     }
-    return `${label}: 送った値 ${issue.sent} と編集画面の値 ${issue.saved || "空"} が違います`;
+    return `${label}: 送った値 ${sent} と編集画面の値 ${readableEstamaSnsValue(issue.saved || "")} が違います`;
   }).join(" / ");
 }

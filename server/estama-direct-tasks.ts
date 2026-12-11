@@ -43,6 +43,9 @@ const estamaUrl = (value: unknown, max = 500) =>
   typeof value === "string" && /^https:\/\/estama\.jp\//.test(value) && value.length <= max ? value : null;
 const smallInt = (value: unknown, max: number) => Math.max(0, Math.min(max, Math.trunc(Number(value) || 0)));
 const optionalText = (value: unknown, max: number) => typeof value === "string" ? cleanText(value, max) : null;
+/** メールを消さずに切りそろえる（SNS欄のURLのように「@」を含む値で、送った値と比べられるように）。
+ * ブログ欄はO2のURL（https://m-sns.net/profile/@ID）なので、メールとして消すと同期の確認ができなくなる。 */
+const plainOptionalText = (value: unknown, max: number) => typeof value === "string" ? value.slice(0, max) : null;
 
 function sanitizeSoul(raw: unknown) {
   const soul = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
@@ -82,7 +85,8 @@ export function sanitizeProfileOutcome(plan: Exclude<ProfileJobPlan, { kind: "do
     uploadedPhotos: smallInt(value.uploadedPhotos, 6),
     photoRemoval: { requested: smallInt(removal.requested, 6), marked: smallInt(removal.marked, 6) },
     saveTrace: cleanText(value.saveTrace, 1_200),
-    savedSns: { blog: optionalText(sns.blog, 500), twitter: optionalText(sns.twitter, 500), instagram: optionalText(sns.instagram, 500) },
+    // SNS欄は「@」を含むURL（O2のプロフィール）で、送った値とそのまま比べるためメールのマスクをしない
+    savedSns: { blog: plainOptionalText(sns.blog, 500), twitter: plainOptionalText(sns.twitter, 500), instagram: plainOptionalText(sns.instagram, 500) },
     soul: plan.kind === "register" && plan.soulLogin && value.soul ? sanitizeSoul(value.soul) : null,
   };
 }

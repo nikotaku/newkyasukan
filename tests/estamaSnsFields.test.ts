@@ -101,3 +101,11 @@ test("エラーの文に、どの欄がどうズレたかと値を出す", () =>
   assert.doesNotMatch(message, /ブログ\(blog\)/);
   assert.equal(describeEstamaSnsIssues([]), "");
 });
+
+test("エラー文のURLは「@」を(at)に直して出す（保存時に[mail]で消されても読めるように）", () => {
+  const data = sent({ blog: "https://m-sns.net/profile/@enka_karen" });
+  const saved = { blog: "https://m-sns.net/profile/enka_karen", twitter: "", instagram: "" };
+  const message = describeEstamaSnsIssues(estamaSnsMismatchIssues({ sent: data, saved }));
+  assert.match(message, /https:\/\/m-sns\.net\/profile\/\(at\)enka_karen/);
+  assert.doesNotMatch(message, /@/);
+});
