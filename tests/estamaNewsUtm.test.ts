@@ -7,6 +7,7 @@ import {
   withEstamaNewsUtm,
   withEstamaNewsUtmOnUrl,
 } from "../src/lib/estamaNewsUtm.ts";
+import { isPublicPath } from "../src/lib/publicTraffic.ts";
 
 test("自社HPのリンクに utm_source=estama&utm_medium=news を付ける", () => {
   assert.equal(
@@ -81,6 +82,13 @@ test("本文中の自社リンクだけにタグを付ける", () => {
 test("空の本文はそのまま返す", () => {
   assert.equal(withEstamaNewsUtm(""), "");
   assert.equal(withEstamaNewsUtm(null), "");
+});
+
+test("/e は計測対象ページではなく、置き換え後のトップで1訪問として数える", () => {
+  // usePageTracking は公開ページだけを数える。/e を数えてしまうと、そこでセッションの
+  // 流入元が空のまま記録され、置き換え後の utm_source=estama が使われなくなる。
+  assert.equal(isPublicPath("/e"), false);
+  assert.equal(isPublicPath("/"), true);
 });
 
 test("短縮リダイレクト /e は店舗トップのタグ付きURLへ（一時リダイレクト）", () => {
