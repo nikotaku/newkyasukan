@@ -49,6 +49,7 @@ interface Cast {
   skebiy_url: string | null;
   tags: string[] | null;
   shop_comment: string | null;
+  is_estama_dummy: boolean | null;
 }
 
 interface TherapistProfile {
@@ -127,7 +128,7 @@ const CastDetail = () => {
 
     try {
       const [castRes, profileRes] = await Promise.all([
-        supabase.from("casts").select("id,name,age,height,bust_size,body_size,blood_type,therapist_years,type,status,photo,photos,profile,message,favorite_techniques,favorite_food,celebrity_lookalike,day_off_activities,hobbies,ideal_type,room,x_account,x_sub_account_public,instagram_url,line_url,litlink_url,o2_url,blog_url,skebiy_url,tags,shop_comment").eq("id", id).eq("store_id", storeId).eq("is_active", true).eq("is_estama_dummy", false).single(),
+        supabase.from("casts").select("id,name,age,height,bust_size,body_size,blood_type,therapist_years,type,status,photo,photos,profile,message,favorite_techniques,favorite_food,celebrity_lookalike,day_off_activities,hobbies,ideal_type,room,x_account,x_sub_account_public,instagram_url,line_url,litlink_url,o2_url,blog_url,skebiy_url,tags,shop_comment,is_estama_dummy").eq("id", id).eq("store_id", storeId).eq("is_active", true).single(),
         supabase.from("therapist_profiles").select("*").eq("cast_id", id).maybeSingle(),
       ]);
       if (castRes.error) throw castRes.error;
@@ -217,6 +218,8 @@ const CastDetail = () => {
   }
 
   const isPairCast = /[&＆]/.test(cast.name);
+  // エステ魂の在庫表示用のダミーキャストはプロフィールだけを出し、Web予約は受け付けない
+  const acceptsWebBooking = !cast.is_estama_dummy;
   const bookingHref = withBookingUtm(
     isPairCast ? `/r/${getBookingKey(cast.id)}` : `/booking?castId=${encodeURIComponent(cast.id)}`,
     {
@@ -433,12 +436,20 @@ const CastDetail = () => {
 
             {/* ── CTA buttons ── */}
             <div className="px-5 py-4 flex flex-col gap-3 border-b border-[var(--pub-border,#3a2f1c)]">
-              <Link to={bookingHref}
-                onClick={() => trackPublicEvent("booking_cta_click", { placement: "cast_detail_primary", method: "web", cast_id: cast.id, is_pair_cast: isPairCast })}
-                className="flex items-center justify-center gap-2 py-3.5 rounded-lg text-white font-bold text-base transition-opacity hover:opacity-90"
-                style={{ background: "linear-gradient(135deg, var(--pub-accent,#c6a15b), var(--pub-accent-deep,#a87c2a))" }}>
-                <Calendar size={17} />Web予約・空き状況を確認
-              </Link>
+              {acceptsWebBooking ? (
+                <Link to={bookingHref}
+                  onClick={() => trackPublicEvent("booking_cta_click", { placement: "cast_detail_primary", method: "web", cast_id: cast.id, is_pair_cast: isPairCast })}
+                  className="flex items-center justify-center gap-2 py-3.5 rounded-lg text-white font-bold text-base transition-opacity hover:opacity-90"
+                  style={{ background: "linear-gradient(135deg, var(--pub-accent,#c6a15b), var(--pub-accent-deep,#a87c2a))" }}>
+                  <Calendar size={17} />Web予約・空き状況を確認
+                </Link>
+              ) : (
+                <div
+                  className="flex items-center justify-center gap-2 py-3.5 rounded-lg border text-sm font-semibold"
+                  style={{ borderColor: "var(--pub-border,#3a2f1c)", color: "var(--pub-text-muted,#a3987f)" }}>
+                  <Calendar size={17} />現在ネット予約は受け付けておりません
+                </div>
+              )}
               <Link to={`/casts/${cast.id}/diary`}
                 className="flex items-center justify-center gap-2 py-3 rounded-lg text-sm font-semibold border transition-colors hover:bg-[var(--pub-card2,#221b12)]"
                 style={{ borderColor: "var(--pub-accent,#c6a15b)", color: "var(--pub-text,#f0e6d2)" }}>
