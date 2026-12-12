@@ -80,3 +80,28 @@
 ## 注意
 
 この計画はコード調査に基づく実装開始時点の仕様。LINE公式アカウントのWebhook・Channel設定、個人LINEの友だち状態、既存DBの予約制約を実機・DBで確認してから本番有効化する。
+
+## 応対マニュアル（Obsidian）の取り込み
+
+公式LINE・電話のAI受付の「言い方・例外の扱い」は、**`nikotaku/obsidian-vault` の `業務コンテキスト/艶華_公式LINE応対マニュアル.md` を正本**とする。艶華OSはそれを読むだけで、金額・出勤・空きは従来どおりDBの参照データを優先する。
+
+- 実装: `supabase/functions/_shared/storeManual.ts`（`receptionFacts.ts` から呼び、`ReceptionFacts.manual` として LINE・電話の両プロンプトに入る）
+- 取得は10分キャッシュ。失敗（未設定・404・タイムアウト4秒）しても例外にせず `null` を返し、従来どおり `knowledge_articles`（category `LINE受付Q&A`）だけで返信する
+- プロンプトに入れるのは6,000字まで（超えた分は行の切れ目で切って「（以下略）」）
+- frontmatter と Obsidian の `[[リンク]]` 記法は自動で落として読ませる
+
+### 設定するシークレット（Supabase Edge Function Secrets）
+
+| 名前 | 必須 | 内容 |
+| --- | --- | --- |
+| `OBSIDIAN_MANUAL_TOKEN` | 必須（リポジトリがprivateのため） | `nikotaku/obsidian-vault` だけを読める fine-grained PAT（Repository access: 当該リポジトリのみ／Permissions: Contents = Read-only） |
+| `OBSIDIAN_MANUAL_URL` | 任意 | 既定は GitHub Contents API `https://api.github.com/repos/nikotaku/obsidian-vault/contents/業務コンテキスト/艶華_公式LINE応対マニュアル.md?ref=main`。公開URLに置き換えるときだけ指定 |
+
+```bash
+supabase secrets set OBSIDIAN_MANUAL_TOKEN=github_pat_xxx --project-ref <project-ref>
+supabase functions deploy line-customer-reply --project-ref <project-ref>
+supabase functions deploy phone-ai --project-ref <project-ref>
+```
+
+- トークンを入れない間は、この機能は何もしない（従来のプロンプトのまま）。
+- マニュアルを直してpushすれば、次のキャッシュ切れ（最大10分）でAIの案内が変わる。関数の再配備は不要。
