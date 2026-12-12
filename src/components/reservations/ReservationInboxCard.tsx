@@ -2,6 +2,7 @@ import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import {
   AlertTriangle,
+  CalendarClock,
   CalendarDays,
   CalendarPlus,
   Check,
@@ -98,6 +99,10 @@ export interface ReservationInboxActions {
   changeEstamaResponse: (row: EstamaRequestRow, status: HandlingStatus) => void;
   registerEstama: (row: EstamaRequestRow) => void;
   dismissEstama: (row: EstamaRequestRow) => void;
+  /** 空き枠の候補を入れた振替提案SMSの確認モーダルを開く */
+  proposeShiftSms: (row: EstamaRequestRow) => void;
+  /** 理由に合わせたお断りSMSの確認モーダルを開く */
+  declineEstamaSms: (row: EstamaRequestRow) => void;
   restoreEstama: (row: EstamaRequestRow) => void;
   reviewLiff: (row: LiffPendingRow, action: "confirm" | "release") => void;
   /** 予約（reservations）をその場で編集するシートを開く */
@@ -700,6 +705,47 @@ export function ReservationInboxCard({
                 ) : null}
               </>
             )}
+            {item.row.status === "new" ? (
+              <div className="grid w-full grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="px-2 text-xs sm:text-sm"
+                  disabled={busy || !phone}
+                  title={
+                    phone
+                      ? undefined
+                      : "お客様の電話番号がないためSMSを送れません"
+                  }
+                  onClick={() => actions.proposeShiftSms(item.row)}
+                >
+                  <CalendarClock size={14} className="mr-1 shrink-0" />
+                  振替提案SMS
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="px-2 text-xs sm:text-sm"
+                  disabled={busy || !phone}
+                  title={
+                    phone
+                      ? undefined
+                      : "お客様の電話番号がないためSMSを送れません"
+                  }
+                  onClick={() => actions.declineEstamaSms(item.row)}
+                >
+                  <XCircle size={14} className="mr-1 shrink-0" />
+                  お断りSMS
+                </Button>
+              </div>
+            ) : null}
+            {item.row.status === "new" && !phone ? (
+              <p className="w-full text-[11px] text-muted-foreground">
+                お客様の電話番号がないためSMSは送れません。
+              </p>
+            ) : null}
           </div>
         ) : null}
 
