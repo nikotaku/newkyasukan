@@ -277,7 +277,7 @@ export default function LiffBooking() {
         const selectedShifts = availabilityShifts.filter((shift) => shift.shift_date === form.businessDate);
         const shiftCastIds = [...new Set(selectedShifts.map((shift) => shift.cast_id))];
         const castResult = shiftCastIds.length
-          ? await supabase.from("casts").select("id, name").eq("store_id", storeId).eq("is_active", true).eq("is_visible", true).in("id", shiftCastIds).order("name", { ascending: true })
+          ? await supabase.from("casts").select("id, name").eq("store_id", storeId).eq("is_active", true).eq("is_visible", true).eq("is_estama_dummy", false).in("id", shiftCastIds).order("name", { ascending: true })
           : { data: [], error: null };
         if (castResult.error) throw castResult.error;
         if (cancelled) return;

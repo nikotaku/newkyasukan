@@ -165,7 +165,7 @@ async function verifySelectedCast(args: {
   }
   const query = new URLSearchParams({
     select: "id", id: `eq.${args.castId}`, store_id: `eq.${args.storeId}`,
-    is_active: "eq.true", is_visible: "eq.true", limit: "1",
+    is_active: "eq.true", is_visible: "eq.true", is_estama_dummy: "eq.false", limit: "1",
   });
   const rows = await readJson<Array<{ id: string }>>(
     args.fetcher, postgrestUrl(args.baseUrl, `casts?${query.toString()}`),

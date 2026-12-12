@@ -54,6 +54,9 @@ export async function widgetData(
     "casts.store_id": "eq." + store,
     "casts.is_visible": "eq.true",
     "casts.is_active": "eq.true",
+    // 本日の出勤（/today とホーム画面ウィジェット）は一般公開の出勤表なので、
+    // エステ魂の在庫表示用のダミーキャストは出さない。
+    ...(kind === "today" ? { "casts.is_estama_dummy": "eq.false" } : {}),
     approval_status: "eq.approved",
     status: "eq.scheduled",
     and:

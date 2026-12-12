@@ -57,6 +57,7 @@ interface ShiftRow {
   break_end?: string | null;
   casts: {
     id: string; name: string; photo: string | null; age: number | null; is_active: boolean; is_visible: boolean;
+    is_estama_dummy?: boolean | null;
     join_date?: string | null; banner_images?: string[] | null; banner_copy?: string | null; banner_text?: unknown; banner_enabled?: boolean | null;
   } | null;
 }
@@ -296,7 +297,7 @@ export default function EnkaHome() {
     Promise.all([
       supabase
         .from("shifts")
-        .select("id, cast_id, start_time, end_time, break_start, break_end, casts (id, name, photo, age, is_active, is_visible, join_date, banner_images, banner_copy, banner_enabled, banner_text)")
+        .select("id, cast_id, start_time, end_time, break_start, break_end, casts (id, name, photo, age, is_active, is_visible, is_estama_dummy, join_date, banner_images, banner_copy, banner_enabled, banner_text)")
         .eq("shift_date", today)
         .eq("store_id", storeId)
         .order("start_time"),
@@ -312,7 +313,7 @@ export default function EnkaHome() {
         const seen = new Set<string>();
         setTodayShifts(
           ((data ?? []) as unknown as ShiftRow[]).filter((s) => {
-            if (!s.casts?.is_active || !s.casts?.is_visible || seen.has(s.cast_id)) return false;
+            if (!s.casts?.is_active || !s.casts?.is_visible || s.casts?.is_estama_dummy || seen.has(s.cast_id)) return false;
             seen.add(s.cast_id);
             return true;
           }),
@@ -336,6 +337,7 @@ export default function EnkaHome() {
       .eq("store_id", storeId)
       .eq("is_active", true)
       .eq("is_visible", true)
+      .eq("is_estama_dummy", false)
       .gte("join_date", format(monthAgo, "yyyy-MM-dd"))
       .order("join_date", { ascending: false })
       .limit(8)
@@ -370,10 +372,11 @@ export default function EnkaHome() {
       // 写メ日記：在籍中（is_active）かつ公開（is_visible）のセラピストの投稿を新しい順に
       supabase
         .from("cast_diaries")
-        .select("id, title, posted_at, image_url, image_urls, casts!inner(id, name, photo, age, store_id, is_active, is_visible)")
+        .select("id, title, posted_at, image_url, image_urls, casts!inner(id, name, photo, age, store_id, is_active, is_visible, is_estama_dummy)")
         .eq("casts.store_id", storeId)
         .eq("casts.is_active", true)
         .eq("casts.is_visible", true)
+        .eq("casts.is_estama_dummy", false)
         .order("posted_at", { ascending: false, nullsFirst: false })
         .order("fetched_at", { ascending: false })
         .limit(6),

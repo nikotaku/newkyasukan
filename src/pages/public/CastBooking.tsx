@@ -169,6 +169,7 @@ export default function CastBooking() {
           .select("id, name, photo, store_id, stores!casts_store_id_fkey(custom_domain)")
           .eq("id", castId)
           .eq("is_active", true)
+          .eq("is_estama_dummy", false)
           .maybeSingle();
         matchedCast = data as CastLookup | null;
       } else if (castKey && isBookingKey(castKey)) {
@@ -176,7 +177,8 @@ export default function CastBooking() {
         const { data } = await supabase
           .from("casts")
           .select("id, name, photo, store_id, stores!casts_store_id_fkey(custom_domain)")
-          .eq("is_active", true);
+          .eq("is_active", true)
+          .eq("is_estama_dummy", false);
         const matches = ((data || []) as CastLookup[]).filter(
           (row) => getBookingKey(row.id) === castKey.toLowerCase(),
         );
@@ -311,6 +313,7 @@ export default function CastBooking() {
         .eq("id", cast.id)
         .eq("store_id", cast.store_id)
         .eq("is_active", true)
+        .eq("is_estama_dummy", false)
         .maybeSingle();
       if (activeCastError || !activeCast) {
         setError("このセラピストは現在予約を受け付けていません");
