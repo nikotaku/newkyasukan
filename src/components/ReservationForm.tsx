@@ -23,6 +23,7 @@ import {
 } from "@/lib/paymentFee";
 import { CONVERSATION_OPTIONS } from "@/lib/customerRank";
 import { castAdminLabel } from "@/lib/castProfileCompletion";
+import { canonicalRoomName } from "@/lib/storeRooms";
 
 const PREFERRED_TYPE_OPTIONS = ["20代前半", "30代", "ギャル系", "お姉さん系", "ベテラン", "未経験", "おっとり", "サバサバ"] as const;
 
@@ -91,6 +92,8 @@ interface ReservationFormProps {
   setFormData: (data: ReservationFormData) => void;
   casts: Cast[];
   rooms: { id: string; name: string; address: string | null }[];
+  /** 選択中のセラピスト・日付のシフトのルーム（決まっていなければ null）。シフトと違うルームを選んだら注意を出す */
+  shiftRoom?: string | null;
   backRates: BackRate[];
   optionRates: OptionRate[];
   nominationRates: NominationRate[];
@@ -148,6 +151,7 @@ export function ReservationForm({
   setFormData,
   casts,
   rooms,
+  shiftRoom = null,
   backRates,
   optionRates,
   nominationRates,
@@ -927,6 +931,23 @@ export function ReservationForm({
             );
           })}
         </div>
+        {/* この日のシフトのルームと違うルームを選んでいたら知らせる（シフトに合わせるボタン付き） */}
+        {shiftRoom && formData.room && canonicalRoomName(formData.room) !== shiftRoom && (
+          <div className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
+            <p className="font-semibold">⚠️ シフトとルームが違います（シフト：{shiftRoom} / 選択：{canonicalRoomName(formData.room)}）</p>
+            <p className="mt-0.5">この日のこのセラピストの出勤は「{shiftRoom}」です。違う部屋で受ける場合だけ、このまま保存してください。</p>
+            <button
+              type="button"
+              className="mt-1.5 rounded border border-amber-400 bg-white px-2 py-1 font-bold text-amber-800 hover:bg-amber-100"
+              onClick={() => setFormData({ ...formData, room: shiftRoom })}
+            >
+              シフトのルーム（{shiftRoom}）にする
+            </button>
+          </div>
+        )}
+        {shiftRoom && !formData.room && (
+          <p className="mt-2 text-xs text-muted-foreground">この日のシフトのルームは「{shiftRoom}」です（選ばないときはシフトのルームで保存されます）。</p>
+        )}
       </div>
 
       {/* 10. コースタイプ（ボタン選択） */}

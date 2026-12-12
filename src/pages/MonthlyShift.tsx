@@ -20,11 +20,12 @@ import { ESTHE_RANKING_ACTIVE } from "@/lib/mediaRegistration";
 import { useAdminStore } from "@/hooks/useAdminStore";
 import { runQueuedEstamaAutomation } from "@/lib/estamaAutomation";
 import { calculateMonthlyRoomOccupancy } from "@/lib/roomOccupancy";
-import { ENKA_ROOMS, ROOM_ADDRESS_HINT, canonicalRoomName } from "@/lib/storeRooms";
+import { ENKA_ROOMS, ROOM_ADDRESS_HINT, canonicalRoomName, sameRoom } from "@/lib/storeRooms";
 import { breakValue, formatShiftBreak, validateShiftBreak } from "@/lib/shiftBreak";
 import { ShiftBreakFields } from "@/components/shift/ShiftBreakFields";
 import { castAdminLabel } from "@/lib/castProfileCompletion";
 import { ShiftChangeRequestsPanel } from "@/components/shift/ShiftChangeRequestsPanel";
+import { useShopSettings } from "@/hooks/useShopSettings";
 
 interface Shift {
   id: string;
@@ -142,6 +143,17 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
   const [bulkEndDate, setBulkEndDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [pendingAction, setPendingAction] = useState<{id: string; status: "approved" | "rejected"; room?: string | null} | null>(null);
   const [actionComment, setActionComment] = useState("");
+  // シフトのルームを変えたとき、同じ日の予約のルームも揃えるか聞く
+  const [roomFollowUp, setRoomFollowUp] = useState<{
+    castId: string;
+    castName: string;
+    shiftDate: string;
+    room: string;
+    previousRoom: string | null;
+    reservations: Array<{ id: string; customer_name: string; start_time: string; room: string | null; status: string }>;
+  } | null>(null);
+  const [aligningRooms, setAligningRooms] = useState(false);
+  const { dayStartTime } = useShopSettings();
 
   const openAdd = (preset?: Partial<typeof form>, kind: "regular" | "dummy" = viewMode === "dummy" ? "dummy" : "regular") => {
     setEditingId(null);
@@ -405,6 +417,16 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
     if (error) { toast.error("保存に失敗しました"); return; }
     toast.success(editingId ? "シフトを更新しました" : "シフトを追加しました");
     setShowDialog(false);
+    // 同じシフトのルームを変えたときは、同日の予約のルームも揃えるか聞く
+    if (editingId && currentShift && form.cast_id === currentShift.cast_id && form.shift_date === currentShift.shift_date) {
+      void promptRoomFollowUp({
+        castId: form.cast_id,
+        castName: currentShift.casts?.name ?? "",
+        shiftDate: form.shift_date,
+        room: form.room || null,
+        previousRoom: currentShift.room,
+      });
+    }
     setEditingId(null);
     fetchMonthlyShifts();
     triggerEstamaSync();
@@ -473,9 +495,14 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
     };
     if (room !== undefined) patch.room = room;
     patch.approval_comment = comment || null;
+    const target = shifts.find(s => s.id === id);
+    const previousRoom = target?.room ?? null;
     const { error } = await supabase.from("shifts").update(patch).eq("id", id);
     if (error) { toast.error("更新に失敗しました"); return; }
     toast.success(approval_status === "approved" ? "承認しました" : "却下しました");
+    if (target && approval_status === "approved" && room !== undefined) {
+      void promptRoomFollowUp({ castId: target.cast_id, castName: target.casts?.name ?? "", shiftDate: target.shift_date, room, previousRoom });
+    }
     setShifts(prev => prev.map(s => (s.id === id ? {
       ...s,
       approval_status,
@@ -487,10 +514,64 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
     triggerEstamaSync();
   };
 
+  // そのシフトの営業日にすでに入っている予約（キャンセル・完了以外）。ルームを揃える対象を探す
+  const loadShiftDayReservations = useCallback(async (castId: string, shiftDate: string) => {
+    const nextDate = format(addDays(parseISO(shiftDate), 1), "yyyy-MM-dd");
+    const { data, error } = await supabase
+      .from("reservations")
+      .select("id, customer_name, start_time, reservation_date, room, status")
+      .eq("cast_id", castId)
+      .in("reservation_date", [shiftDate, nextDate])
+      .in("status", ["confirmed", "pending", "hold"]);
+    if (error || !data) return [];
+    // 深夜またぎ（営業開始前）は暦日が翌日で保存されているので、営業日で戻して比べる
+    return (data as Array<{ id: string; customer_name: string; start_time: string; reservation_date: string; room: string | null; status: string }>)
+      .filter((row) => {
+        const businessDate = row.start_time < dayStartTime
+          ? format(addDays(parseISO(row.reservation_date), -1), "yyyy-MM-dd")
+          : row.reservation_date;
+        return businessDate === shiftDate;
+      });
+  }, [dayStartTime]);
+
+  // ルームが変わったとき、同日の予約があれば「予約のルームも揃えますか？」を出す
+  const promptRoomFollowUp = useCallback(async (args: {
+    castId: string;
+    castName: string;
+    shiftDate: string;
+    room: string | null;
+    previousRoom: string | null;
+  }) => {
+    if (!args.room || sameRoom(args.room, args.previousRoom)) return;
+    const reservations = await loadShiftDayReservations(args.castId, args.shiftDate);
+    if (!reservations.length) return;
+    setRoomFollowUp({ ...args, room: args.room, reservations });
+  }, [loadShiftDayReservations]);
+
+  const alignRoomFollowUp = async () => {
+    if (!roomFollowUp) return;
+    const targets = roomFollowUp.reservations.filter((reservation) => !sameRoom(reservation.room, roomFollowUp.room));
+    if (!targets.length) { setRoomFollowUp(null); return; }
+    setAligningRooms(true);
+    const results = await Promise.all(
+      targets.map((target) => supabase.from("reservations").update({ room: roomFollowUp.room }).eq("id", target.id)),
+    );
+    setAligningRooms(false);
+    const failed = results.find((result) => result.error);
+    if (failed?.error) { toast.error(`予約のルームを揃えられませんでした: ${failed.error.message}`); return; }
+    toast.success(`${targets.length}件の予約のルームを「${roomFollowUp.room}」に揃えました`);
+    setRoomFollowUp(null);
+  };
+
   const assignRoom = async (id: string, room: string) => {
+    const target = shifts.find(s => s.id === id);
+    const previousRoom = target?.room ?? null;
     const { error } = await supabase.from("shifts").update({ room }).eq("id", id);
     if (error) { toast.error("ルームの更新に失敗しました"); return; }
     setShifts(prev => prev.map(s => (s.id === id ? { ...s, room } : s)));
+    if (target) {
+      void promptRoomFollowUp({ castId: target.cast_id, castName: target.casts?.name ?? "", shiftDate: target.shift_date, room, previousRoom });
+    }
   };
 
   const prevMonth = () => setSelectedMonth(new Date(selectedMonth.getFullYear(), selectedMonth.getMonth() - 1, 1));
@@ -1159,6 +1240,53 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
               </Button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* シフトのルームを変えたときの、同日の予約のルーム揃え */}
+      <Dialog open={!!roomFollowUp} onOpenChange={open => { if (!open) setRoomFollowUp(null); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>同日の予約のルームも揃えますか？</DialogTitle>
+          </DialogHeader>
+          {roomFollowUp && (() => {
+            const targets = roomFollowUp.reservations.filter(reservation => !sameRoom(reservation.room, roomFollowUp.room));
+            return (
+              <div className="space-y-3 text-sm">
+                <p className="text-muted-foreground">
+                  {format(parseISO(roomFollowUp.shiftDate), "M/d(E)", { locale: ja })}の
+                  {roomFollowUp.castName || "セラピスト"}さんのシフトのルームを
+                  「{canonicalRoomName(roomFollowUp.previousRoom) ?? "未設定"}」から「{roomFollowUp.room}」に変えました。
+                  この日の予約が{roomFollowUp.reservations.length}件あります。
+                </p>
+                <ul className="max-h-48 space-y-1 overflow-y-auto rounded border bg-muted/30 p-2 text-xs">
+                  {roomFollowUp.reservations.map(reservation => (
+                    <li key={reservation.id} className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold">{reservation.start_time.slice(0, 5)}</span>
+                      <span>{reservation.customer_name}</span>
+                      <span className="text-muted-foreground">
+                        （ルーム：{canonicalRoomName(reservation.room) ?? "未設定"}）
+                      </span>
+                      {sameRoom(reservation.room, roomFollowUp.room) && (
+                        <span className="rounded bg-emerald-100 px-1 text-[10px] font-bold text-emerald-700">揃っています</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs text-muted-foreground">
+                  揃えると、お客様の案内ページの住所も新しいルームになります（確認済みの予約は再確認になります）。
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="outline" className="flex-1" disabled={aligningRooms} onClick={() => setRoomFollowUp(null)}>
+                    シフトだけ変える
+                  </Button>
+                  <Button className="flex-1" disabled={aligningRooms || targets.length === 0} onClick={() => void alignRoomFollowUp()}>
+                    {aligningRooms ? "揃えています…" : targets.length === 0 ? "揃っています" : `予約も揃える（${targets.length}件）`}
+                  </Button>
+                </div>
+              </div>
+            );
+          })()}
         </DialogContent>
       </Dialog>
     </div>

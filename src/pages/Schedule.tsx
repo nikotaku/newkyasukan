@@ -1,5 +1,5 @@
 import { canonicalRoomName } from "@/lib/storeRooms";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { ReservationCashReturns } from "@/components/ReservationCashReturns";
 import { format, addDays, subDays, addMonths, subMonths, parse, addMinutes, startOfMonth, endOfMonth, startOfWeek, eachDayOfInterval } from "date-fns";
 import { toExtTime, toStoredTime, RESERVATION_DAY_START } from "@/lib/timeFormat";
@@ -42,7 +42,7 @@ import { ENKA_STORE_ID } from "@/lib/storeSwitch";
 import { phoneFromCallParam } from "@/lib/incomingCall";
 import { isNewReservationUrl, newReservationFromSearch } from "@/lib/newReservationLink";
 import { catalogPrefill, prefillFromRequest, requestIdFromSearch, type EstamaReservationRequest, ESTAMA_REQUEST_COLUMNS } from "@/lib/estamaReservationRequests";
-import { guideConfirmation, missingRoomFills, roomFromShifts, roomIssue } from "@/lib/reservationRoom";
+import { guideConfirmation, missingRoomFills, roomFromShifts, roomIssue, roomMismatches } from "@/lib/reservationRoom";
 import {
   DEFAULT_RESERVATION_INTERVAL_MINUTES,
   findNextAvailableStart,
@@ -238,6 +238,7 @@ function reservationOriginBadge(res: Pick<Reservation, "booking_origin">) {
 function DailyReservationList({
   reservations,
   castNameMap,
+  shiftRoomByCast,
   onEdit,
   onResend,
   onThanksSms,
@@ -248,6 +249,8 @@ function DailyReservationList({
 }: {
   reservations: Reservation[];
   castNameMap: Map<string, string>;
+  /** その日のシフトのルーム（セラピストID→ルーム）。シフトと違う予約に警告を出す */
+  shiftRoomByCast: Map<string, string>;
   onEdit: (res: Reservation) => void;
   onResend: (res: Reservation) => void;
   onThanksSms: (res: Reservation) => void;
@@ -278,10 +281,28 @@ function DailyReservationList({
                     精算入力済み
                   </span>
                 )}
+                {(() => {
+                  const shiftRoom = shiftRoomByCast.get(res.cast_id);
+                  const current = canonicalRoomName(res.room);
+                  if (!shiftRoom || !current || shiftRoom === current || res.status === "cancelled") return null;
+                  return (
+                    <span
+                      className="rounded-full border border-rose-300 bg-rose-50 px-1.5 py-0.5 text-[9px] font-bold text-rose-700"
+                      title={`シフトとルームが違います（シフト：${shiftRoom} / 予約：${current}）`}
+                    >
+                      ⚠️ ルーム違い
+                    </span>
+                  );
+                })()}
               </div>
               <div className="text-muted-foreground space-y-0.5">
                 <div>{toExtTime(res.start_time)}（{res.duration}分）</div>
-                <div>{castNameMap.get(res.cast_id) ?? "未設定"} / {res.course_name}</div>
+                <div>
+                  {castNameMap.get(res.cast_id) ?? "未設定"} / {res.course_name}
+                  <span className="ml-1">
+                    / {canonicalRoomName(res.room) ?? shiftRoomByCast.get(res.cast_id) ?? "ルーム未定"}
+                  </span>
+                </div>
                 <div>
                   {toE164(res.customer_phone) ? (
                     <Link
@@ -397,6 +418,11 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
   const [detailRes, setDetailRes] = useState<Reservation | null>(null);
   // 新規のお客様のコース上限を超えた予約（例：望月せなさんは新規80分まで）
   const [courseLimits, setCourseLimits] = useState<Map<string, CourseLimitAlert>>(new Map());
+  // 予約フォームで選んだ日付（表示日以外も含む）のシフトのルームを引くための、月内のシフト一覧
+  const [monthShifts, setMonthShifts] = useState<Array<{ cast_id: string; shift_date: string; room: string | null }>>([]);
+  // シフトとルームが違う予約をまとめて揃えるときの確認
+  const [alignRoomsOpen, setAlignRoomsOpen] = useState(false);
+  const [aligningRooms, setAligningRooms] = useState(false);
   const [editMode, setEditMode] = useState(false);
   const [editStatus, setEditStatus] = useState<string>("confirmed");
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -597,6 +623,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
 
     const [
       shiftsResult,
+      monthShiftsResult,
       reservationsResult,
       nextResResult,
       clearanceResult,
@@ -605,6 +632,8 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
     ] = await Promise.all([
       // 旧店舗IDも履歴として同じタイムラインに含める
       supabase.from("shifts").select("*, cast:casts(id, name, photo)").eq("shift_date", dateStr),
+      // フォームで日付を選び直したときにも、その日のシフトのルームを出せるように月内分を持つ（取れなくても画面は出す）
+      supabase.from("shifts").select("cast_id, shift_date, room").gte("shift_date", monthStart).lte("shift_date", monthEndNext),
       supabase.from("reservations").select("*").eq("reservation_date", dateStr).gte("start_time", dayStartTime).neq("status", "cancelled"),
       // 深夜またぎ：翌日日付で保存されているが営業開始前の予約は当日扱い
       supabase.from("reservations").select("*").eq("reservation_date", nextDateStr).lt("start_time", dayStartTime).neq("status", "cancelled"),
@@ -641,6 +670,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
 
     const loadedShifts = (shiftsResult.data as any) || [];
     setShifts(loadedShifts);
+    setMonthShifts((monthShiftsResult.data as any) || []);
     const submittedCastIds = getSubmittedCastIds(salesSubmissionResult.data || []);
     const loadedReservations = [...(reservationsResult.data || []), ...(nextResResult.data || [])];
     // WEB予約などルームが空の予約は、そのセラピストのその日の出勤のルームを入れて保存する
@@ -699,15 +729,82 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
     return m;
   }, [casts]);
 
-  // 新規予約・予約の編集でセラピストを選んだら、ルームが空ならその日の出勤のルームを入れる
+  // セラピストと日付から、その日のシフトのルームを引く。表示日の分は読み込み済みの shifts、
+  // フォームで別の日付を選んだときは月内のシフト（monthShifts）から引く。
+  const shiftRoomFor = useCallback((castId: string | null | undefined, date: Date) => {
+    if (!castId) return null;
+    const key = format(date, "yyyy-MM-dd");
+    if (key === format(selectedDate, "yyyy-MM-dd")) return roomFromShifts(shifts, castId);
+    return roomFromShifts(monthShifts.filter((row) => row.shift_date === key), castId);
+  }, [monthShifts, selectedDate, shifts]);
+
+  // 新規予約・予約の編集でセラピストや日付を選んだら、その日の出勤のルームを初期選択する。
+  // 自動で入れたルームは、日付やセラピストを選び直したら新しい日のシフトのルームに付け替える
+  // （手で選んだルームは勝手に変えない）。
+  const autoRoomRef = useRef<string | null>(null);
+  const editAutoRoomRef = useRef<string | null>(null);
   useEffect(() => {
-    const room = roomFromShifts(shifts, formData.cast_id);
-    if (room && !formData.room) setFormData((prev) => (prev.room ? prev : { ...prev, room }));
-  }, [formData.cast_id, formData.room, shifts]);
+    const room = shiftRoomFor(formData.cast_id, formData.reservation_date);
+    setFormData((prev) => {
+      if (!room) return prev;
+      if (prev.room && prev.room !== autoRoomRef.current) return prev;
+      autoRoomRef.current = room;
+      return prev.room === room ? prev : { ...prev, room };
+    });
+  }, [formData.cast_id, formData.reservation_date, shiftRoomFor]);
   useEffect(() => {
-    const room = roomFromShifts(shifts, editFormData.cast_id);
-    if (room && !editFormData.room) setEditFormData((prev) => (prev.room ? prev : { ...prev, room }));
-  }, [editFormData.cast_id, editFormData.room, shifts]);
+    const room = shiftRoomFor(editFormData.cast_id, editFormData.reservation_date);
+    setEditFormData((prev) => {
+      if (!room) return prev;
+      if (prev.room && prev.room !== editAutoRoomRef.current) return prev;
+      editAutoRoomRef.current = room;
+      return prev.room === room ? prev : { ...prev, room };
+    });
+  }, [editFormData.cast_id, editFormData.reservation_date, shiftRoomFor]);
+
+  // シフトとルームが違う予約（画面の警告と、まとめて揃えるボタンの対象）
+  const roomMismatchList = useMemo(
+    () => roomMismatches(reservations.filter((reservation) => reservation.status !== "cancelled"), shifts),
+    [reservations, shifts],
+  );
+
+  const alignReservationRooms = async (targets: Array<{ id: string; room: string }>) => {
+    if (!targets.length) return;
+    setAligningRooms(true);
+    const results = await Promise.all(
+      targets.map((target) => supabase.from("reservations").update({ room: target.room }).eq("id", target.id)),
+    );
+    setAligningRooms(false);
+    setAlignRoomsOpen(false);
+    const failed = results.find((result) => result.error);
+    if (failed?.error) {
+      toast({ title: "ルームを揃えられませんでした", description: failed.error.message, variant: "destructive" });
+      return;
+    }
+    if (detailRes) {
+      const updated = targets.find((target) => target.id === detailRes.id);
+      if (updated) setDetailRes({ ...detailRes, room: updated.room });
+    }
+    toast({
+      title: "シフトのルームに揃えました",
+      description: `${targets.length}件の予約のルームを更新しました（お客様の案内ページは新しいルームになります）`,
+    });
+    fetchData();
+  };
+
+  const alignAllRoomsToShifts = () => {
+    void alignReservationRooms(roomMismatchList.map(({ reservation, shiftRoom }) => ({ id: reservation.id, room: shiftRoom })));
+  }; 
+
+  // セラピストID→その日のシフトのルーム（1つに決まるときだけ）
+  const shiftRoomByCast = useMemo(() => {
+    const map = new Map<string, string>();
+    new Set(shifts.map((shift) => shift.cast_id)).forEach((castId) => {
+      const room = roomFromShifts(shifts, castId);
+      if (room) map.set(castId, room);
+    });
+    return map;
+  }, [shifts]);
 
   const castRoomMap = useMemo(() => {
     const map = new Map<string, string[]>();
@@ -928,6 +1025,8 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
   const handleAddReservation = async (submittedFormData: ReservationFormData) => {
     if (!isAdmin || !user) return;
     try {
+      // ルームが選ばれていなければ、その日のシフトのルームで登録する（シフトのルームが決まっていなければ空のまま）
+      const room = submittedFormData.room || shiftRoomFor(submittedFormData.cast_id, submittedFormData.reservation_date) || null;
       const storedStart = toStoredTime(submittedFormData.start_time);
       const storedDate = addDays(submittedFormData.reservation_date, storedStart.dayOffset);
       const { data: inserted, error } = await supabase.from("reservations").insert([{
@@ -949,7 +1048,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
         payment_fee: submittedFormData.payment_fee || 0,
         payment_details: submittedFormData.payment_details,
         notes: submittedFormData.notes || null,
-        room: submittedFormData.room || null,
+        room,
         free_service_minutes: submittedFormData.free_service_minutes || null,
         status: "confirmed",
         store_id: ENKA_STORE_ID,
@@ -1086,6 +1185,8 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
   const handleSaveEdit = async (submittedFormData: ReservationFormData) => {
     if (!detailRes) return;
     try {
+      // ルームを空にしたまま保存されたら、その日のシフトのルームで埋める
+      const room = submittedFormData.room || shiftRoomFor(submittedFormData.cast_id, submittedFormData.reservation_date) || null;
       const storedStart = toStoredTime(submittedFormData.start_time);
       const storedDate = addDays(submittedFormData.reservation_date, storedStart.dayOffset);
       // Recompute price from master data to avoid stale-state race conditions
@@ -1124,7 +1225,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
         payment_method: submittedFormData.payment_details ? null : (submittedFormData.payment_method || "cash"),
         payment_fee: submittedFormData.payment_fee || 0,
         payment_details: submittedFormData.payment_details,
-        room: submittedFormData.room || null,
+        room,
         free_service_minutes: submittedFormData.free_service_minutes || null,
         status: editStatus,
         notes: submittedFormData.notes || null,
@@ -1228,6 +1329,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
                       setFormData={setFormData as (data: ReservationFormData) => void}
                       casts={enkaCasts}
                       rooms={enkaRooms}
+                      shiftRoom={shiftRoomFor(formData.cast_id, formData.reservation_date)}
                       backRates={enkaBackRates}
                       optionRates={enkaOptionRates}
                       nominationRates={enkaNominationRates}
@@ -1308,6 +1410,38 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
                 </Card>
               )}
 
+              {/* シフトとルームが違う予約の警告（ここからまとめて揃えられる） */}
+              {roomMismatchList.length > 0 && (
+                <div className="mb-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200">
+                  <div className="flex flex-wrap items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold">⚠️ シフトとルームが違います（{roomMismatchList.length}件）</p>
+                      <ul className="mt-1 space-y-0.5">
+                        {roomMismatchList.slice(0, 5).map(({ reservation, shiftRoom }) => (
+                          <li key={reservation.id}>
+                            {toExtTime(reservation.start_time)} {reservation.customer_name}
+                            （{castNameMap.get(reservation.cast_id) ?? "未設定"}）
+                            ／ シフト：{shiftRoom} / 予約：{canonicalRoomName(reservation.room)}
+                          </li>
+                        ))}
+                      </ul>
+                      {roomMismatchList.length > 5 && (
+                        <p className="mt-0.5">ほか{roomMismatchList.length - 5}件</p>
+                      )}
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="border-rose-300 bg-white text-rose-700 hover:bg-rose-100"
+                      onClick={() => setAlignRoomsOpen(true)}
+                    >
+                      シフトのルームに揃える
+                    </Button>
+                  </div>
+                </div>
+              )}
+
               {/* 当日予約一覧 */}
               <div className="mb-3">
                 {reservations.some((reservation) => isWebBooking(reservation) && (
@@ -1321,6 +1455,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
                 <DailyReservationList
                   reservations={reservations.filter((r) => r.status !== "cancelled").sort((a, b) => timeToMinutes(a.start_time) - timeToMinutes(b.start_time))}
                   castNameMap={castNameMap}
+                  shiftRoomByCast={shiftRoomByCast}
                   onEdit={(res) => startEdit(res)}
                   onResend={openResend}
                   onThanksSms={openThanksSms}
@@ -1481,6 +1616,19 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
                                     <div className="text-[10px] font-bold leading-tight">
                                       {room ?? "ルーム未定"} · {toExtTime(res.start_time)}~{endTime}
                                       <span className={cn("ml-1 rounded px-1", STATUS_COLORS[res.status])}>{STATUS_LABELS[res.status] ?? "確定前"}</span>
+                                      {(() => {
+                                        const shiftRoom = roomFromShifts(shifts, cast.id);
+                                        const bookedRoom = canonicalRoomName(res.room);
+                                        if (!shiftRoom || !bookedRoom || shiftRoom === bookedRoom) return null;
+                                        return (
+                                          <span
+                                            className="ml-1 inline-block whitespace-nowrap rounded bg-rose-600 px-1 text-[9px] font-bold text-white"
+                                            title={`シフトとルームが違います（シフト：${shiftRoom} / 予約：${bookedRoom}）`}
+                                          >
+                                            ⚠️ ルーム違い
+                                          </span>
+                                        );
+                                      })()}
                                       {settlementIndicator === "submitted" && (
                                         <span className="ml-1 inline-block whitespace-nowrap rounded bg-teal-600 px-1 text-[9px] font-bold text-white">
                                           精算入力済み
@@ -1612,6 +1760,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
                     setFormData={setEditFormData as (data: ReservationFormData) => void}
                     casts={forStore(casts.filter((cast) => cast.is_active || cast.id === detailRes.cast_id), detailRes.store_id)}
                     rooms={forStore(rooms, detailRes.store_id)}
+                    shiftRoom={shiftRoomFor(editFormData.cast_id, editFormData.reservation_date)}
                     backRates={forStore(backRates, detailRes.store_id)}
                     optionRates={forStore(optionRates, detailRes.store_id)}
                     nominationRates={forStore(nominationRates, detailRes.store_id)}
@@ -1669,6 +1818,16 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
                                 {issue.kind === "unknown" && "お客様の案内ページに住所が出ません。編集でルームを選び直してください"}
                                 {issue.kind === "mismatch" && `予約は「${issue.room}」ですが、${castNameMap.get(detailRes.cast_id) ?? "セラピスト"}さんのこの日の出勤は「${issue.expected}」です。間違っていたら編集で直してください`}
                               </p>
+                              {issue.kind === "mismatch" && (
+                                <button
+                                  type="button"
+                                  disabled={aligningRooms}
+                                  className="mt-2 inline-flex items-center rounded border border-rose-400 bg-white px-2 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                  onClick={() => void alignReservationRooms([{ id: detailRes.id, room: issue.expected }])}
+                                >
+                                  シフトのルーム（{issue.expected}）に揃える
+                                </button>
+                              )}
                             </div>
                           )}
                           <div className={cn("rounded-lg border p-3 text-xs",
@@ -1856,6 +2015,46 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
           onChanged={fetchData}
         />
       )}
+
+      {/* シフトのルームにまとめて揃える確認 */}
+      <AlertDialog open={alignRoomsOpen} onOpenChange={setAlignRoomsOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>シフトのルームに揃えますか？</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm">
+                <p>
+                  下の{roomMismatchList.length}件の予約のルームを、その日のシフトのルームに書き換えます。
+                  お客様の案内ページも新しいルーム（住所）になります。
+                </p>
+                <ul className="max-h-48 space-y-1 overflow-y-auto rounded border bg-muted/30 p-2 text-xs">
+                  {roomMismatchList.map(({ reservation, shiftRoom }) => (
+                    <li key={reservation.id}>
+                      {toExtTime(reservation.start_time)} {reservation.customer_name}
+                      （{castNameMap.get(reservation.cast_id) ?? "未設定"}）
+                      : {canonicalRoomName(reservation.room)} → <span className="font-bold">{shiftRoom}</span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="text-xs">ルームを変えたあとは、お客様に案内ページでもう一度確認してもらってください。</p>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={aligningRooms}>やめる</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-rose-600 text-white hover:bg-rose-700"
+              disabled={aligningRooms}
+              onClick={(event) => {
+                event.preventDefault();
+                alignAllRoomsToShifts();
+              }}
+            >
+              {aligningRooms ? "揃えています…" : `${roomMismatchList.length}件を揃える`}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={deleteConfirmOpen} onOpenChange={setDeleteConfirmOpen}>
         <AlertDialogContent>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { missingRoomFills, roomFromShifts } from "../src/lib/reservationRoom.ts";
+import { missingRoomFills, roomFromShifts, roomMismatches } from "../src/lib/reservationRoom.ts";
 
 const shifts = [
   { cast_id: "a", room: "艶月" },
@@ -34,6 +34,27 @@ test("ルームが空の予約だけ出勤のルームで埋める（入って�
     { id: "2", room: "艶月" },
     { id: "6", room: "華月" },
   ]);
+});
+
+test("シフトと違うルームの予約だけ拾う（空・取り消し・シフト未定は除く）", () => {
+  const mismatches = roomMismatches([
+    { id: "1", cast_id: "a", room: "華月", status: "confirmed" },
+    { id: "2", cast_id: "a", room: "艶月", status: "confirmed" },
+    { id: "3", cast_id: "a", room: "ラスルーム", status: "confirmed" },
+    { id: "4", cast_id: "a", room: null, status: "confirmed" },
+    { id: "5", cast_id: "a", room: "華月", status: "cancelled" },
+    { id: "6", cast_id: "c", room: "華月", status: "confirmed" },
+    { id: "7", cast_id: "d", room: "華月", status: "confirmed" },
+    { id: "8", cast_id: "b", room: "艶月", status: "pending" },
+  ], shifts);
+  assert.deepEqual(
+    mismatches.map((item) => ({ id: item.reservation.id, shiftRoom: item.shiftRoom })),
+    [
+      { id: "1", shiftRoom: "艶月" },
+      { id: "3", shiftRoom: "艶月" },
+      { id: "8", shiftRoom: "華月" },
+    ],
+  );
 });
 
 test("予約詳細のルームの注意", async () => {
