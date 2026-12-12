@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { format, subDays } from "date-fns";
 import { ja } from "date-fns/locale";
 import {
@@ -43,7 +43,6 @@ import {
 } from "@/lib/courseLimit";
 
 type WebBookingStatus = "unhandled" | "in_progress" | "handled";
-type StatusFilter = WebBookingStatus | "all";
 type BookingOrigin = "web_form" | "cast_form";
 type BookingSource = BookingOrigin | "staff" | "estama" | "liff";
 const BOOKING_SOURCES: { value: BookingSource; label: string }[] = [
@@ -261,6 +260,136 @@ function OperationalStatusSelect({
   );
 }
 
+// 対応状況の3列ボード（左から 未対応 → 対応中 → 対応済み）の列定義。
+const BOARD_COLUMNS: { status: WebBookingStatus; hint: string }[] = [
+  { status: "unhandled", hint: "新着・未返信" },
+  { status: "in_progress", hint: "連絡中" },
+  { status: "handled", hint: "対応完了" },
+];
+
+interface BookingCardProps {
+  booking: WebBooking;
+  courseLimit?: CourseLimitAlert;
+  updating: boolean;
+  retrying: boolean;
+  onStatusChange: (booking: WebBooking, status: WebBookingStatus) => void;
+  onRetryNotification: (booking: WebBooking) => void;
+}
+
+function BookingCard({
+  booking,
+  courseLimit,
+  updating,
+  retrying,
+  onStatusChange,
+  onRetryNotification,
+}: BookingCardProps) {
+  return (
+    <Card className="overflow-hidden">
+      <CardContent className="space-y-4 p-4">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="truncate text-base font-bold">
+              {booking.customer_name} 様
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              受付 {formatReceivedAt(booking.created_at)}
+            </p>
+          </div>
+          <OperationalStatusSelect
+            booking={booking}
+            disabled={updating}
+            onChange={onStatusChange}
+          />
+        </div>
+
+        {booking.is_off_shift_request && (
+          <Badge variant="outline">リクエスト予約（出勤予定なし）</Badge>
+        )}
+        {courseLimit && (
+          <div className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              <span className="font-semibold">
+                新規のお客様のコース上限を超えています。
+              </span>
+              {courseLimitMessage(courseLimit)}
+              。お客様に連絡してコースを確かめてください
+            </span>
+          </div>
+        )}
+
+        <PhoneCallLink
+          phone={booking.customer_phone}
+          name={`${booking.customer_name} 様`}
+          className="flex items-center gap-2 rounded-lg border bg-primary/5 px-3 py-2.5 font-semibold text-primary"
+        >
+          <Phone className="h-4 w-4" />
+          {booking.customer_phone}
+        </PhoneCallLink>
+
+        <div className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-2.5 text-sm">
+          <span className="text-muted-foreground">予約日時</span>
+          <span className="font-medium">
+            {formatBookingDate(booking.reservation_date, booking.start_time)}
+            <br />
+            {toExtTime(booking.start_time)}（{booking.duration}
+            分）
+          </span>
+
+          <span className="text-muted-foreground">セラピスト</span>
+          <span>{castName(booking)}</span>
+
+          <span className="text-muted-foreground">コース</span>
+          <span>{booking.course_name}</span>
+
+          <span className="text-muted-foreground">料金</span>
+          <span className="font-semibold tabular-nums">
+            ¥{Number(booking.price || 0).toLocaleString("ja-JP")}
+          </span>
+
+          <span className="text-muted-foreground">予約状況</span>
+          <span>
+            <ReservationStatusBadge status={booking.status} />
+          </span>
+
+          <span className="text-muted-foreground">受付元</span>
+          <span>
+            {ORIGIN_LABELS[booking.booking_origin] ?? booking.booking_origin}
+          </span>
+
+          <span className="text-muted-foreground">通知</span>
+          <span className="flex flex-wrap items-center gap-2">
+            <Badge
+              variant="outline"
+              className={notificationLabel(booking).className}
+            >
+              {notificationLabel(booking).label}
+            </Badge>
+            {booking.line_notification_status !== "sent" &&
+            booking.email_notification_status !== "sent" ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={retrying}
+                onClick={() => onRetryNotification(booking)}
+              >
+                {retrying ? (
+                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="mr-1 h-3.5 w-3.5" />
+                )}
+                再送
+              </Button>
+            ) : null}
+          </span>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 // 予約一覧（スケジュールダッシュボードの「予約一覧」タブ）。以前の「WEB予約受付」をそのまま引き継ぎ、
 // WEBフォーム／セラピストフォーム／スタッフ受付／えすたま仮予約／LINE内仮受付の5つに分けて見る。
 export default function WebBookings({ embedded = false }: { embedded?: boolean } = {}) {
@@ -269,7 +398,6 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
   const [courseLimits, setCourseLimits] = useState<
     Map<string, CourseLimitAlert>
   >(new Map());
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("unhandled");
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedSource = searchParams.get("source");
   const bookingSource: BookingSource = isBookingSource(requestedSource) ? requestedSource : "web_form";
@@ -278,6 +406,10 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
     params.set("source", next);
     setSearchParams(params, { replace: true });
   };
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const columnRefs = useRef<Partial<Record<WebBookingStatus, HTMLElement | null>>>(
+    {},
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
@@ -368,28 +500,13 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
     [bookingSource, bookings],
   );
 
-  const counts = useMemo(() => {
-    const next = {
-      all: sourceBookings.length,
-      unhandled: 0,
-      in_progress: 0,
-      handled: 0,
-    };
-    sourceBookings.forEach((booking) => {
-      next[operationalStatus(booking)] += 1;
-    });
-    return next;
-  }, [sourceBookings]);
-
-  const filteredBookings = useMemo(() => {
+  const searchedBookings = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLocaleLowerCase("ja");
     const phoneQuery = searchQuery.replace(/\D/g, "");
 
-    return sourceBookings.filter((booking) => {
-      if (statusFilter !== "all" && operationalStatus(booking) !== statusFilter)
-        return false;
-      if (!normalizedQuery) return true;
+    if (!normalizedQuery) return sourceBookings;
 
+    return sourceBookings.filter((booking) => {
       const matchesName = booking.customer_name
         .toLocaleLowerCase("ja")
         .includes(normalizedQuery);
@@ -398,7 +515,32 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
         booking.customer_phone.replace(/\D/g, "").includes(phoneQuery);
       return matchesName || matchesPhone;
     });
-  }, [searchQuery, sourceBookings, statusFilter]);
+  }, [searchQuery, sourceBookings]);
+
+  // 左から 未対応 → 対応中 → 対応済み の3列に振り分ける。
+  const boardBookings = useMemo(() => {
+    const grouped: Record<WebBookingStatus, WebBooking[]> = {
+      unhandled: [],
+      in_progress: [],
+      handled: [],
+    };
+    searchedBookings.forEach((booking) => {
+      grouped[operationalStatus(booking)].push(booking);
+    });
+    return grouped;
+  }, [searchedBookings]);
+
+  const jumpToColumn = (status: WebBookingStatus) => {
+    const scroller = boardRef.current;
+    const target = columnRefs.current[status];
+    if (!scroller || !target) return;
+    const left =
+      target.getBoundingClientRect().left -
+      scroller.getBoundingClientRect().left +
+      scroller.scrollLeft -
+      16;
+    scroller.scrollTo({ left: Math.max(left, 0), behavior: "smooth" });
+  };
 
   const handleOperationalStatusChange = async (
     booking: WebBooking,
@@ -451,13 +593,6 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
     }
   };
 
-  const tabs: { value: StatusFilter; label: string; count: number }[] = [
-    { value: "unhandled", label: "未対応", count: counts.unhandled },
-    { value: "in_progress", label: "対応中", count: counts.in_progress },
-    { value: "handled", label: "対応済み", count: counts.handled },
-    { value: "all", label: "すべて", count: counts.all },
-  ];
-
   const handleRetryNotification = async (booking: WebBooking) => {
     if (retryingNotificationIds.includes(booking.id)) return;
     setRetryingNotificationIds((current) => [...current, booking.id]);
@@ -509,6 +644,7 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
               WEBフォーム・セラピストフォーム・スタッフ受付・えすたま／公式LINEのテキスト受付・LINE内予約（仮受付）を分けて管理します。
+              上のタブで受付元を切り替え、WEB予約は左から「未対応・対応中・対応済み」の3列に並びます。
             </p>
           </div>
           {bookingSource === "web_form" || bookingSource === "cast_form" ? (
@@ -573,30 +709,8 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
           <StaffReservations storeId={storeId} active={bookingSource === "staff"} />
         ) : (
           <>
-            <Card className="mb-5">
-              <CardContent className="space-y-4 p-4 sm:p-5">
-                <Tabs
-                  value={statusFilter}
-                  onValueChange={(value) =>
-                    setStatusFilter(value as StatusFilter)
-                  }
-                >
-                  <TabsList className="grid h-auto w-full grid-cols-4 gap-1 p-1">
-                    {tabs.map((tab) => (
-                      <TabsTrigger
-                        key={tab.value}
-                        value={tab.value}
-                        className="min-w-0 gap-1 px-1.5 py-2 text-xs sm:gap-2 sm:px-3 sm:text-sm"
-                      >
-                        <span>{tab.label}</span>
-                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] tabular-nums text-muted-foreground data-[state=active]:bg-primary/10 sm:text-xs">
-                          {tab.count}
-                        </span>
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </Tabs>
-
+            <Card className="mb-4">
+              <CardContent className="space-y-3 p-4 sm:p-5">
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -607,6 +721,28 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
                     aria-label="お客様名・電話番号で検索"
                     className="pl-9"
                   />
+                </div>
+
+                {/* スマホ幅は1列ずつ表示なので、タップで各列へジャンプできる件数ボタンを置く */}
+                <div className="flex gap-2 lg:hidden">
+                  {BOARD_COLUMNS.map((column) => (
+                    <button
+                      key={column.status}
+                      type="button"
+                      onClick={() => jumpToColumn(column.status)}
+                      className={cn(
+                        "flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-xs font-semibold",
+                        WEB_BOOKING_STATUSES[column.status].className,
+                      )}
+                    >
+                      <span className="truncate">
+                        {WEB_BOOKING_STATUSES[column.status].label}
+                      </span>
+                      <span className="rounded-full bg-white/80 px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-slate-700">
+                        {boardBookings[column.status].length}
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </CardContent>
             </Card>
@@ -652,148 +788,81 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
                   </div>
                 </CardContent>
               </Card>
-            ) : filteredBookings.length === 0 ? (
-              <Card>
-                <CardContent className="flex min-h-64 flex-col items-center justify-center px-6 text-center">
-                  <Inbox className="mb-3 h-10 w-10 text-muted-foreground/50" />
-                  <p className="font-medium">
-                    {searchQuery.trim()
-                      ? "検索条件に一致するWEB予約はありません"
-                      : statusFilter === "unhandled"
-                        ? "未対応のWEB予約はありません"
-                        : "該当するWEB予約はありません"}
-                  </p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    新しいフォーム予約はここに自動で追加されます。
-                  </p>
-                </CardContent>
-              </Card>
             ) : (
-              <>
-                <div className="space-y-3">
-                  {filteredBookings.map((booking) => (
-                    <Card key={booking.id} className="overflow-hidden">
-                      <CardContent className="space-y-4 p-4">
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="truncate text-base font-bold">
-                              {booking.customer_name} 様
-                            </p>
-                            <p className="mt-0.5 text-xs text-muted-foreground">
-                              受付 {formatReceivedAt(booking.created_at)}
-                            </p>
-                          </div>
-                          <OperationalStatusSelect
-                            booking={booking}
-                            disabled={updatingIds.includes(booking.id)}
-                            onChange={handleOperationalStatusChange}
-                          />
-                        </div>
-
-                        {booking.is_off_shift_request && <Badge variant="outline">リクエスト予約（出勤予定なし）</Badge>}
-                        {courseLimits.get(booking.id) && (
-                          <div className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-200">
-                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                            <span>
-                              <span className="font-semibold">
-                                新規のお客様のコース上限を超えています。
-                              </span>
-                              {courseLimitMessage(
-                                courseLimits.get(booking.id)!,
-                              )}
-                              。お客様に連絡してコースを確かめてください
+              <div
+                ref={boardRef}
+                className="scrollbar-hide flex snap-x snap-mandatory gap-3 overflow-x-auto pb-4 lg:grid lg:grid-cols-3 lg:items-start lg:gap-4 lg:overflow-visible"
+              >
+                {BOARD_COLUMNS.map((column) => {
+                  const items = boardBookings[column.status];
+                  const statusMeta = WEB_BOOKING_STATUSES[column.status];
+                  return (
+                    <section
+                      key={column.status}
+                      ref={(node) => {
+                        columnRefs.current[column.status] = node;
+                      }}
+                      aria-label={`${statusMeta.label}（${items.length}件）`}
+                      className="min-w-[82vw] shrink-0 snap-start sm:min-w-[340px] lg:min-w-0"
+                    >
+                      <div className="flex flex-col overflow-hidden rounded-xl border bg-muted/20">
+                        <header
+                          className={cn(
+                            "flex items-center justify-between gap-2 border-b px-3 py-2.5",
+                            statusMeta.className,
+                          )}
+                        >
+                          <div className="flex items-center gap-2">
+                            <h2 className="text-sm font-bold">
+                              {statusMeta.label}
+                            </h2>
+                            <span className="min-w-6 rounded-full bg-white/80 px-2 py-0.5 text-center text-xs font-bold tabular-nums text-slate-700">
+                              {items.length}
                             </span>
                           </div>
-                        )}
-
-                        <PhoneCallLink
-                          phone={booking.customer_phone}
-                          name={`${booking.customer_name} 様`}
-                          className="flex items-center gap-2 rounded-lg border bg-primary/5 px-3 py-2.5 font-semibold text-primary"
-                        >
-                          <Phone className="h-4 w-4" />
-                          {booking.customer_phone}
-                        </PhoneCallLink>
-
-                        <div className="grid grid-cols-[88px_1fr] gap-x-3 gap-y-2.5 text-sm">
-                          <span className="text-muted-foreground">
-                            予約日時
+                          <span className="text-[11px] font-medium opacity-80">
+                            {column.hint}
                           </span>
-                          <span className="font-medium">
-                            {formatBookingDate(
-                              booking.reservation_date,
-                              booking.start_time,
-                            )}
-                            <br />
-                            {toExtTime(booking.start_time)}（{booking.duration}
-                            分）
-                          </span>
+                        </header>
 
-                          <span className="text-muted-foreground">
-                            セラピスト
-                          </span>
-                          <span>{castName(booking)}</span>
-
-                          <span className="text-muted-foreground">コース</span>
-                          <span>{booking.course_name}</span>
-
-                          <span className="text-muted-foreground">料金</span>
-                          <span className="font-semibold tabular-nums">
-                            ¥
-                            {Number(booking.price || 0).toLocaleString("ja-JP")}
-                          </span>
-
-                          <span className="text-muted-foreground">
-                            予約状況
-                          </span>
-                          <span>
-                            <ReservationStatusBadge status={booking.status} />
-                          </span>
-
-                          <span className="text-muted-foreground">受付元</span>
-                          <span>
-                            {ORIGIN_LABELS[booking.booking_origin] ??
-                              booking.booking_origin}
-                          </span>
-
-                          <span className="text-muted-foreground">通知</span>
-                          <span className="flex flex-wrap items-center gap-2">
-                            <Badge
-                              variant="outline"
-                              className={notificationLabel(booking).className}
-                            >
-                              {notificationLabel(booking).label}
-                            </Badge>
-                            {booking.line_notification_status !== "sent" &&
-                            booking.email_notification_status !== "sent" ? (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={retryingNotificationIds.includes(
+                        <div className="space-y-3 p-2 sm:p-2.5 lg:max-h-[70vh] lg:overflow-y-auto">
+                          {items.length === 0 ? (
+                            <div className="flex min-h-28 flex-col items-center justify-center gap-1 rounded-lg border border-dashed bg-background/60 px-3 py-6 text-center">
+                              <Inbox className="h-6 w-6 text-muted-foreground/40" />
+                              <p className="text-xs text-muted-foreground">
+                                {searchQuery.trim()
+                                  ? "検索条件に一致する予約はありません"
+                                  : `${statusMeta.label}の予約はありません`}
+                              </p>
+                            </div>
+                          ) : (
+                            items.map((booking) => (
+                              <BookingCard
+                                key={booking.id}
+                                booking={booking}
+                                courseLimit={courseLimits.get(booking.id)}
+                                updating={updatingIds.includes(booking.id)}
+                                retrying={retryingNotificationIds.includes(
                                   booking.id,
                                 )}
-                                onClick={() =>
-                                  void handleRetryNotification(booking)
+                                onStatusChange={(target, next) =>
+                                  void handleOperationalStatusChange(
+                                    target,
+                                    next,
+                                  )
                                 }
-                              >
-                                {retryingNotificationIds.includes(
-                                  booking.id,
-                                ) ? (
-                                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <RefreshCw className="mr-1 h-3.5 w-3.5" />
-                                )}
-                                再送
-                              </Button>
-                            ) : null}
-                          </span>
+                                onRetryNotification={(target) =>
+                                  void handleRetryNotification(target)
+                                }
+                              />
+                            ))
+                          )}
                         </div>
-                      </CardContent>
-                    </Card>
-                  ))}
-                </div>
-              </>
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
             )}
           </>
         )}
@@ -801,9 +870,20 @@ export default function WebBookings({ embedded = false }: { embedded?: boolean }
     );
   })();
 
+  const isBoardSource =
+    bookingSource === "web_form" || bookingSource === "cast_form";
+
   return (
     <AdminPageShell embedded={embedded} mainClassName="">
-      <div className={cn("mx-auto max-w-5xl", embedded ? "" : "px-4 pb-8 pt-2 sm:px-6 md:pt-4")}>{pageContent}</div>
+      <div
+        className={cn(
+          "mx-auto",
+          isBoardSource ? "max-w-7xl" : "max-w-5xl",
+          embedded ? "" : "px-4 pb-8 pt-2 sm:px-6 md:pt-4",
+        )}
+      >
+        {pageContent}
+      </div>
     </AdminPageShell>
   );
 }
