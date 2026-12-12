@@ -193,7 +193,7 @@ export function useReservationInbox({
 
       setItems([
         ...webRows.map(webInboxItem),
-        ...staffRows.map((row) => staffInboxItem(row, now)),
+        ...staffRows.map(staffInboxItem),
         ...estamaRows.map((row) => estamaInboxItem(row)),
         ...liffRows.map(liffInboxItem),
       ]);
