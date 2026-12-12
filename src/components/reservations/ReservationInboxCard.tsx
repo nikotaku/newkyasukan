@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   Loader2,
+  Pencil,
   Phone,
   RefreshCw,
   RotateCcw,
@@ -99,6 +100,8 @@ export interface ReservationInboxActions {
   dismissEstama: (row: EstamaRequestRow) => void;
   restoreEstama: (row: EstamaRequestRow) => void;
   reviewLiff: (row: LiffPendingRow, action: "confirm" | "release") => void;
+  /** 予約（reservations）をその場で編集するシートを開く */
+  editReservation: (reservationId: string) => void;
   openSchedule: (dateKey: string) => void;
 }
 
@@ -515,6 +518,33 @@ export function ReservationInboxCard({
           ) : null}
         </div>
 
+        {item.kind === "web" ? (
+          <div className="grid grid-cols-2 gap-2 border-t pt-3">
+            <Button
+              type="button"
+              size="sm"
+              className="px-2 text-xs sm:text-sm"
+              onClick={() => actions.editReservation(item.row.id)}
+            >
+              <Pencil className="mr-1.5 h-4 w-4 shrink-0" />
+              編集する
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="px-2 text-xs sm:text-sm"
+              onClick={() => {
+                const dateKey = scheduleDateOf(item);
+                if (dateKey) actions.openSchedule(dateKey);
+              }}
+            >
+              <CalendarDays className="mr-1.5 h-4 w-4 shrink-0" />
+              予約表で開く
+            </Button>
+          </div>
+        ) : null}
+
         {item.kind === "staff" ? (
           <div className="space-y-2 border-t pt-3">
             {/* 予約表の状態を変える操作。表示は未対応・対応中・対応済みの3つだけにし、
@@ -584,19 +614,30 @@ export function ReservationInboxCard({
                 </Button>
               </div>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="w-full"
-              onClick={() => {
-                const dateKey = scheduleDateOf(item);
-                if (dateKey) actions.openSchedule(dateKey);
-              }}
-            >
-              <CalendarDays className="mr-1.5 h-4 w-4" />
-              予約表で開く（変更・詳細）
-            </Button>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                size="sm"
+                className="px-2 text-xs sm:text-sm"
+                onClick={() => actions.editReservation(item.row.id)}
+              >
+                <Pencil className="mr-1.5 h-4 w-4 shrink-0" />
+                編集する
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="px-2 text-xs sm:text-sm"
+                onClick={() => {
+                  const dateKey = scheduleDateOf(item);
+                  if (dateKey) actions.openSchedule(dateKey);
+                }}
+              >
+                <CalendarDays className="mr-1.5 h-4 w-4 shrink-0" />
+                予約表で開く
+              </Button>
+            </div>
           </div>
         ) : null}
 
@@ -644,40 +685,79 @@ export function ReservationInboxCard({
                   <RotateCcw size={13} className="mr-1" />
                   未対応に戻す
                 </Button>
+                {item.row.reservation_id ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    onClick={() =>
+                      actions.editReservation(item.row.reservation_id as string)
+                    }
+                  >
+                    <Pencil size={13} className="mr-1" />
+                    登録した予約を編集
+                  </Button>
+                ) : null}
               </>
             )}
           </div>
         ) : null}
 
         {item.kind === "liff" ? (
-          <div className="flex flex-wrap gap-2 border-t pt-3">
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy}
-              onClick={() => actions.reviewLiff(item.row, "confirm")}
-            >
-              {busy ? (
-                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-              ) : (
-                <Check className="mr-1 h-4 w-4" />
-              )}
-              確定
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={() => actions.reviewLiff(item.row, "release")}
-            >
-              {busy ? (
-                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-              ) : (
-                <X className="mr-1 h-4 w-4" />
-              )}
-              解除
-            </Button>
+          <div className="space-y-2 border-t pt-3">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy}
+                onClick={() => actions.reviewLiff(item.row, "confirm")}
+              >
+                {busy ? (
+                  <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                ) : (
+                  <Check className="mr-1 h-4 w-4" />
+                )}
+                確定
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => actions.reviewLiff(item.row, "release")}
+              >
+                {busy ? (
+                  <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                ) : (
+                  <X className="mr-1 h-4 w-4" />
+                )}
+                解除
+              </Button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Button
+                type="button"
+                size="sm"
+                className="px-2 text-xs sm:text-sm"
+                onClick={() => actions.editReservation(item.row.id)}
+              >
+                <Pencil className="mr-1.5 h-4 w-4 shrink-0" />
+                編集する
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="px-2 text-xs sm:text-sm"
+                onClick={() => {
+                  const dateKey = scheduleDateOf(item);
+                  if (dateKey) actions.openSchedule(dateKey);
+                }}
+              >
+                <CalendarDays className="mr-1.5 h-4 w-4 shrink-0" />
+                予約表で開く
+              </Button>
+            </div>
           </div>
         ) : null}
       </CardContent>

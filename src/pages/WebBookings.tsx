@@ -14,6 +14,7 @@ import {
   ReservationInboxCard,
   type ReservationInboxActions,
 } from "@/components/reservations/ReservationInboxCard";
+import { ReservationEditSheet } from "@/components/reservations/ReservationEditSheet";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -97,6 +98,10 @@ export default function WebBookings({
   const [searchQuery, setSearchQuery] = useState("");
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [retryingKeys, setRetryingKeys] = useState<string[]>([]);
+  // カードからその場で開く編集シート（reservations.id）
+  const [editingReservationId, setEditingReservationId] = useState<
+    string | null
+  >(null);
   const [now, setNow] = useState(() => new Date());
 
   const { user, loading: authLoading, isAdmin } = useAuth();
@@ -354,6 +359,7 @@ export default function WebBookings({
       dismissEstama: (row) => void handleEstamaDismiss(row),
       restoreEstama: (row) => void handleEstamaRestore(row),
       reviewLiff: (row, action) => void handleLiffReview(row, action),
+      editReservation: (reservationId) => setEditingReservationId(reservationId),
       openSchedule: (dateKey) => navigate(`/admin-schedule?date=${dateKey}`),
     }),
     [
@@ -654,6 +660,16 @@ export default function WebBookings({
             のため止めています。
           </p>
         )}
+
+        {/* カードの「編集する」から開く、その場の編集シート。保存後は一覧を取り直す */}
+        <ReservationEditSheet
+          reservationId={editingReservationId}
+          open={editingReservationId !== null}
+          onOpenChange={(open) => {
+            if (!open) setEditingReservationId(null);
+          }}
+          onSaved={() => inbox.refresh({ background: true })}
+        />
 
         <div className="mt-4 flex items-start gap-2 text-[11px] text-muted-foreground">
           <Badge variant="outline" className="shrink-0 whitespace-nowrap">
