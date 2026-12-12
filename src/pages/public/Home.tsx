@@ -104,8 +104,6 @@ const Home = () => {
         .select("id, name, age, height, cup_size, photo, profile, join_date, x_account, status")
         .eq("store_id", storeId)
         .eq("is_active", true)
-        // エステ魂の在庫表示用のダミーキャストはHPには出さない
-        .eq("is_estama_dummy", false)
         .order("join_date", { ascending: false }),
       supabase
         .from("shifts")

@@ -337,7 +337,6 @@ export default function EnkaHome() {
       .eq("store_id", storeId)
       .eq("is_active", true)
       .eq("is_visible", true)
-      .eq("is_estama_dummy", false)
       .gte("join_date", format(monthAgo, "yyyy-MM-dd"))
       .order("join_date", { ascending: false })
       .limit(8)
@@ -372,11 +371,10 @@ export default function EnkaHome() {
       // 写メ日記：在籍中（is_active）かつ公開（is_visible）のセラピストの投稿を新しい順に
       supabase
         .from("cast_diaries")
-        .select("id, title, posted_at, image_url, image_urls, casts!inner(id, name, photo, age, store_id, is_active, is_visible, is_estama_dummy)")
+        .select("id, title, posted_at, image_url, image_urls, casts!inner(id, name, photo, age, store_id, is_active, is_visible)")
         .eq("casts.store_id", storeId)
         .eq("casts.is_active", true)
         .eq("casts.is_visible", true)
-        .eq("casts.is_estama_dummy", false)
         .order("posted_at", { ascending: false, nullsFirst: false })
         .order("fetched_at", { ascending: false })
         .limit(6),
