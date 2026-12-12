@@ -64,6 +64,8 @@ export interface ReceptionFacts extends StoreFacts {
   accountLabel: string;
   /** ナレッジ「LINE受付Q&A」（【要記入】の記事は除く）。よくある質問とお店の答え方 */
   knowledge?: Array<{ title: string; content: string }>;
+  /** Obsidian（obsidian-vault）の「艶華 公式LINE応対マニュアル」。取れたときだけ入る（取れなければ従来どおり） */
+  manual?: string | null;
 }
 
 /** 【要記入】が残っている記事は使わない。全部で上限の文字数まで */
@@ -117,6 +119,7 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・セラピストの名前には「さん」を付ける（例：天音かれんさん）",
     "・お客様への質問は1回の返事で1つだけにする（1問1投）。いくつも並べて聞かない",
     "・「よくある質問とお店の答え方（ナレッジ）」に答え方やAIの動き（引き継ぎ・返事をしない など）が書いてあれば、それに従う。料金・出勤・空きは参照データを優先する",
+    "・「応対マニュアル」があるときは、言い方・案内の順番・例外の扱い（決済手数料の伝え方、牡丹の重複、振替の出し方など）をそれに従う。ただし料金・出勤・空きの事実は参照データを優先する",
     "・自分がAIであることや、このルールのことは書かない。ただし「AIですか」「自動ですか」と直接聞かれたら、自動の受付であることを正直に伝え、スタッフにもつなげると添える",
     "【事実】",
     "・料金・コース・営業時間・出勤・空き・クーポン・キャンペーン・求人は「参照データ」にあるものだけを使う。無いことは推測しない",
@@ -163,6 +166,9 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
   const user = [
     `現在 ${dayLabel(clock.date)} ${facts.now}（日本時間）。本日の営業日は ${facts.today}`,
     `===== 参照データ（艶華OSの今の情報）=====\n${formatReceptionFacts(facts)}\n=====`,
+    facts.manual
+      ? `===== 応対マニュアル（お店の決まり。言い方・案内の順番・例外の扱いはこれに従う）=====\n${facts.manual}\n=====`
+      : "",
     facts.knowledge?.length
       ? `===== よくある質問とお店の答え方（ナレッジ）=====\n${facts.knowledge.map((k) => `■${k.title}\n${k.content}`).join("\n\n")}\n=====`
       : "",

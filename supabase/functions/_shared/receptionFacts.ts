@@ -3,11 +3,12 @@
 // deno-lint-ignore-file no-explicit-any
 import { tokyoClock } from "./lineCustomerReply.ts";
 import { type ReceptionFacts, usableKnowledge } from "./lineAiReception.ts";
+import { loadStoreManual } from "./storeManual.ts";
 
 export async function loadReceptionFacts(sb: any, storeId: string, instructions: string | null, accountLabel: string): Promise<ReceptionFacts> {
   const clock = tokyoClock();
   const [{ data: info }, { data: store }, { data: courses }, { data: options }, { data: nominations }, { data: shifts },
-    { data: availability }, { data: discounts }, { data: campaigns }, { data: pr }, { data: knowledge }] = await Promise.all([
+    { data: availability }, { data: discounts }, { data: campaigns }, { data: pr }, { data: knowledge }, manual] = await Promise.all([
     sb.from("store_info").select("name,hours,holiday,address,phone").eq("store_id", storeId).maybeSingle(),
     sb.from("stores").select("name,settings").eq("id", storeId).maybeSingle(),
     sb.rpc("get_public_back_rates", { p_store_id: storeId }),
@@ -23,6 +24,9 @@ export async function loadReceptionFacts(sb: any, storeId: string, instructions:
     sb.from("pr_desk_settings").select("job_text").eq("store_id", storeId).maybeSingle(),
     // ナレッジ「LINE受付Q&A」（管理画面のナレッジで直せる）。【要記入】の記事は usableKnowledge が除く
     sb.from("knowledge_articles").select("title,content").eq("store_id", storeId).eq("category", "LINE受付Q&A").order("created_at"),
+    // 正式な応対ルールはObsidian（obsidian-vault）の「艶華 公式LINE応対マニュアル」。
+    // 取得できない（Secrets未設定・通信失敗）ときは null で、従来どおりナレッジだけで返す。
+    loadStoreManual(),
   ]);
   const settings = (store?.settings ?? {}) as { public_url?: string };
   type ShiftRow = { shift_date: string; start_time: string | null; end_time: string | null; status: string | null; approval_status: string | null; casts: { name: string; is_active: boolean; is_visible: boolean } | null };
@@ -54,5 +58,6 @@ export async function loadReceptionFacts(sb: any, storeId: string, instructions:
     recruit: (pr?.job_text as string | null | undefined)?.trim() || null,
     accountLabel,
     knowledge: usableKnowledge((knowledge ?? []) as Array<{ title: string | null; content: string | null }>),
+    manual,
   };
 }
