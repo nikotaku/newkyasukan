@@ -35,8 +35,6 @@ import {
   BALL_OWNER_META,
   HANDLING_STATUSES,
   HANDLING_STATUS_META,
-  RESERVATION_STATUS_BADGES,
-  RESERVATION_STATUS_LABELS,
   SOURCE_META,
   castNameOf,
   courseNameOf,
@@ -85,8 +83,6 @@ const CHECK_TONES = {
   warn: "bg-amber-100 text-amber-800",
   danger: "bg-red-100 text-red-800",
 } as const;
-
-const STAFF_CHOOSABLE = ["confirmed", "completed", "cancelled"] as const;
 
 const ESTAMA_SOURCE_LABELS: Record<string, string> = {
   estama: "エステ魂",
@@ -190,21 +186,6 @@ function DetailRow({
   );
 }
 
-function LifecycleBadge({ status }: { status: string }) {
-  return (
-    <Badge
-      variant="outline"
-      className={cn(
-        "whitespace-nowrap font-medium",
-        RESERVATION_STATUS_BADGES[status] ??
-          "border-slate-200 bg-slate-50 text-slate-700",
-      )}
-    >
-      {RESERVATION_STATUS_LABELS[status] ?? status}
-    </Badge>
-  );
-}
-
 export function ReservationInboxCard({
   item,
   now,
@@ -299,36 +280,6 @@ export function ReservationInboxCard({
               label={`${customerNameOf(item)}様の対応状況`}
               onChange={(status) => actions.changeWebStatus(item.row, status)}
             />
-          ) : item.kind === "staff" ? (
-            <Select
-              value={item.row.status}
-              disabled={busy}
-              onValueChange={(value) =>
-                actions.changeStaffStatus(item.row, value)
-              }
-            >
-              <SelectTrigger
-                aria-label={`${customerNameOf(item)}様の予約の状態`}
-                className={cn(
-                  "h-9 w-auto min-w-[104px] shrink-0 border text-xs font-semibold shadow-none sm:text-sm",
-                  RESERVATION_STATUS_BADGES[item.row.status],
-                )}
-              >
-                {busy ? (
-                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-                ) : null}
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {[...new Set([item.row.status, ...STAFF_CHOOSABLE])].map(
-                  (value) => (
-                    <SelectItem key={value} value={value}>
-                      {RESERVATION_STATUS_LABELS[value] ?? value}
-                    </SelectItem>
-                  ),
-                )}
-              </SelectContent>
-            </Select>
           ) : item.kind === "estama" ? (
             <Select
               value={item.status}
@@ -495,12 +446,6 @@ export function ReservationInboxCard({
             </span>
           </DetailRow>
 
-          {item.kind === "web" || item.kind === "staff" ? (
-            <DetailRow label="予約状況">
-              <LifecycleBadge status={item.row.status} />
-            </DetailRow>
-          ) : null}
-
           {item.kind === "estama" && item.row.nomination_label ? (
             <DetailRow label="指名">
               <span>{item.row.nomination_label}</span>
@@ -570,27 +515,89 @@ export function ReservationInboxCard({
           ) : null}
         </div>
 
-        {item.kind === "staff" && item.status === "unhandled" &&
-        item.row.status === "confirmed" ? (
-          <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-            時間が過ぎていますが「確定」のままです。施術が終わっていれば「完了」にしてください。
-          </p>
-        ) : null}
-
         {item.kind === "staff" ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="w-full"
-            onClick={() => {
-              const dateKey = scheduleDateOf(item);
-              if (dateKey) actions.openSchedule(dateKey);
-            }}
-          >
-            <CalendarDays className="mr-1.5 h-4 w-4" />
-            予約表で開く（変更・詳細）
-          </Button>
+          <div className="space-y-2 border-t pt-3">
+            {/* 予約表の状態を変える操作。表示は未対応・対応中・対応済みの3つだけにし、
+                「確定」などの状態名はバッジ・ドロップダウンに置かず、操作の文言としてだけ使う。 */}
+            {item.row.status === "cancelled" ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8"
+                disabled={busy}
+                onClick={() => actions.changeStaffStatus(item.row, "confirmed")}
+              >
+                {busy ? (
+                  <Loader2 size={13} className="mr-1 animate-spin" />
+                ) : (
+                  <RotateCcw size={13} className="mr-1" />
+                )}
+                キャンセルを取り消す
+              </Button>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {item.status === "unhandled" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => actions.changeStaffStatus(item.row, "confirmed")}
+                  >
+                    {busy ? (
+                      <Loader2 size={14} className="mr-1 animate-spin" />
+                    ) : (
+                      <Check size={14} className="mr-1" />
+                    )}
+                    予約を確定する
+                  </Button>
+                ) : null}
+                {item.row.status === "confirmed" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => actions.changeStaffStatus(item.row, "completed")}
+                  >
+                    {busy ? (
+                      <Loader2 size={14} className="mr-1 animate-spin" />
+                    ) : (
+                      <CheckCircle2 size={14} className="mr-1" />
+                    )}
+                    完了にする
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => actions.changeStaffStatus(item.row, "cancelled")}
+                >
+                  {busy ? (
+                    <Loader2 size={14} className="mr-1 animate-spin" />
+                  ) : (
+                    <XCircle size={14} className="mr-1" />
+                  )}
+                  キャンセル
+                </Button>
+              </div>
+            )}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full"
+              onClick={() => {
+                const dateKey = scheduleDateOf(item);
+                if (dateKey) actions.openSchedule(dateKey);
+              }}
+            >
+              <CalendarDays className="mr-1.5 h-4 w-4" />
+              予約表で開く（変更・詳細）
+            </Button>
+          </div>
         ) : null}
 
         {item.kind === "estama" ? (

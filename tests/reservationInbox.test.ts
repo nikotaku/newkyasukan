@@ -33,6 +33,8 @@ import {
 // ・来店が近い・過ぎたものを拾う
 // ・未対応・対応中は来店が近い順に並べる
 // を固定する。
+// 2026-12-12 夕方の改修で、スタッフ受付は「予約表に確定登録済みなら（来店時刻に関係なく）対応済み」に
+// そろえ、スタッフ受付の確定予約が未対応・対応中に並ばないことを固定する。
 
 const NOW = new Date("2026-12-12T15:00:00");
 
@@ -145,19 +147,21 @@ test("対応状況：WEBフォームは web_booking_status（未設定は未対�
   assert.equal(webHandlingStatus({ web_booking_status: "handled" }), "handled");
 });
 
-test("対応状況：スタッフ受付は予約の状態と終了時刻から決める", () => {
-  // これからの確定 → 対応中、終わった確定 → 未対応（完了処理が要る）
-  assert.equal(staffHandlingStatus(staffRow({ start_time: "18:00:00" }), NOW), "in_progress");
-  assert.equal(staffHandlingStatus(staffRow({ start_time: "13:00:00" }), NOW), "unhandled");
-  // 開始前で終了時刻前なら対応中（14:30開始・60分 → 15:30終了）
+test("対応状況：スタッフ受付は確定・完了・キャンセルなら対応済み（来店時刻では変えない）", () => {
+  // 確定は来店前でも、開始時刻を過ぎても、終了時刻を過ぎても対応済み
+  assert.equal(staffHandlingStatus(staffRow({ start_time: "18:00:00" })), "handled");
+  assert.equal(staffHandlingStatus(staffRow({ status: "confirmed" })), "handled");
+  assert.equal(staffHandlingStatus(staffRow({ start_time: "13:00:00" })), "handled");
   assert.equal(
-    staffHandlingStatus(staffRow({ start_time: "14:30:00" }), NOW),
-    "in_progress",
+    staffInboxItem(staffRow({ start_time: "14:45:00", duration: 60 })).status,
+    "handled",
   );
-  assert.equal(staffHandlingStatus(staffRow({ status: "completed" }), NOW), "handled");
-  assert.equal(staffHandlingStatus(staffRow({ status: "cancelled" }), NOW), "handled");
-  assert.equal(staffHandlingStatus(staffRow({ status: "hold" }), NOW), "unhandled");
-  assert.equal(staffHandlingStatus(staffRow({ status: "sms_waiting" }), NOW), "unhandled");
+  assert.equal(staffHandlingStatus(staffRow({ status: "completed" })), "handled");
+  assert.equal(staffHandlingStatus(staffRow({ status: "cancelled" })), "handled");
+  // まだ確定していないものだけが未対応（人が確かめて確定する必要がある）
+  assert.equal(staffHandlingStatus(staffRow({ status: "pending" })), "unhandled");
+  assert.equal(staffHandlingStatus(staffRow({ status: "hold" })), "unhandled");
+  assert.equal(staffHandlingStatus(staffRow({ status: "sms_waiting" })), "unhandled");
 });
 
 test("対応状況：えすたまは登録・対応不要で対応済み、LINE内は未対応", () => {
@@ -179,10 +183,14 @@ test("誰の番か：お店の対応待ち・お客様の返信待ち・ご来�
   assert.equal(waitingOn(webInboxItem(webRow({ web_booking_status: "in_progress" })))?.owner, "customer");
   // 対応済みは誰の番でもない
   assert.equal(waitingOn(webInboxItem(webRow({ web_booking_status: "handled" }))), null);
-  // スタッフ受付：SMS返信待ち → お客様、これからの確定 → ご来店待ち、時間超過 → お店
-  assert.equal(waitingOn(staffInboxItem(staffRow({ status: "sms_waiting" }), NOW))?.owner, "customer");
-  assert.equal(waitingOn(staffInboxItem(staffRow({ start_time: "18:00:00" }), NOW))?.owner, "visit");
-  assert.equal(waitingOn(staffInboxItem(staffRow({ start_time: "13:00:00" }), NOW))?.owner, "shop");
+  // スタッフ受付：確定・完了・キャンセルは誰の番でもない（対応済み）
+  assert.equal(waitingOn(staffInboxItem(staffRow({ start_time: "18:00:00" }))), null);
+  assert.equal(waitingOn(staffInboxItem(staffRow({ start_time: "13:00:00" }))), null);
+  assert.equal(waitingOn(staffInboxItem(staffRow({ status: "completed" }))), null);
+  // まだ確定していないもの：SMS返信待ち → お客様、保留・確認待ち → お店
+  assert.equal(waitingOn(staffInboxItem(staffRow({ status: "sms_waiting" })))?.owner, "customer");
+  assert.equal(waitingOn(staffInboxItem(staffRow({ status: "hold" })))?.owner, "shop");
+  assert.equal(waitingOn(staffInboxItem(staffRow({ status: "pending" })))?.note, "予約の確定待ち");
   // えすたま・LINE内は予約表への登録／確定・解除がお店の作業
   assert.equal(waitingOn(estamaInboxItem(estamaRow()))?.owner, "shop");
   assert.equal(waitingOn(liffInboxItem(liffRow()))?.owner, "shop");
@@ -199,7 +207,9 @@ test("直前アラート：1時間以内は「まもなく来店」、開始後�
   assert.equal(soonLabel(soonState(overdueItem, NOW)!), "開始時刻超過（10分経過）");
 
   // 施術中（開始は過ぎたが終了前）は「ご来店中」
-  const visitingItem = staffInboxItem(staffRow({ start_time: "14:45:00", duration: 60 }), NOW);
+  const visitingItem = webInboxItem(
+    webRow({ start_time: "14:45:00", duration: 60, web_booking_status: "in_progress" }),
+  );
   assert.deepEqual(soonState(visitingItem, NOW), { tone: "overdue", minutes: 15, visiting: true });
   assert.equal(soonLabel(soonState(visitingItem, NOW)!), "ご来店中（開始から15分）");
 
@@ -232,15 +242,15 @@ test("件数：対応状況と受付元で数える", () => {
   const items = [
     webInboxItem(webRow()),
     webInboxItem(webRow({ id: "w2", booking_origin: "cast_form", web_booking_status: "in_progress" })),
-    staffInboxItem(staffRow({ start_time: "13:00:00" }), NOW),
+    staffInboxItem(staffRow({ start_time: "13:00:00" })),
     estamaInboxItem(estamaRow({ status: "registered", response_status: "handled" })),
     liffInboxItem(liffRow()),
   ];
   assert.deepEqual(countInboxItems(items), {
     all: 5,
-    unhandled: 3,
+    unhandled: 2,
     in_progress: 1,
-    handled: 1,
+    handled: 2,
   });
   assert.deepEqual(countBySource(items), {
     web_form: 1,
@@ -252,7 +262,7 @@ test("件数：対応状況と受付元で数える", () => {
 });
 
 test("検索：お客様名・電話番号・セラピスト名で当たる", () => {
-  const item = staffInboxItem(staffRow(), NOW);
+  const item = staffInboxItem(staffRow());
   assert.equal(matchesQuery(item, "佐藤"), true);
   assert.equal(matchesQuery(item, "さくら"), true);
   assert.equal(matchesQuery(item, "3333"), true);

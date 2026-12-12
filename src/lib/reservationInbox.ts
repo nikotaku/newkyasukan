@@ -305,28 +305,18 @@ export function webHandlingStatus(row: {
 
 /**
  * スタッフ受付：対応状況の列が無い（DBの制約で web_booking_status は空）ので予約の状態から決める。
- *   完了・キャンセル            → 対応済み
- *   確定で終了時刻を過ぎたもの  → 未対応（施術が終わったのに完了処理が済んでいない）
- *   確定でこれからのもの        → 対応中（来店待ち）
- *   保留・確認待ち・SMS返信待ち → 未対応
+ *   確定・完了・キャンセル      → 対応済み（予約表に確定登録済み＝人の対応は要らない）
+ *   保留・確認待ち・SMS返信待ち → 未対応（まだ人が確かめて確定する必要がある）
+ * 来店時刻の前後では変えない。開始時刻を過ぎた確定予約を「未対応」に戻すと、
+ * スタッフ受付の確定済み予約がいつまでも未対応・対応中に並んでしまうため。
  */
-export function staffHandlingStatus(
-  row: {
-    reservation_date: string;
-    start_time: string;
-    status: string;
-    duration: number;
-  },
-  now: Date,
-): HandlingStatus {
-  if (row.status === "completed" || row.status === "cancelled") {
+export function staffHandlingStatus(row: { status: string }): HandlingStatus {
+  if (
+    row.status === "confirmed" ||
+    row.status === "completed" ||
+    row.status === "cancelled"
+  ) {
     return "handled";
-  }
-  if (row.status === "confirmed") {
-    const start = visitDateTime(row.reservation_date, row.start_time);
-    if (!start) return "in_progress";
-    const end = addMinutes(start, row.duration || 0);
-    return end.getTime() <= now.getTime() ? "unhandled" : "in_progress";
   }
   return "unhandled";
 }
@@ -409,16 +399,13 @@ export function webInboxItem(row: WebFormReservationRow): InboxItem {
   };
 }
 
-export function staffInboxItem(
-  row: StaffReservationRow,
-  now: Date,
-): InboxItem {
+export function staffInboxItem(row: StaffReservationRow): InboxItem {
   const visitAt = visitDateTime(row.reservation_date, row.start_time);
   return {
     ...base(
       "staff",
       row.id,
-      staffHandlingStatus(row, now),
+      staffHandlingStatus(row),
       visitAt,
       row.duration,
       row.created_at,
@@ -581,6 +568,7 @@ export function waitingOn(item: InboxItem): WaitingOn | null {
       };
     }
     case "staff": {
+      // 確定・完了・キャンセルは対応済みなので、ここに来るのは保留・確認待ち・SMS返信待ちだけ。
       if (item.row.status === "sms_waiting") {
         return {
           owner: "customer",
@@ -588,21 +576,11 @@ export function waitingOn(item: InboxItem): WaitingOn | null {
           note: "SMSでの確認返信待ち",
         };
       }
-      if (item.row.status === "hold" || item.row.status === "pending") {
-        return {
-          owner: "shop",
-          label: BALL_OWNER_META.shop.label,
-          note: "予約の確定待ち",
-        };
-      }
-      if (item.status === "unhandled") {
-        return {
-          owner: "shop",
-          label: BALL_OWNER_META.shop.label,
-          note: "時間が過ぎた予約の完了処理",
-        };
-      }
-      return { owner: "visit", label: BALL_OWNER_META.visit.label };
+      return {
+        owner: "shop",
+        label: BALL_OWNER_META.shop.label,
+        note: "予約の確定待ち",
+      };
     }
     case "estama":
       return {
@@ -752,21 +730,3 @@ export function scheduleDateOf(item: InboxItem): string | null {
   if (!item.row.reservation_date || !item.row.start_time) return null;
   return businessDateKey(item.row.reservation_date, item.row.start_time);
 }
-
-/** 予約のライフサイクル状態（確定・完了など）のラベル */
-export const RESERVATION_STATUS_LABELS: Record<string, string> = {
-  confirmed: "確定",
-  hold: "保留",
-  completed: "完了",
-  cancelled: "キャンセル",
-  pending: "確認待ち",
-  sms_waiting: "SMS確認待ち",
-};
-export const RESERVATION_STATUS_BADGES: Record<string, string> = {
-  confirmed: "border-blue-200 bg-blue-50 text-blue-700",
-  hold: "border-amber-200 bg-amber-50 text-amber-700",
-  completed: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  cancelled: "border-rose-200 bg-rose-50 text-rose-700",
-  pending: "border-slate-200 bg-slate-50 text-slate-700",
-  sms_waiting: "border-violet-200 bg-violet-50 text-violet-700",
-};

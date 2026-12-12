@@ -186,6 +186,14 @@ export default function WebBookings({
         )
       )
         return;
+      // 保留・確認待ちを確定にすると、お客様へ確定SMSが飛ぶ場合がある（初回の確定時のみ）
+      if (
+        status === "confirmed" &&
+        !window.confirm(
+          `${row.customer_name}様の予約を確定します。お客様に確定SMSが送られる場合があります。続けますか？`,
+        )
+      )
+        return;
       const key = `staff:${row.id}`;
       setBusyKey(key);
       const { error } = await supabase
@@ -199,7 +207,11 @@ export default function WebBookings({
         return;
       }
       toast.success(
-        `「${status === "completed" ? "完了" : status === "cancelled" ? "キャンセル" : "確定"}」にしました`,
+        status === "completed"
+          ? "対応済みにしました（完了）"
+          : status === "cancelled"
+            ? "対応済みにしました（キャンセル）"
+            : "予約を確定して対応済みにしました",
       );
       inbox.refresh({ background: true });
     },
