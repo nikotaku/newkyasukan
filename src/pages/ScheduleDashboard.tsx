@@ -6,7 +6,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useAdminStore } from "@/hooks/useAdminStore";
 import { PhoneReceptionToggle } from "@/components/phone/PhoneReceptionToggle";
 import SchedulePage from "./Schedule";
-import WebBookings from "./WebBookings";
+import WebBookings, { type StatusFilter } from "./WebBookings";
 import EstamaSyncHistory from "./EstamaSyncHistory";
 import MonthlyShift from "./MonthlyShift";
 
@@ -17,12 +17,34 @@ import MonthlyShift from "./MonthlyShift";
 // 空き枠（slots）・概要（overview）のタブは2026-12-11に削除。?tab=slots・?tab=overview で来たときは
 // 下の TABS.some の判定に引っかからず「スケジュール」を開く（以前の /schedule/available-slots も同じ）。
 // タブの上に電話受付（IVRy 050-1721-2589）のON/OFFボタンを置く（どのタブでも同じ位置で押せる）。
+// 2026-12-12: 予約の対応状況（未対応・対応中・対応済み）を、カレンダー・予約一覧と同じタブ列に並べて
+// 1タップで開けるようにした（?tab=unhandled / in_progress / handled）。
+const STATUS_TABS: {
+  value: "unhandled" | "in_progress" | "handled";
+  label: string;
+}[] = [
+  { value: "unhandled", label: "未対応" },
+  { value: "in_progress", label: "対応中" },
+  { value: "handled", label: "対応済み" },
+];
+
 const TABS = [
   { value: "schedule", label: "スケジュール" },
   { value: "calendar", label: "カレンダー" },
   { value: "reservations", label: "予約一覧" },
+  ...STATUS_TABS,
   { value: "estama", label: "エスたま自動化履歴" },
 ];
+
+const isStatusTab = (
+  value: string | null,
+): value is "unhandled" | "in_progress" | "handled" =>
+  STATUS_TABS.some((item) => item.value === value);
+
+// 対応状況タブ ⇄ 予約一覧内の「すべて」タブの行き来。?tab= に出す値に変換する。
+function statusToTab(value: StatusFilter): string {
+  return value === "all" ? "reservations" : value;
+}
 
 export default function ScheduleDashboard() {
   const { user, loading: authLoading } = useAuth();
@@ -56,7 +78,30 @@ export default function ScheduleDashboard() {
             {tab === "schedule" && <SchedulePage embedded />}
           </TabsContent>
           <TabsContent value="calendar">{tab === "calendar" && <MonthlyShift embedded />}</TabsContent>
-          <TabsContent value="reservations">{tab === "reservations" && <WebBookings embedded />}</TabsContent>
+          <TabsContent value="reservations">
+            {tab === "reservations" && (
+              <WebBookings
+                embedded
+                statusFilter="all"
+                onStatusFilterChange={(next) =>
+                  setParams({ tab: statusToTab(next) }, { replace: true })
+                }
+              />
+            )}
+          </TabsContent>
+          {STATUS_TABS.map((item) => (
+            <TabsContent key={item.value} value={item.value}>
+              {tab === item.value && (
+                <WebBookings
+                  embedded
+                  statusFilter={item.value}
+                  onStatusFilterChange={(next) =>
+                    setParams({ tab: statusToTab(next) }, { replace: true })
+                  }
+                />
+              )}
+            </TabsContent>
+          ))}
           <TabsContent value="estama">{tab === "estama" && <EstamaSyncHistory embedded />}</TabsContent>
         </Tabs>
       </div>
