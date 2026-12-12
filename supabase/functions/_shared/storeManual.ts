@@ -53,10 +53,12 @@ export function clearManualCache() {
 function readEnv(name: string): string | undefined {
   try {
     const deno = (globalThis as { Deno?: { env?: { get(key: string): string | undefined } } }).Deno;
-    return deno?.env?.get(name);
+    if (deno?.env) return deno.env.get(name);
   } catch {
-    return undefined;
+    // --allow-env が無いときなどは無視して process.env を見る
   }
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return proc?.env?.[name];
 }
 
 /** 先頭の YAML frontmatter を落とす */
