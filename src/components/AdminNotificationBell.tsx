@@ -3,10 +3,11 @@
 //   予約の無い日の送信など承認できないものは「承認せずに消す」で取り下げる＝ daily_sales_records.status = cancelled）
 // ・セラピストの投稿完了報告（確認済みにするまで残る）
 // ・セラピストからのシフト時間の変更申請（月間シフトで承認・却下するまで残る）
+// ・セラピストから届いたプロフィール（スタッフ画面で反映・見送りするまで残る）
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Clock, Megaphone, Wallet, ShoppingCart } from "lucide-react";
+import { Bell, Clock, FileText, Megaphone, Wallet, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -15,9 +16,11 @@ import { useTherapistPromotionReports } from "@/hooks/useTherapistPromotion";
 import { useSupplyAlerts } from "@/hooks/useSupplyAlerts";
 import { usePendingSettlements } from "@/hooks/usePendingSettlements";
 import { usePendingShiftChangeRequests } from "@/hooks/useShiftChangeRequests";
+import { usePendingProfileSubmissions } from "@/hooks/usePendingProfileSubmissions";
 import { formatShiftRange, shiftDateLabel } from "@/lib/shiftChangeRequest";
 import { pendingSettlementUrl, settlementDayLabel } from "@/lib/pendingSettlements";
 import { promotionPlanUrl, promotionReportedAt } from "@/lib/therapistPromotion";
+import { PROFILE_SUBMISSIONS_URL, profileSubmissionUrl } from "@/lib/pendingProfileSubmissions";
 
 const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
 
@@ -25,9 +28,10 @@ export function AdminNotificationBell({ storeId, inline = false }: { storeId: st
   const { data: settlements = [], isLoading: settlementsLoading, isError: settlementsError } = usePendingSettlements(storeId);
   const { data: reports = [], isLoading: reportsLoading, isError: reportsError } = useTherapistPromotionReports(storeId, true);
   const { data: shiftChanges = [] } = usePendingShiftChangeRequests(storeId);
+  const { data: profileSubmissions = [], isLoading: profilesLoading, isError: profilesError } = usePendingProfileSubmissions(storeId);
   const supplyAlerts = useSupplyAlerts(storeId);
   const supplyCount = (supplyAlerts.data ?? []).reduce((sum, room) => sum + room.items.length, 0);
-  const total = settlements.length + reports.length + supplyCount + shiftChanges.length;
+  const total = settlements.length + reports.length + supplyCount + shiftChanges.length + profileSubmissions.length;
   // 人ごとにまとめる（同じ人が何日分か出したら1行）
   const shiftChangeGroups = [...shiftChanges.reduce((map, item) => map.set(item.cast_id, [...(map.get(item.cast_id) ?? []), item]), new Map<string, typeof shiftChanges>()).values()];
   const queryClient = useQueryClient();
@@ -109,6 +113,31 @@ export function AdminNotificationBell({ storeId, inline = false }: { storeId: st
                 ))}
               </div>
             </>
+          )}
+
+          <div className="flex items-center gap-1.5 border-y bg-muted/40 px-4 py-2 text-xs font-bold">
+            <FileText size={14} className="text-primary" />
+            セラピストから届いたプロフィール（未確認 {profileSubmissions.length}件）
+          </div>
+          {profilesError ? <p className="p-4 text-sm text-destructive">プロフィールの通知を取得できませんでした</p> : profilesLoading ? <p className="p-4 text-sm text-muted-foreground">読み込み中…</p> : profileSubmissions.length ? (
+            <div className="divide-y">
+              {(inline ? profileSubmissions : profileSubmissions.slice(0, 5)).map((item) => (
+                <Link key={item.id} to={profileSubmissionUrl(item.castId)} className="block px-4 py-3 hover:bg-muted/50">
+                  <p className="text-sm font-semibold">{item.castName}さんからプロフィールが届きました</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    入力 {item.fieldCount}項目 · {promotionReportedAt(item.submittedAt)}
+                  </p>
+                  <p className="mt-1 text-right text-[11px] font-semibold text-primary">内容を見て反映 →</p>
+                </Link>
+              ))}
+              {!inline && profileSubmissions.length > 5 && (
+                <Link to={PROFILE_SUBMISSIONS_URL} className="block px-4 py-2 text-center text-[11px] text-muted-foreground hover:bg-muted/50">
+                  ほか{profileSubmissions.length - 5}件を見る
+                </Link>
+              )}
+            </div>
+          ) : (
+            <p className="px-4 py-4 text-center text-xs text-muted-foreground">未確認のプロフィールはありません</p>
           )}
 
           <div className="flex items-center gap-1.5 border-y bg-muted/40 px-4 py-2 text-xs font-bold">
