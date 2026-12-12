@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
+import { PROFILE_SUBMISSIONS_QUERY_KEY } from "@/hooks/usePendingProfileSubmissions";
 import {
   castPatchFromProfile,
   profileFieldMaxLength,
@@ -22,6 +25,7 @@ type CastLite = { id: string; name: string; real_name?: string | null } & Record
 
 /**
  * セラピスト本人がマイページから送ったプロフィールの確認。変わる項目を見比べて「反映」すると casts に入る。
+ * ヘッダーのお知らせ（ベル）から /staff?profiles=1 で開くと、最初から開いた状態でその提出を先頭に出す。
  */
 export function CastProfileSubmissions({
   storeId,
@@ -36,6 +40,13 @@ export function CastProfileSubmissions({
   const [items, setItems] = useState<Submission[]>([]);
   const [open, setOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  // ベルの「セラピストから届いたプロフィール」から来たとき（?profiles=1&cast=<id>）
+  const requestedOpen = searchParams.get("profiles") === "1";
+  const focusCastId = searchParams.get("cast");
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const scrolledRef = useRef(false);
+  const queryClient = useQueryClient();
 
   const load = useCallback(async () => {
     if (!storeId) return;
@@ -56,7 +67,23 @@ export function CastProfileSubmissions({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    if (requestedOpen) setOpen(true);
+  }, [requestedOpen]);
+
+  // ベルから来たら、その提出が見えるところまでスクロールする（一度だけ）
+  useEffect(() => {
+    if (!requestedOpen || scrolledRef.current || items.length === 0) return;
+    scrolledRef.current = true;
+    boxRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [requestedOpen, items.length]);
+
   if (items.length === 0) return null;
+
+  // ベルで押した人の提出を先頭に
+  const ordered = focusCastId
+    ? [...items].sort((a, b) => (b.cast_id === focusCastId ? 1 : 0) - (a.cast_id === focusCastId ? 1 : 0))
+    : items;
 
   const castOf = (id: string) => casts.find((c) => c.id === id);
 
@@ -78,6 +105,8 @@ export function CastProfileSubmissions({
       if (error) throw error;
       toast({ title: apply ? "プロフィールに反映しました" : "見送りました" });
       setItems((list) => list.filter((x) => x.id !== item.id));
+      // ヘッダーのお知らせ（ベル）の件数もすぐ減らす
+      void queryClient.invalidateQueries({ queryKey: [PROFILE_SUBMISSIONS_QUERY_KEY] });
       if (apply) onApplied();
     } catch (error) {
       toast({ title: "できませんでした", description: error instanceof Error ? error.message : String(error), variant: "destructive" });
@@ -87,18 +116,18 @@ export function CastProfileSubmissions({
   };
 
   return (
-    <div className="rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm">
+    <div ref={boxRef} id="cast-profile-submissions" className="scroll-mt-20 rounded-lg border border-sky-300 bg-sky-50 p-3 text-sm">
       <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen((v) => !v)}>
         <span className="font-semibold text-sky-900">📝 セラピストから届いたプロフィール {items.length}件</span>
         <span className="text-xs text-sky-700">{open ? "閉じる" : "確認する"}</span>
       </button>
       {open && (
         <div className="mt-2 space-y-2">
-          {items.map((item) => {
+          {ordered.map((item) => {
             const cast = castOf(item.cast_id);
             const rows = profileDiff(currentProfileValues(cast ?? {}), item.fields);
             return (
-              <div key={item.id} className="rounded-md border bg-white p-2">
+              <div key={item.id} className={item.cast_id === focusCastId ? "rounded-md border border-sky-400 bg-white p-2 ring-2 ring-sky-300" : "rounded-md border bg-white p-2"}>
                 <div className="mb-1 flex items-center justify-between text-xs">
                   <span className="font-semibold">{cast?.name ?? "（不明）"}{cast?.real_name ? `（${cast.real_name}）` : ""}</span>
                   <span className="text-muted-foreground">
