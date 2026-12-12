@@ -280,6 +280,24 @@ async function loadBusinessDayReservations(storeId: string, dateKey: string) {
   });
 }
 
+/** その営業日の、そのセラピストのシフトのルーム。1つに決まるときだけ返す（未設定・複数は null） */
+async function loadShiftRoom(castId: string, businessDate: string) {
+  const { data, error } = await admin()
+    .from("shifts")
+    .select("cast_id, room")
+    .eq("cast_id", castId)
+    .eq("shift_date", businessDate);
+  if (error) return { room: null as string | null, error: error.message };
+  const rooms = [
+    ...new Set(
+      ((data || []) as Row[])
+        .map((row) => canonicalRoomName(row.room))
+        .filter((room): room is string => Boolean(room)),
+    ),
+  ];
+  return { room: rooms.length === 1 ? rooms[0] : null, error: null as string | null };
+}
+
 const startMinutesOf = (row: Row) => {
   const minutes = minutesOfTime(String(row.start_time || ""));
   if (minutes === null) return null;
@@ -918,6 +936,9 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       .not("status", "in", "(cancelled,hold)");
     if (sameWindow.error) throw new ApiError(500, sameWindow.error.message, "duplicate_check_failed");
     const requestedRoom = canonicalRoomName(stringValue(params.room)) || null;
+    // room を指定しないときは、その日のシフトのルームを入れる（シフトに決まっていなければ空のまま）
+    const shiftRoomLookup = await loadShiftRoom(castId, date);
+    const room = requestedRoom ?? shiftRoomLookup.room;
     const conflicts: Row[] = [];
     for (const row of (sameWindow.data || []) as Row[]) {
       const rowMinutes = minutesOfTime(String(row.start_time || ""));
@@ -928,7 +949,7 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       if (row.cast_id === castId) {
         conflicts.push({ type: "cast_overlap", reservation_id: row.id, customer_name: row.customer_name, start: formatMinutes(rowStart) });
       }
-      if (requestedRoom && canonicalRoomName(row.room) === requestedRoom) {
+      if (room && canonicalRoomName(row.room) === room) {
         conflicts.push({ type: "room_overlap", reservation_id: row.id, customer_name: row.customer_name, start: formatMinutes(rowStart) });
       }
     }
@@ -948,6 +969,11 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       warnings.push(`新規のお客様のコース上限（${cast.new_customer_max_minutes}分）を超えています`);
     }
     if (conflicts.length) warnings.push("重なる予約があります（allow_overlap で登録できます）");
+    if (requestedRoom && shiftRoomLookup.room && requestedRoom !== shiftRoomLookup.room) {
+      warnings.push(`room がこの日のシフト（${shiftRoomLookup.room}）と違います。シフトに合わせるなら room を省略してください`);
+    }
+    if (!requestedRoom && room) warnings.push(`room はこの日のシフトの「${room}」で登録します`);
+    if (shiftRoomLookup.error) warnings.push(`シフトのルームを読めませんでした（${shiftRoomLookup.error}）`);
 
     const payload = {
       store_id: store.id,
@@ -968,7 +994,7 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       payment_method: price.payment_method,
       payment_fee: price.payment_fee,
       payment_details: paymentDetails,
-      room: requestedRoom,
+      room,
       notes: stringValue(params.notes) || null,
       free_service_minutes: freeServiceMinutes ?? null,
       status: "confirmed",

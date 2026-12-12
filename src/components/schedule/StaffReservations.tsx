@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { supabase } from "@/integrations/supabase/client";
 import { toExtTime } from "@/lib/timeFormat";
+import { canonicalRoomName } from "@/lib/storeRooms";
 import { cn } from "@/lib/utils";
 
 // 予約一覧の「スタッフ受付」：予約表・電話などでスタッフが入れた予約（booking_origin = staff など）。
@@ -79,12 +80,45 @@ const RECEIVED = new Intl.DateTimeFormat("ja-JP", {
 export function StaffReservations({ storeId, active }: { storeId: string; active: boolean }) {
   const navigate = useNavigate();
   const [rows, setRows] = useState<StaffReservation[]>([]);
+  // 予約の営業日のシフトのルーム（`営業日:セラピストID` → ルーム）。シフトと違う予約に警告を出す
+  const [shiftRooms, setShiftRooms] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<StaffFilter>("upcoming");
   const [query, setQuery] = useState("");
   const [updating, setUpdating] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
+
+  // 一覧に出ている予約の営業日・セラピストについて、その日のシフトのルームをまとめて引く
+  const loadShiftRooms = useCallback(async (list: StaffReservation[]) => {
+    const dates = [...new Set(list.map((row) => businessDate(row)))];
+    const castIds = [...new Set(list.map((row) => row.cast_id).filter((id): id is string => Boolean(id)))];
+    if (!dates.length || !castIds.length) {
+      setShiftRooms(new Map());
+      return;
+    }
+    const { data, error } = await supabase
+      .from("shifts")
+      .select("cast_id, shift_date, room")
+      .in("shift_date", dates)
+      .in("cast_id", castIds);
+    if (error) return;
+    const grouped = new Map<string, Set<string>>();
+    (data ?? []).forEach((shift) => {
+      const room = canonicalRoomName(shift.room);
+      if (!room) return;
+      const key = `${shift.shift_date}:${shift.cast_id}`;
+      const rooms = grouped.get(key) ?? new Set<string>();
+      rooms.add(room);
+      grouped.set(key, rooms);
+    });
+    const next = new Map<string, string>();
+    grouped.forEach((rooms, key) => {
+      // 2つ以上に分かれている日は決めきれないので出さない
+      if (rooms.size === 1) next.set(key, [...rooms][0]);
+    });
+    setShiftRooms(next);
+  }, []);
 
   const fetchRows = useCallback(async (background = false) => {
     if (!background) setLoading(true);
@@ -103,11 +137,13 @@ export function StaffReservations({ storeId, active }: { storeId: string; active
       console.error("Failed to fetch staff reservations", fetchError);
       setError("スタッフ受付の予約を読み込めませんでした。時間をおいて再度お試しください。");
     } else {
-      setRows((data ?? []) as unknown as StaffReservation[]);
+      const list = (data ?? []) as unknown as StaffReservation[];
+      setRows(list);
+      void loadShiftRooms(list);
     }
     setNow(new Date());
     if (!background) setLoading(false);
-  }, [storeId]);
+  }, [loadShiftRooms, storeId]);
 
   useEffect(() => {
     if (!active) return;
@@ -264,7 +300,27 @@ export function StaffReservations({ storeId, active }: { storeId: string; active
                     <span>{row.course_name || "—"}</span>
                     <span className="text-muted-foreground">料金</span>
                     <span className="font-semibold tabular-nums">¥{Number(row.price || 0).toLocaleString("ja-JP")}</span>
-                    {row.room ? (<><span className="text-muted-foreground">ルーム</span><span>{row.room}</span></>) : null}
+                    {row.room ? (
+                      <>
+                        <span className="text-muted-foreground">ルーム</span>
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          {row.room}
+                          {(() => {
+                            const shiftRoom = row.cast_id ? shiftRooms.get(`${day}:${row.cast_id}`) : undefined;
+                            const bookedRoom = canonicalRoomName(row.room);
+                            if (!shiftRoom || !bookedRoom || shiftRoom === bookedRoom || row.status === "cancelled") return null;
+                            return (
+                              <span
+                                className="rounded-full border border-rose-300 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700"
+                                title={`シフトとルームが違います（シフト：${shiftRoom} / 予約：${bookedRoom}）`}
+                              >
+                                ⚠️ シフトとルームが違います（シフト：{shiftRoom} / 予約：{bookedRoom}）
+                              </span>
+                            );
+                          })()}
+                        </span>
+                      </>
+                    ) : null}
                   </div>
                   <Button type="button" variant="outline" size="sm" className="w-full"
                     onClick={() => navigate(`/admin-schedule?date=${day}`)}>

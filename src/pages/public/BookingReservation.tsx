@@ -29,6 +29,7 @@ import { useStore } from "@/hooks/useStore";
 import { useStoreContact } from "@/hooks/useStoreContact";
 import { DEFAULT_RESERVATION_INTERVAL_MINUTES } from "@/lib/availability";
 import { isOnBreak, overlapsBreaks, shiftBreaks } from "@/lib/shiftBreak";
+import { roomFromShifts } from "@/lib/reservationRoom";
 import {
   getTokyoMinutesOfDay,
   isPastBookingSlot,
@@ -824,6 +825,18 @@ const BookingReservation = () => {
         return;
       }
 
+      // その日の出勤（シフト）のルームを予約に入れる。WEB予約ではルームを選ばせないので、
+      // シフトに決まっているルーム（艶月／華月）をそのまま使う。決まっていなければ空のまま。
+      const { data: shiftRoomRows } = await supabase
+        .from("shifts")
+        .select("cast_id, room")
+        .eq("cast_id", actualCastId)
+        .eq("shift_date", format(selectedDate, "yyyy-MM-dd"));
+      const bookedRoom = roomFromShifts(
+        (shiftRoomRows ?? []) as Array<{ cast_id: string; room: string | null }>,
+        actualCastId,
+      );
+
       // 顧客DBを参照して指名種別を確定（本指名 or ネット指名 or 指名なし）
       const finalNominationType = await resolveNominationType(customerPhone);
       const couponEligibleAtSubmit = isAdvanceCouponEligible();
@@ -867,6 +880,7 @@ const BookingReservation = () => {
           discount_ids: appliedCoupon ? [appliedCoupon.id] : [],
           payment_method: paymentMethod || "cash",
           payment_fee: finalPaymentFee || 0,
+          room: bookedRoom,
           notes: notes.trim() || null,
           referral_source: referralOther.trim() || referralSource || null,
           status: "confirmed",

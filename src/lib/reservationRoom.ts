@@ -25,6 +25,19 @@ export function roomFromShifts(shifts: ShiftRoom[], castId: string | null | unde
   return rooms.length === 1 ? rooms[0] : null;
 }
 
+/** シフトのルームと違う予約（取り消し済みは除く。ルームが空の予約は missingRoomFills の担当） */
+export function roomMismatches<T extends ReservationRoom>(reservations: T[], shifts: ShiftRoom[]) {
+  const mismatches: Array<{ reservation: T; shiftRoom: string }> = [];
+  for (const reservation of reservations) {
+    if (reservation.status === "cancelled") continue;
+    const shiftRoom = roomFromShifts(shifts, reservation.cast_id);
+    const current = canonicalRoomName(reservation.room);
+    if (!shiftRoom || !current) continue;
+    if (shiftRoom !== current) mismatches.push({ reservation, shiftRoom });
+  }
+  return mismatches;
+}
+
 /** ルームが空の予約に、出勤のルームを入れる（取り消し済みは触らない） */
 export function missingRoomFills(reservations: ReservationRoom[], shifts: ShiftRoom[]) {
   const fills: Array<{ id: string; room: string }> = [];
