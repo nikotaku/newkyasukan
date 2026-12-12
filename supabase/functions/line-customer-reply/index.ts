@@ -350,7 +350,7 @@ Deno.serve(async (req) => {
           requestKind: result.request?.kind ?? null, requestReady: result.requestReady,
           requestMissing: requestChecked && !requestChecked.ok ? requestChecked.missing : null,
           reply: guardReply(result.reply, result.handoff),
-          facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit), knowledge: facts.knowledge?.length ?? 0 },
+          facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit), knowledge: facts.knowledge?.length ?? 0, manual: facts.manual?.length ?? 0 },
         });
       }
       const channel = await loadChannel(await channelRowId(storeId, body.accountKey));
