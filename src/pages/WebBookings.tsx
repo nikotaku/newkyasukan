@@ -15,6 +15,10 @@ import {
   type ReservationInboxActions,
 } from "@/components/reservations/ReservationInboxCard";
 import { ReservationEditSheet } from "@/components/reservations/ReservationEditSheet";
+import {
+  EstamaSmsDialog,
+  type EstamaSmsMode,
+} from "@/components/reservations/EstamaSmsDialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -102,6 +106,11 @@ export default function WebBookings({
   const [editingReservationId, setEditingReservationId] = useState<
     string | null
   >(null);
+  // えすたま・LINE仮予約カードの「振替提案SMS」「お断りSMS」の確認モーダル
+  const [smsRequest, setSmsRequest] = useState<{
+    mode: EstamaSmsMode;
+    row: EstamaRequestRow;
+  } | null>(null);
   const [now, setNow] = useState(() => new Date());
 
   const { user, loading: authLoading, isAdmin } = useAuth();
@@ -357,6 +366,8 @@ export default function WebBookings({
         void handleEstamaResponse(row, status),
       registerEstama: (row) => void handleEstamaRegister(row),
       dismissEstama: (row) => void handleEstamaDismiss(row),
+      proposeShiftSms: (row) => setSmsRequest({ mode: "shift", row }),
+      declineEstamaSms: (row) => setSmsRequest({ mode: "decline", row }),
       restoreEstama: (row) => void handleEstamaRestore(row),
       reviewLiff: (row, action) => void handleLiffReview(row, action),
       editReservation: (reservationId) => setEditingReservationId(reservationId),
@@ -669,6 +680,19 @@ export default function WebBookings({
             if (!open) setEditingReservationId(null);
           }}
           onSaved={() => inbox.refresh({ background: true })}
+        />
+
+        {/* えすたま・LINE仮予約の振替提案SMS・お断りSMS。送信後は対応状況を自動で変える */}
+        <EstamaSmsDialog
+          mode={smsRequest?.mode ?? null}
+          request={smsRequest?.row ?? null}
+          storeId={storeId}
+          onClose={() => setSmsRequest(null)}
+          onSent={(mode, row) => {
+            setSmsRequest(null);
+            if (mode === "shift") void handleEstamaResponse(row, "in_progress");
+            else void handleEstamaDismiss(row);
+          }}
         />
 
         <div className="mt-4 flex items-start gap-2 text-[11px] text-muted-foreground">
