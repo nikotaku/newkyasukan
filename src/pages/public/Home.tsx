@@ -47,6 +47,7 @@ interface Shift {
     x_account: string | null;
     is_active: boolean;
     is_visible: boolean;
+    is_estama_dummy: boolean;
   };
 }
 
@@ -103,12 +104,14 @@ const Home = () => {
         .select("id, name, age, height, cup_size, photo, profile, join_date, x_account, status")
         .eq("store_id", storeId)
         .eq("is_active", true)
+        // エステ魂の在庫表示用のダミーキャストはHPには出さない
+        .eq("is_estama_dummy", false)
         .order("join_date", { ascending: false }),
       supabase
         .from("shifts")
         .select(`
           id, cast_id, start_time, end_time, room,
-          casts (id, name, photo, age, height, cup_size, profile, x_account, title_badge_id, is_active, is_visible)
+          casts (id, name, photo, age, height, cup_size, profile, x_account, title_badge_id, is_active, is_visible, is_estama_dummy)
         `)
         .eq("shift_date", today)
         .eq("store_id", storeId)
@@ -125,7 +128,7 @@ const Home = () => {
       // Deduplicate by cast_id
       const seen = new Set<string>();
       const unique = shiftsRes.data.filter((s) => {
-        if (!s.casts?.is_active || !s.casts?.is_visible) return false;
+        if (!s.casts?.is_active || !s.casts?.is_visible || s.casts?.is_estama_dummy) return false;
         if (seen.has(s.cast_id)) return false;
         seen.add(s.cast_id);
         return true;

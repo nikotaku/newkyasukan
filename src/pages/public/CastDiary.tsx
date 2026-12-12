@@ -36,7 +36,7 @@ export default function CastDiary() {
   useEffect(() => {
     if (!id) return;
     Promise.all([
-      supabase.from("casts").select("name").eq("id", id).eq("store_id", storeId).eq("is_active", true).maybeSingle(),
+      supabase.from("casts").select("name").eq("id", id).eq("store_id", storeId).eq("is_active", true).eq("is_estama_dummy", false).maybeSingle(),
       supabase
         .from("cast_diaries")
         .select("id,title,category,image_url,image_urls,body,posted_at,external_url")
