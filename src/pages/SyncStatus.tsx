@@ -468,8 +468,8 @@ export default function SyncStatus({ embedded = false }: { embedded?: boolean } 
                         {canConfirm && (
                           <Button
                             size="sm"
-                            variant={confirm === "none" ? "default" : "outline"}
-                            className="ml-auto h-7 px-2 text-xs"
+                            variant={confirm === "none" ? "default" : "ghost"}
+                            className={`ml-auto h-7 px-2 text-xs ${confirm === "none" ? "" : "text-muted-foreground underline"}`}
                             disabled={confirmingId === shift.id}
                             onClick={() => void confirmShift(shift.id, confirm === "none")}
                           >
@@ -534,7 +534,8 @@ export default function SyncStatus({ embedded = false }: { embedded?: boolean } 
             {latestReport && (
               <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">自動同期の結果</span>
+                  <span className="font-medium">最新の自動化レポート</span>
+                  <span className="text-[10px] text-muted-foreground">（プロフィール・アピール等を含む）</span>
                   <span className="text-muted-foreground">{timeLabel(latestReport.finished_at)}</span>
                   {latestReport.total_count > 0 && (
                     <span className="text-muted-foreground">掲載確認 {latestReport.success_count}/{latestReport.total_count}件</span>
