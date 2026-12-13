@@ -183,6 +183,40 @@ const yen = (value: string | null | undefined) => {
   return match ? Number(match[1].replace(/,/g, "")) : null;
 };
 
+const SECTION_RULE = /^[-ー―━─=＝_*]{3,}$/;
+
+/**
+ * 「■ラベル：」の次の行から、次の■見出し・★行・料金内訳の区切り線・本文末尾の手前までを取る。
+ * エステ魂のメールは項目が無いと見出しごと省略される（クーポンなし・オプションなし等）ため、
+ * 終端を特定の見出しに固定しない。クーポン欄の中の「======」は中身として読み飛ばす。
+ */
+function sectionBody(body: string, label: string): string | null {
+  const lines = body.split("\n");
+  const isLabel = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith(`■${label}`)) return false;
+    const rest = trimmed.slice(label.length + 1);
+    return rest === "" || /^[\s:：]/.test(rest);
+  };
+  const start = lines.findIndex(isLabel);
+  if (start < 0) return null;
+  const collected: string[] = [];
+  const inline = lines[start].trim().slice(label.length + 1).replace(/^[\s:：]+/, "").trim();
+  if (inline) collected.push(inline);
+  for (let index = start + 1; index < lines.length; index += 1) {
+    const line = lines[index].trim();
+    if (/^■/.test(line) || /^★/.test(line)) break;
+    if (SECTION_RULE.test(line)) {
+      const next = lines.slice(index + 1).map((candidate) => candidate.trim()).find(Boolean) || "";
+      if (/料金の内訳/.test(next)) break;
+      continue;
+    }
+    collected.push(lines[index].replace(/\s+$/, ""));
+  }
+  const text = collected.join("\n").trim();
+  return text || null;
+}
+
 /** エステ魂の予約受付メール本文を、予約受付一覧へ保存できる形にする。 */
 export function parseEstamaReservationEmail(email: ReportEmail): EstamaReservationEmail | { error: string } {
   const body = normalizeText(email.body || "");
@@ -205,15 +239,15 @@ export function parseEstamaReservationEmail(email: ReportEmail): EstamaReservati
 
   const nominationLabel = labeledValue(body, "ご希望セラピスト");
   const isFree = /フリー|指名なし/.test(nominationLabel || "");
-  const courseBlock = body.match(/■ご希望コース[：:]\s*\n?([\s\S]*?)(?=\n\s*■ご希望のクーポン)/)?.[1]?.trim() || null;
+  const courseBlock = sectionBody(body, "ご希望コース");
   const courseLabel = courseBlock?.split("\n").map((line) => line.trim()).find(Boolean) || null;
   const courseMinutes = courseLabel ? Number(courseLabel.match(/[（(](\d+)分[）)]/)?.[1] || "") || null : null;
-  const couponBlock = body.match(/■ご希望のクーポン[：:]\s*\n?([\s\S]*?)(?=\n[-━]+\s*\n?ご利用料金の内訳)/)?.[1] || "";
+  const couponBlock = sectionBody(body, "ご希望のクーポン") || "";
   const coupon = couponBlock.split("\n")
     .map((line) => line.trim())
-    .filter((line) => line && !/^[=━-]+$/.test(line))
+    .filter((line) => line && !SECTION_RULE.test(line))
     .join("／").slice(0, 300) || null;
-  const requestNote = body.match(/■ご要望[：:]\s*\n?([\s\S]*?)(?=\n\s*━+\n★ご予約内容)/)?.[1]?.trim().slice(0, 1000) || null;
+  const requestNote = sectionBody(body, "ご要望")?.slice(0, 1000) || null;
 
   return {
     externalKey: `email:${email.id}`,

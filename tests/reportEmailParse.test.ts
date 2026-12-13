@@ -81,6 +81,134 @@ test("フリー予約と年越しの希望日を読み取る", () => {
   }
 });
 
+test("クーポン欄がないメールでもコースと料金を読み取る", () => {
+  // 実際のメールは、クーポンなし・オプションありのとき「■ご希望のクーポン」の見出しごと省略される
+  const result = parseEstamaReservationEmail({
+    id: "mail-no-coupon",
+    subject: "【エステ魂】ご予約を受け付けました",
+    date: "2026-12-12T08:18:08.000Z",
+    body: `■お名前：土方 涼太
+■電話番号：09060068097
+■来店歴：リピート
+
+━━━━━━━━━━━━━━
+★ご予約内容
+━━━━━━━━━━━━━━
+
+■ご希望日時：12/12 (土) 19:00
+
+■ご希望セラピスト：北乃みか
+
+■ご希望コース：
+艶華コース(80分)
+
+■オプション：
+オプションパック-牡丹-
+
+----------------------------
+ご利用料金の内訳
+----------------------------
+【指名料】1,000円(本指名の場合は2,000円)
+【コース料金】19,000円
+【オプション】オプションパック-牡丹-：10,000円
+
+合計金額：30,000円`,
+  });
+  assert.equal("error" in result, false);
+  if (!("error" in result)) {
+    assert.equal(result.courseLabel, "艶華コース(80分)");
+    assert.equal(result.courseMinutes, 80);
+    assert.equal(result.coupon, null);
+    assert.equal(result.requestNote, null);
+    assert.equal(result.totalPrice, 30000);
+  }
+});
+
+test("クーポンなしのWコースとオプションを読み取る", () => {
+  // 2026-12-13 12:22 受付の真壁真一様（12/19 13:00 りりか&ももか ¥59,000）と同じ形
+  const result = parseEstamaReservationEmail({
+    id: "mail-w-course",
+    subject: "【エステ魂】ご予約を受け付けました",
+    date: "2026-12-13T03:22:00.000Z",
+    body: `■お名前：真壁 真一
+■電話番号：09052399124
+■来店歴：リピート
+
+━━━━━━━━━━━━━━
+★ご予約内容
+━━━━━━━━━━━━━━
+
+■ご希望日時：12/19 (土) 13:00
+
+■ご希望セラピスト：りりか&ももか
+
+■ご希望コース：
+Wセラピストコース(80分)
+
+■オプション：
+【W限定オプションパック-双艶-】
+
+----------------------------
+ご利用料金の内訳
+----------------------------
+【指名料】1,000円(本指名の場合は2,000円)
+【コース料金】38,000円
+【オプション】【W限定オプションパック-双艶-】：20,000円
+
+合計金額：59,000円`,
+  });
+  assert.equal("error" in result, false);
+  if (!("error" in result)) {
+    assert.equal(result.courseLabel, "Wセラピストコース(80分)");
+    assert.equal(result.courseMinutes, 80);
+    assert.equal(result.coursePrice, 38000);
+    assert.equal(result.coupon, null);
+    assert.equal(result.totalPrice, 59000);
+  }
+});
+
+test("クーポンの中の区切り線を飛ばし、内訳の区切りでクーポン欄を終える", () => {
+  const result = parseEstamaReservationEmail({
+    id: "mail-coupon-rule",
+    subject: "【エステ魂】ご予約を受け付けました",
+    date: "2026-12-04T04:20:01.000Z",
+    body: `■お名前：田村
+■ご要望：
+電話に出られない時間帯がありますので、
+連絡はショートメールにてお願いします。
+
+━━━━━━━━━━━━━━
+★ご予約内容
+━━━━━━━━━━━━━━
+
+■ご希望日時：12/4 (金) 14:30
+■ご希望セラピスト：三上りりか
+■ご希望コース：
+艶華コース(80分)
+
+■オプション：
+オプションパック-牡丹-
+
+■ご希望のクーポン：
+===============================
+新規割
+===============================
+ご新規様1000円オフ
+
+----------------------------
+ご利用料金の内訳
+----------------------------
+【コース料金】19,000円
+合計金額：30,000円`,
+  });
+  assert.equal("error" in result, false);
+  if (!("error" in result)) {
+    assert.equal(result.courseLabel, "艶華コース(80分)");
+    assert.equal(result.coupon, "新規割／ご新規様1000円オフ");
+    assert.equal(result.requestNote, "電話に出られない時間帯がありますので、\n連絡はショートメールにてお願いします。");
+  }
+});
+
 test("件名でIVRyの着信通知とエステ魂のデイリーレポートを見分ける", () => {
   assert.equal(classifyReportEmail("【着信内容の報告通知】070-4201-3979からのお電話【IVRy】"), "ivry_call");
   assert.equal(classifyReportEmail("【エステ魂】デイリーレポート(9月8日集計分)"), "estama_daily_report");
