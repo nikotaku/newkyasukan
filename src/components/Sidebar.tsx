@@ -17,6 +17,7 @@ import {
   Target,
   Calculator,
   WalletCards,
+  RefreshCw,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -59,6 +60,8 @@ const menuItems: MenuItem[] = [
   // 予約表（予約表・カレンダー・予約一覧・エスたま自動化履歴）はスケジュールダッシュボードのタブにまとめたので、
   // サイドバーはトグルにせず直接リンク1つ（/admin-schedule・/schedule/monthly-shift はウィジェット・着信・通知のリンク用にそのまま残している）
   { href: "/schedule-dashboard", label: "スケジュール", icon: Calendar },
+  // エステ魂などの媒体へ出勤が正しく連携されているかを見るページ（シフト編集の最終確認パネルをここへ移した）
+  { href: "/sync-status", label: "同期確認", icon: RefreshCw },
   // 業務フローはナレッジダッシュボードのタブ（?tab=flows）、X運用表はアナリティクスダッシュボードのタブ（?tab=x）に移した（2026-12-11）
   {
     href: "/hp/dashboard",

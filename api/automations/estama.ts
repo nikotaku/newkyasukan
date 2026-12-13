@@ -251,12 +251,17 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
     }
 
     if (req.method === "GET") {
-      const [connection, jobsResult] = await Promise.all([
-        getConnection(admin, storeId),
-        admin.from("automation_jobs")
-          .select("id,job_type,status,cast_id,error_message,created_at,available_at,started_at,finished_at,skipped:result->skipped,skip_message:result->>message")
-          .eq("store_id", storeId).eq("provider", "estama").order("created_at", { ascending: false }).limit(50),
-      ]);
+      // jobType を付けると、その種類のジョブだけを返す（同期確認ページのシフト同期一覧用）。
+      // shift_id / dummy_shift_id を返して、一覧の各行と直近の同期ジョブを紐づけられるようにする。
+      const jobType = stringValue(req.query?.jobType).trim();
+      const connection = await getConnection(admin, storeId);
+      const jobQuery = admin.from("automation_jobs")
+        .select("id,job_type,status,cast_id,shift_id,dummy_shift_id:payload->>dummy_shift_id,error_message,created_at,available_at,started_at,finished_at,skipped:result->skipped,skip_message:result->>message")
+        .eq("store_id", storeId)
+        .eq("provider", "estama");
+      const jobsResult = await (jobType ? jobQuery.eq("job_type", jobType) : jobQuery)
+        .order("created_at", { ascending: false })
+        .limit(jobType ? 200 : 50);
       res.status(200).json({ connection, jobs: jobsResult.data || [] });
       return;
     }

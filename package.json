@@ -72,7 +72,8 @@
     "test:cast-salary": "node --experimental-strip-types --test tests/castSalary.test.ts",
     "test:iphone-widgets": "node --experimental-strip-types --test tests/iphoneWidgets.test.mjs tests/newReservationLink.test.ts tests/promotionWidget.test.ts",
     "test:traffic": "node --experimental-strip-types --test tests/trafficSources.test.ts tests/publicTraffic.test.ts tests/selfTraffic.test.ts tests/bookingAttribution.test.ts tests/savedLinkStatus.test.ts",
-    "test:public-casts": "node --experimental-strip-types --test tests/publicEstamaDummyCasts.test.ts"
+    "test:public-casts": "node --experimental-strip-types --test tests/publicEstamaDummyCasts.test.ts",
+    "test:sync-status": "node --experimental-strip-types --test tests/estamaSyncStatus.test.ts"
   },
   "dependencies": {
     "@browserbasehq/sdk": "^2.16.0",

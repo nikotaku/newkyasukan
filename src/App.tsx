@@ -62,6 +62,7 @@ import Agreement from "./pages/Agreement";
 import RoomSettings from "./pages/RoomSettings";
 import SchedulePage from "./pages/Schedule";
 import MonthlyShift from "./pages/MonthlyShift";
+import SyncStatus from "./pages/SyncStatus";
 import HpDashboard from "./pages/HpDashboard";
 import HpKpiGoals from "./pages/HpKpiGoals";
 import SalesCustomerInfo from "./pages/SalesCustomerInfo";
@@ -185,6 +186,7 @@ const App = () => {
           <Route path="/schedule-dashboard" element={<ScheduleDashboard />} />
           <Route path="/admin-schedule" element={<SchedulePage />} />
           <Route path="/schedule/monthly-shift" element={<MonthlyShift />} />
+          <Route path="/sync-status" element={<SyncStatus />} />
           {/* 以前のURLはスケジュールダッシュボードの該当タブへ（予約一覧は以前のWEB予約受付を引き継いだ） */}
           <Route path="/schedule/web-bookings" element={<ScheduleTabRedirect tab="reservations" />} />
           <Route path="/schedule/reservations-list" element={<ScheduleTabRedirect tab="reservations" source="staff" />} />
