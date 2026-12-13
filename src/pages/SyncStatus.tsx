@@ -348,7 +348,7 @@ export default function SyncStatus({ embedded = false }: { embedded?: boolean } 
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">エステ魂の接続</p>
               <div className="mt-1 flex items-center gap-2">
-                <Badge variant="outline" className={connectionView.className}>{connectionView.label}</Badge>
+                <Badge variant="outline" className={connectionView.className}>{loading ? "確認中" : connectionView.label}</Badge>
               </div>
               <p className="mt-2 text-[11px] text-muted-foreground">
                 最終確認 {timeLabel(connection?.last_verified_at ?? connection?.last_reconciled_at)}
@@ -373,7 +373,7 @@ export default function SyncStatus({ embedded = false }: { embedded?: boolean } 
             <CardContent className="p-4">
               <p className="text-xs text-muted-foreground">同期の失敗</p>
               <p className={`mt-1 text-lg font-bold tabular-nums ${summary.failed > 0 ? "text-rose-600" : ""}`}>{summary.failed}件</p>
-              <p className="mt-1 text-[11px] text-muted-foreground">直近の同期 {activeJobs[0] ? timeLabel(activeJobs[0].finished_at ?? activeJobs[0].created_at) : "履歴なし"}</p>
+              <p className="mt-1 text-[11px] text-muted-foreground">直近の同期 {activeJobs[0] ? timeLabel(activeJobs[0].finished_at ?? activeJobs[0].created_at) : loading ? "確認中" : "履歴なし"}</p>
             </CardContent>
           </Card>
         </div>
@@ -577,6 +577,9 @@ export default function SyncStatus({ embedded = false }: { embedded?: boolean } 
         </Card>
 
         <p className="mt-4 text-[11px] text-muted-foreground">
+          未同期・失敗の出勤は、夜間の一括同期か、シフトを保存し直したときに同期されます。
+        </p>
+        <p className="mt-1 text-[11px] text-muted-foreground">
           最終更新 {loadedAt ? format(loadedAt, "M/d HH:mm:ss", { locale: ja }) : "—"}
           （表示中は1分ごとに自動更新）
         </p>
