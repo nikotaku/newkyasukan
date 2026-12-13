@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -1084,41 +1085,47 @@ export default function MonthlyShift({ embedded = false }: { embedded?: boolean 
               <>
                 <div>
                   <Label>ルーム</Label>
-                  <Select value={form.room} onValueChange={v => setForm({ ...form, room: v })}>
-                    <SelectTrigger><SelectValue placeholder="ルームを選択" /></SelectTrigger>
-                    <SelectContent>
-                      {ROOMS.map(r => <SelectItem key={r} value={r}>{r}（{ROOM_ADDRESS_HINT[r] ?? (r === "朧月" ? "706号室" : "")}）</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                </div>
-                {editingId ? <div>
-                  <Label>エスたま公開表示の最終確認</Label>
-                  <div className="mt-1 space-y-2 rounded-md border p-3 text-sm">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-muted-foreground">自動同期</span>
-                      <span>{form.estama_registered ? "完了" : "未完了"}</span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant={form.estama_human_confirmed ? "destructive" : "outline"}
-                      className="w-full"
-                      onClick={() => setForm({ ...form, estama_human_confirmed: !form.estama_human_confirmed })}
-                    >
-                      {form.estama_human_confirmed ? (
-                        <><Check className="mr-1 h-4 w-4 stroke-[3]" />確認済み（赤チェック）</>
-                      ) : (
-                        "公開ページを確認済みにする"
+                  {/* 1タップで選べるよう、セレクトではなくラジオボタンで並べる（住所のヒント付き） */}
+                  <RadioGroup
+                    value={form.room || "none"}
+                    onValueChange={(value) => setForm({ ...form, room: value === "none" ? "" : value })}
+                    className="mt-1 grid grid-cols-2 gap-2"
+                  >
+                    {ROOMS.map((r, index) => {
+                      const hint = ROOM_ADDRESS_HINT[r] ?? (r === "朧月" ? "706号室" : "");
+                      const selected = form.room === r;
+                      return (
+                        <label
+                          key={r}
+                          htmlFor={`shift-room-${index}`}
+                          className={cn(
+                            "flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2.5 text-sm transition-colors",
+                            selected ? "border-primary bg-primary/5" : "hover:bg-muted/50",
+                          )}
+                        >
+                          <RadioGroupItem id={`shift-room-${index}`} value={r} />
+                          <span className="min-w-0">
+                            <span className="block font-medium">{r}</span>
+                            {hint && <span className="block text-[11px] text-muted-foreground">{hint}</span>}
+                          </span>
+                        </label>
+                      );
+                    })}
+                    <label
+                      htmlFor="shift-room-none"
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2 rounded-md border px-3 py-2.5 text-sm transition-colors",
+                        !form.room ? "border-primary bg-primary/5" : "hover:bg-muted/50",
                       )}
-                    </Button>
-                    <p className="text-xs text-muted-foreground">
-                      エスたまの公開ページに出勤が表示されていることを人が確認してから押してください。
-                    </p>
-                  </div>
-                </div> : (
-                  <div className="rounded-md border px-3 py-2 text-sm text-muted-foreground">
-                    エスたまへの自動同期後、シフトを再度開いて公開表示を最終確認できます。
-                  </div>
-                )}
+                    >
+                      <RadioGroupItem id="shift-room-none" value="none" />
+                      <span className="min-w-0">
+                        <span className="block font-medium">未設定</span>
+                        <span className="block text-[11px] text-muted-foreground">あとで決める</span>
+                      </span>
+                    </label>
+                  </RadioGroup>
+                </div>
                 {ESTHE_RANKING_ACTIVE && (
                   <div>
                     <Label>エスランに登録</Label>
