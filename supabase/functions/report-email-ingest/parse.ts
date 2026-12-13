@@ -41,6 +41,7 @@ export interface EstamaReservationEmail {
   courseLabel: string | null;
   courseMinutes: number | null;
   coursePrice: number | null;
+  optionLabel: string | null;
   nominationFee: number | null;
   totalPrice: number | null;
   coupon: string | null;
@@ -242,6 +243,8 @@ export function parseEstamaReservationEmail(email: ReportEmail): EstamaReservati
   const courseBlock = sectionBody(body, "ご希望コース");
   const courseLabel = courseBlock?.split("\n").map((line) => line.trim()).find(Boolean) || null;
   const courseMinutes = courseLabel ? Number(courseLabel.match(/[（(](\d+)分[）)]/)?.[1] || "") || null : null;
+  // ■オプション：の欄（実際は「オプションパック-牡丹-」「【W限定オプションパック-双艶-】」など）
+  const optionLabel = sectionBody(body, "オプション")?.split("\n").map((line) => line.trim()).find(Boolean) || null;
   const couponBlock = sectionBody(body, "ご希望のクーポン") || "";
   const coupon = couponBlock.split("\n")
     .map((line) => line.trim())
@@ -260,6 +263,7 @@ export function parseEstamaReservationEmail(email: ReportEmail): EstamaReservati
     courseLabel,
     courseMinutes,
     coursePrice: yen(body.match(/【コース料金】([^\n]+)/)?.[1]),
+    optionLabel,
     nominationFee: yen(body.match(/【指名料】([^\n]+)/)?.[1]),
     totalPrice: yen(body.match(/合計金額[：:]([^\n]+)/)?.[1]),
     coupon,

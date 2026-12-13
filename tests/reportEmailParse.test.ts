@@ -54,6 +54,7 @@ SMSでお願いします。
     courseLabel: "艶華コース(70分)",
     courseMinutes: 70,
     coursePrice: 20000,
+    optionLabel: null,
     nominationFee: 1000,
     totalPrice: 21000,
     coupon: "新規割／ご新規様1000円オフ",
@@ -118,6 +119,7 @@ test("クーポン欄がないメールでもコースと料金を読み取る",
   if (!("error" in result)) {
     assert.equal(result.courseLabel, "艶華コース(80分)");
     assert.equal(result.courseMinutes, 80);
+    assert.equal(result.optionLabel, "オプションパック-牡丹-");
     assert.equal(result.coupon, null);
     assert.equal(result.requestNote, null);
     assert.equal(result.totalPrice, 30000);
@@ -162,6 +164,7 @@ Wセラピストコース(80分)
     assert.equal(result.courseLabel, "Wセラピストコース(80分)");
     assert.equal(result.courseMinutes, 80);
     assert.equal(result.coursePrice, 38000);
+    assert.equal(result.optionLabel, "【W限定オプションパック-双艶-】");
     assert.equal(result.coupon, null);
     assert.equal(result.totalPrice, 59000);
   }
