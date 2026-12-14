@@ -169,7 +169,7 @@ export function TherapistCashReturns({ token, reservations }: { token: string; r
                 className="w-32"
                 type="number"
                 min="0"
-                step="100"
+                step="1"
                 inputMode="numeric"
                 placeholder="金額（円）"
                 value={amount}

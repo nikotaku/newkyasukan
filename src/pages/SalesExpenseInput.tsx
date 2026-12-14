@@ -132,7 +132,7 @@ function ExpenseForm({
       </div>
       <div>
         <Label>金額</Label>
-        <Input type="number" min="0" step="100" value={form.amount || ""} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} />
+        <Input type="number" min="0" step="1" inputMode="numeric" value={form.amount || ""} onChange={(e) => setForm({ ...form, amount: Number(e.target.value) })} />
       </div>
       <div>
         <Label>支払方法</Label>
