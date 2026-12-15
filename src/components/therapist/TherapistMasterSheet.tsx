@@ -7,7 +7,7 @@ import { rateSheetPng } from "@/lib/rateSheet";
 interface SheetRecords {
   courses: CourseRecord[]; options: OptionRecord[]; nominations: NominationRecord[];
   discounts: DiscountRecord[]; payments: PaymentRecord[];
-  deductions: unknown[]; allowances: unknown[]; referrals: unknown[];
+  deductions: unknown[]; allowances: unknown[];
 }
 
 export function TherapistMasterSheet({ token }: { token: string }) {
@@ -24,8 +24,7 @@ export function TherapistMasterSheet({ token }: { token: string }) {
       const row = data as unknown as SheetRecords;
       const sections = masterSheetSections(rowsFromRecords(row.courses, row.options, row.nominations),
         discountRowsFromRecords(row.discounts), paymentRowsFromRecords(row.payments),
-        toPayItems(row.deductions, "deduction_type", "rule"), toPayItems(row.allowances, "allowance_type", null),
-        toPayItems(row.referrals, null, "note"));
+        toPayItems(row.deductions, "deduction_type", "rule"), toPayItems(row.allowances, "allowance_type", null));
       const today = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "2-digit", day: "2-digit" });
       const blob = await rateSheetPng(renderMasterSheet(sections, today));
       if (active) { url = URL.createObjectURL(blob); setImage(url); }
