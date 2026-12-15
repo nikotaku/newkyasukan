@@ -44,9 +44,11 @@ interface Props {
   onChange: (next: EstamaCoverSyncSettings) => void;
   /** 保存済みの内容で「今すぐ反映」を押したとき（親がAPIを呼ぶ） */
   onSyncNow: () => Promise<{ queued?: boolean; skipped?: boolean; reason?: string }>;
+  /** 保存で反映を依頼したときに増える。変わったら履歴を読み直して結果を追う */
+  watchKey?: number;
 }
 
-export function EstamaCoverSyncCard({ storeId, value, savedEnabled, onChange, onSyncNow }: Props) {
+export function EstamaCoverSyncCard({ storeId, value, savedEnabled, onChange, onSyncNow, watchKey = 0 }: Props) {
   const [rotations, setRotations] = useState<Rotation[]>([]);
   const [requesting, setRequesting] = useState(false);
   const [waiting, setWaiting] = useState(false);
@@ -85,6 +87,13 @@ export function EstamaCoverSyncCard({ storeId, value, savedEnabled, onChange, on
       }, step * 20_000));
     }
   }, [load]);
+
+  // 保存から反映を依頼したときも、カードの履歴を読み直して結果を追う
+  useEffect(() => {
+    if (!watchKey) return;
+    void load();
+    watch();
+  }, [watchKey, load, watch]);
 
   const toggleSlot = (slot: number, checked: boolean) => {
     const slots = checked
