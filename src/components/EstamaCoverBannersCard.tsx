@@ -108,6 +108,8 @@ export function EstamaCoverBannersCard({ storeId, value, savedEnabled, onChange 
         <CardDescription>
           上の「セラピストのバナー」と同じバナー（同じ並び・同じ写真）を、エステ魂の店舗ページ上部のカバー画像にも毎日入れます（朝10時以降に1日1回）。
           「最短◯時〜」は1日の中で変わるので、エステ魂には出しません。出た日は露出ノルマの「エスたまトップバナー」に自動で記録されます。
+          <br />
+          上の「エステ魂のトップバナー（HPと自動連動）」がオンのあいだは、こちらの毎日の入れ替えは動きません（オフのままで大丈夫です）。
           切り替えたら右上の「保存」で反映されます。
         </CardDescription>
       </CardHeader>
@@ -140,7 +142,7 @@ export function EstamaCoverBannersCard({ storeId, value, savedEnabled, onChange 
             <p>
               <span className="font-medium">{latest.rotation_date}</span>：
               {latest.requested_at && latest.status !== "running" ? "反映待ち（5分ほど）" : STATUS_LABEL[latest.status]}
-              {latest.cast_names.length ? `　${latest.slots.map((slot, index) => `${slot}枠目 ${latest.cast_names[index] ?? ""}`).join("・")}` : ""}
+              {latest.cast_names.length ? ` ${latest.slots.map((slot, index) => `${slot}枠目 ${latest.cast_names[index] ?? ""}`).join("・")}` : ""}
             </p>
             {latest.error && <p className="text-xs text-muted-foreground">{latest.error}</p>}
             {latest.image_urls.length > 0 && (
