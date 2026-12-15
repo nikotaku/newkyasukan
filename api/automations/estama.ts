@@ -16,6 +16,7 @@ import { describeError } from "../../server/estama-error.js";
 import { processO2StoreAvailabilityPost } from "../../server/o2-store-availability.js";
 import { postEstamaStoreNews } from "../../server/estama-store-news.js";
 import { publishStoreNewsToO2 } from "../../server/o2-store-news.js";
+import { requestHpBannerEstamaSync } from "../../server/estama-hp-banner-sync.js";
 import { runCrossPostWorker } from "../../server/cross-post-worker.js";
 
 export const config = { maxDuration: 300 };
@@ -227,6 +228,25 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
     }
 
     const action = stringValue(source.action);
+    if (action === "sync-cover-banners") {
+      // HPのトップバナーをエステ魂の店舗ページ上部（3枠）へ同じ並びで揃える（管理画面の保存・「今すぐ反映」から）
+      if (req.method !== "POST") {
+        res.setHeader("Allow", "POST");
+        res.status(405).json({ error: "Method not allowed" });
+        return;
+      }
+      const result = await requestHpBannerEstamaSync(getAdminClient(), storeId, {
+        runInBackground: (work) => runInBackground(
+          "estama_cover_sync",
+          work.then((value) => [{
+            id: "cover-banners",
+            status: String((value as { status?: string } | null)?.status ?? "done"),
+          }]),
+        ),
+      });
+      res.status(result.statusCode).json(result.body);
+      return;
+    }
     if (action === "store-news") {
       if (req.method !== "POST") {
         res.setHeader("Allow", "POST");

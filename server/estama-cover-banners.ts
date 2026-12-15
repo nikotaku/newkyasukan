@@ -1,20 +1,33 @@
-// エステ魂のカバー画像（店舗プロフィール「集客用 カバー画像」の3枠。店舗ページ上部のスライド）を、
-// HPのトップバナーと同じセラピストのバナーで入れ替える。
-//   pg_cron（private.dispatch_estama_cover_banners）→ /api/cron/estama-appeal?action=estama-scout（mode: cover-banners）
-//   1. その営業日の出勤から、HPと同じ決め方（castHeroBannersForDay）でバナーを並べ、設定の枠の数だけ先頭から使う。
-//      枠が余ればHPの画像バナー（stores.settings.hero_banners）を入れる（HPのトップと同じ並び）
-//   2. HPの /banner-render（1000×500）をブラウザで開いて撮る（HPと同じデザイン・同じ写真）
-//   3. エステ魂の /admin/shop/profile/edit/ で、その枠に画像を入れて「保存する」（「保存と同時に上位表示する」は外す）
-//   4. 店舗ページで画像が替わったことを確かめて、RPC finish_estama_cover_rotation に記録（露出ノルマも）
+// エステ魂のカバー画像（店舗プロフィール「集客用 カバー画像」の3枠。店舗ページ上部のスライド）を、HPのトップバナーと揃える。
+//   呼び出し：HPのトップバナー管理画面の保存／「今すぐ反映」（api/automations/estama.ts の sync-cover-banners）
+//               → automation_jobs(estama_task, mode: cover-banners) → GitHub Actions の直接実行、
+//               または pg_cron（private.dispatch_estama_cover_banners）→ /api/cron/estama-appeal?action=estama-scout
+//   モードは設定で決まる（server/estama-cover-slots.ts の parseEstamaCoverSync）
+//   ・estama_cover_sync がオン（既定）：HPのトップバナー（stores.settings.hero_banners）を上から順に、選んだ枠へ同じ並びで入れる。
+//     農さんの「HPのトップバナーとえすたまのトップバナーは揃えて自動連動」はこちら
+//   ・estama_cover_banners だけがオン（毎日の入れ替え・既定オフ）：その営業日の出勤から、HPと同じ決め方（castHeroBannersForDay）で
+//     バナーを並べ、設定の枠の数だけ先頭から使う。枠が余ればHPの画像バナーを入れる
+//   1. HPの /banner-render（1000×500）をブラウザで開いて撮る（セラピストのバナーはHPと同じデザイン・同じ写真）。
+//      HPの画像バナーは、その画像を1000×500に収めて撮る
+//   2. エステ魂の /admin/shop/profile/edit/ で、その枠に画像を入れて「保存する」（「保存と同時に上位表示する」は外す）
+//   3. 保存できたかを編集画面で確かめて、RPC finish_estama_cover_rotation に記録（セラピストのバナーは露出ノルマも）
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Page } from "playwright-core";
 import { castHeroBannersForDay, type BannerShiftRow } from "../src/lib/castHeroBanners.js";
-import { assignCoverSlots, bannerRenderUrl, heroBannerImages, type CoverAssignment } from "./estama-cover-slots.js";
+import {
+  assignCoverSlots,
+  bannerRenderUrl,
+  heroBannerImages,
+  parseEstamaCoverSync,
+  syncCoverAssignments,
+  type CoverAssignment,
+} from "./estama-cover-slots.js";
 import {
   connectSession,
   createBrowserSession,
   disconnect,
   ensureAdminLogin,
+  hasLocalEstamaBrowser,
   LoginRequiredError,
   releaseSession,
   type Connection,
@@ -46,10 +59,10 @@ async function loadDayBanners(client: SupabaseClient, storeId: string, date: str
   return castHeroBannersForDay((data ?? []) as unknown as BannerShiftRow[], date, Number.MAX_SAFE_INTEGER);
 }
 
-async function loadHeroImages(client: SupabaseClient, storeId: string) {
+async function loadStoreSettings(client: SupabaseClient, storeId: string) {
   const { data, error } = await client.from("stores").select("settings").eq("id", storeId).maybeSingle();
   if (error) throw new Error(`HPのバナーを読めませんでした：${error.message}`);
-  return heroBannerImages((data?.settings as { hero_banners?: unknown } | null)?.hero_banners);
+  return (data?.settings ?? {}) as { hero_banners?: unknown; estama_cover_sync?: unknown; estama_cover_banners?: unknown };
 }
 
 /** HPの画像バナーを 1000×500 に収めて（はみ出しは切る）PNGにする */
@@ -142,7 +155,10 @@ async function readPublicCovers(page: Page, shopId: string) {
 }
 
 export async function rotateEstamaCoverBanners(client: SupabaseClient, runToken: string, connection: Connection) {
-  if (!connection.browserbase_context_id) throw new LoginRequiredError("Browserbaseの保存済みログイン情報がありません");
+  // GitHub Actions の直接実行はその場の Chromium を使うので、Browserbase の接続はいらない
+  if (!connection.browserbase_context_id && !hasLocalEstamaBrowser()) {
+    throw new LoginRequiredError("Browserbaseの保存済みログイン情報がありません");
+  }
   const { data: startData, error: startError } = await client.rpc("start_estama_cover_rotation", { p_run_token: runToken });
   if (startError) throw new Error(`開始できませんでした：${startError.message}`);
   const started = startData as StartedRotation;
@@ -153,21 +169,35 @@ export async function rotateEstamaCoverBanners(client: SupabaseClient, runToken:
       p_slots: assignments.map((item) => item.slot),
       // 露出ノルマに記録するのはセラピストのバナーだけ（HPの画像バナーは名前を「HPバナー」で残す）
       p_cast_ids: assignments.flatMap((item) => (item.banner ? [item.banner.castId] : [])),
-      p_cast_names: assignments.map((item) => item.banner?.name ?? "HPバナー"),
+      p_cast_names: assignments.map((item, index) => item.banner?.name ?? `HPバナー${assignments.length > 1 ? index + 1 : ""}`),
       p_image_urls: imageUrls,
       p_error: error ?? null,
     });
     if (finishError) console.error(JSON.stringify({ level: "error", msg: "estama_cover_finish_failed", error: finishError.message }));
   };
 
-  if (!started.enabled) {
+  const settings = await loadStoreSettings(client, started.storeId);
+  const heroImages = heroBannerImages(settings.hero_banners);
+  const sync = parseEstamaCoverSync(settings.estama_cover_sync);
+  // HPのトップバナーと揃える連動がオンなら、そちらを優先する（毎日の入れ替えはオンでも動かさない）
+  const syncMode = sync.enabled;
+
+  if (!syncMode && !started.enabled) {
     await finish("skipped", [], [], "設定がオフです");
     return { status: "skipped", reason: "disabled" };
   }
-  const banners = await loadDayBanners(client, started.storeId, started.date);
-  const assignments = assignCoverSlots(started.slots, banners, await loadHeroImages(client, started.storeId));
+  const assignments = syncMode
+    ? syncCoverAssignments(sync.slots, heroImages)
+    : assignCoverSlots(started.slots, await loadDayBanners(client, started.storeId, started.date), heroImages);
   if (!assignments.length) {
-    await finish("skipped", [], [], "今日の出勤にバナーの素材があるセラピストがいなく、HPの画像バナーもありません（カバー画像はそのまま）");
+    await finish(
+      "skipped",
+      [],
+      [],
+      syncMode
+        ? "HPのトップバナーがまだありません（カバー画像はそのまま）"
+        : "今日の出勤にバナーの素材があるセラピストがいなく、HPの画像バナーもありません（カバー画像はそのまま）",
+    );
     return { status: "skipped", reason: "no-banners" };
   }
 
@@ -221,7 +251,13 @@ export async function rotateEstamaCoverBanners(client: SupabaseClient, runToken:
       }
       const publicCovers = connection.shop_id ? await readPublicCovers(page, String(connection.shop_id)).catch(() => []) : [];
       await finish("done", assignments, imageUrls);
-      return { status: "done", slots: assignments.map((item) => item.slot), casts: assignments.map((item) => item.banner?.name ?? "HPバナー"), publicCovers: publicCovers.length };
+      return {
+        status: "done",
+        mode: syncMode ? "sync" : "rotate",
+        slots: assignments.map((item) => item.slot),
+        casts: assignments.map((item, index) => item.banner?.name ?? `HPバナー${assignments.length > 1 ? index + 1 : ""}`),
+        publicCovers: publicCovers.length,
+      };
     } finally {
       await disconnect(browser);
     }

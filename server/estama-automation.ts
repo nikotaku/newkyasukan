@@ -271,6 +271,11 @@ export function useLocalEstamaBrowser(provider: LocalEstamaBrowser | null) {
   localEstamaBrowser = provider;
 }
 
+/** GitHub Actions の直接実行（その場の Chromium）で動いているか（Browserbase の接続がなくても画面を開ける） */
+export function hasLocalEstamaBrowser() {
+  return localEstamaBrowser !== null;
+}
+
 export async function createBrowserSession(
   contextId: string | null,
   keepAlive = false,

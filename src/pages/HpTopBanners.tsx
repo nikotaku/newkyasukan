@@ -27,6 +27,8 @@ import { normalizeHeroBanners } from "@/lib/heroBanners";
 import { uploadImageWithVariants } from "@/lib/castPhotoUpload";
 import { StorageImage } from "@/components/StorageImage";
 import { EstamaCoverBannersCard, parseEstamaCoverSettings } from "@/components/EstamaCoverBannersCard";
+import { EstamaCoverSyncCard } from "@/components/EstamaCoverSyncCard";
+import { parseEstamaCoverSync } from "@/lib/estamaCoverSync";
 
 interface HeroVideoSettings {
   enabled: boolean;
@@ -38,6 +40,7 @@ interface StoreSettings extends Record<string, Json | undefined> {
   hero_banners?: string[];
   hero_video?: Partial<HeroVideoSettings>;
   cast_hero_banners?: boolean;
+  estama_cover_sync?: { enabled?: boolean; slots?: number[] };
 }
 
 const DEFAULT_HERO_VIDEO: HeroVideoSettings = {
@@ -57,6 +60,7 @@ export default function HpTopBanners({ embedded = false }: { embedded?: boolean 
   const [heroVideo, setHeroVideo] = useState<HeroVideoSettings>(DEFAULT_HERO_VIDEO);
   const [storeSettings, setStoreSettings] = useState<StoreSettings>({});
   const [savedCoverEnabled, setSavedCoverEnabled] = useState(false);
+  const [savedCoverSync, setSavedCoverSync] = useState(parseEstamaCoverSync(undefined));
   const [storeName, setStoreName] = useState("店舗");
   const [customDomain, setCustomDomain] = useState<string | null>(null);
   const dragIndex = useRef<number | null>(null);
@@ -97,6 +101,7 @@ export default function HpTopBanners({ embedded = false }: { embedded?: boolean 
 
     setStoreSettings(settings);
     setSavedCoverEnabled(parseEstamaCoverSettings(settings.estama_cover_banners).enabled);
+    setSavedCoverSync(parseEstamaCoverSync(settings.estama_cover_sync));
     setStoreName(data.name);
     setCustomDomain(data.custom_domain);
     setBanners(configuredBanners);
@@ -189,13 +194,32 @@ export default function HpTopBanners({ embedded = false }: { embedded?: boolean 
     });
   };
 
+  /** エステ魂のトップバナーをHPと同じ並びにする依頼（数分後にエステ魂へ入る） */
+  const requestEstamaCoverSync = useCallback(async () => {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error("ログインが期限切れです");
+    const response = await fetch("/api/automations/estama", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify({ action: "sync-cover-banners", storeId }),
+    });
+    const result = await response.json().catch(() => ({})) as {
+      queued?: boolean; skipped?: boolean; reason?: string; error?: string;
+    };
+    if (!response.ok) throw new Error(result.error || "エステ魂への反映を依頼できませんでした");
+    return result;
+  }, [storeId]);
+
   const saveSettings = async () => {
     setSaving(true);
     const normalizedBanners = normalizeHeroBanners(banners);
+    const previousBanners = normalizeHeroBanners(storeSettings.hero_banners);
+    const nextCoverSync = parseEstamaCoverSync(storeSettings.estama_cover_sync);
     const nextSettings: StoreSettings = {
       ...storeSettings,
       hero_banners: normalizedBanners,
       cast_hero_banners: storeSettings.cast_hero_banners !== false,
+      estama_cover_sync: { enabled: nextCoverSync.enabled, slots: nextCoverSync.slots },
       hero_video: {
         enabled: heroVideo.enabled,
         url: heroVideo.url.trim(),
@@ -219,8 +243,27 @@ export default function HpTopBanners({ embedded = false }: { embedded?: boolean 
 
     setStoreSettings(nextSettings);
     setSavedCoverEnabled(parseEstamaCoverSettings(nextSettings.estama_cover_banners).enabled);
+    setSavedCoverSync(nextCoverSync);
     toast.success("トップページのバナー設定を保存しました");
     setSaving(false);
+
+    // HPのバナーが変わり、エステ魂との連動がオンなら、エステ魂のトップバナーも同じ並びに差し替える
+    const bannersChanged = JSON.stringify(normalizedBanners) !== JSON.stringify(previousBanners)
+      || !savedCoverSync.enabled;
+    if (nextCoverSync.enabled && bannersChanged) {
+      try {
+        const result = await requestEstamaCoverSync();
+        if (result.skipped) {
+          toast.message("エステ魂との連動はオフになっているため、エステ魂は変えていません");
+        } else if (result.queued) {
+          toast.success("エステ魂のトップバナーも同じ画像に差し替えます（数分かかります）");
+        }
+      } catch (error) {
+        toast.warning(
+          `HPのバナーは保存できました。エステ魂への反映依頼は失敗しました：${error instanceof Error ? error.message : "不明なエラー"}`,
+        );
+      }
+    }
   };
 
   return (
@@ -262,6 +305,19 @@ export default function HpTopBanners({ embedded = false }: { embedded?: boolean 
             </CardDescription>
           </CardHeader>
         </Card>
+
+        {storeId && (
+          <EstamaCoverSyncCard
+            storeId={storeId}
+            value={parseEstamaCoverSync(storeSettings.estama_cover_sync)}
+            savedEnabled={savedCoverSync.enabled}
+            onChange={(next) => setStoreSettings((current) => ({
+              ...current,
+              estama_cover_sync: { enabled: next.enabled, slots: next.slots },
+            }))}
+            onSyncNow={requestEstamaCoverSync}
+          />
+        )}
 
         {storeId && (
           <EstamaCoverBannersCard

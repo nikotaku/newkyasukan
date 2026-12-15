@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { assignCoverSlots, bannerRenderUrl, heroBannerImages } from "../server/estama-cover-slots.ts";
+import { assignCoverSlots, bannerRenderUrl, heroBannerImages, parseEstamaCoverSync, syncCoverAssignments } from "../server/estama-cover-slots.ts";
 
 const banner = (castId: string) => ({
   castId, name: castId, age: null, image: `https://x/${castId}.jpg`, copy: "", start: "12:00", end: "20:00", isNewcomer: false,
@@ -37,4 +37,43 @@ test("カバー画像：セラピストのバナーの後の空いた枠にHPの
 test("HPの画像バナー：https の画像だけ・重複なし", () => {
   assert.deepEqual(heroBannerImages(["https://x/a.png", "http://x/b.png", "https://x/a.png", { image_url: "https://x/c.png" }, 3]), ["https://x/a.png", "https://x/c.png"]);
   assert.deepEqual(heroBannerImages(null), []);
+});
+
+test("HPとエステ魂の連動：設定が無い店舗は「連動する・1〜3枠」", () => {
+  assert.deepEqual(parseEstamaCoverSync(undefined), { enabled: true, slots: [1, 2, 3] });
+  assert.deepEqual(parseEstamaCoverSync({}), { enabled: true, slots: [1, 2, 3] });
+});
+
+test("HPとエステ魂の連動：明示的にオフにした店舗はオフ", () => {
+  assert.equal(parseEstamaCoverSync({ enabled: false }).enabled, false);
+  assert.deepEqual(parseEstamaCoverSync({ enabled: true, slots: [3, 1, 1, 9] }).slots, [1, 3]);
+  assert.deepEqual(parseEstamaCoverSync({ enabled: true, slots: [] }).slots, [1, 2, 3]);
+});
+
+test("HPとエステ魂の連動：HPのバナーを上から順に、選んだ枠へ入れる", () => {
+  const images = ["https://x/1.jpg", "https://x/2.jpg", "https://x/3.jpg"];
+  assert.deepEqual(
+    syncCoverAssignments([1, 2, 3], images).map((item) => [item.slot, item.imageUrl]),
+    [[1, "https://x/1.jpg"], [2, "https://x/2.jpg"], [3, "https://x/3.jpg"]],
+  );
+  // 画像が枠より少ないときは、余った枠はそのまま（触らない）
+  assert.deepEqual(
+    syncCoverAssignments([1, 2, 3], images.slice(0, 2)).map((item) => item.slot),
+    [1, 2],
+  );
+  // 枠が画像より少ないときは、先頭の枠だけ
+  assert.deepEqual(
+    syncCoverAssignments([2, 3], images).map((item) => [item.slot, item.imageUrl]),
+    [[2, "https://x/1.jpg"], [3, "https://x/2.jpg"]],
+  );
+  assert.deepEqual(syncCoverAssignments([1, 2, 3], []), []);
+});
+
+test("画面側の読み取りはサーバー側と同じ結果になる", async () => {
+  const ui = await import("../src/lib/estamaCoverSync.ts");
+  const inputs = [undefined, {}, { enabled: false }, { enabled: true, slots: [] }, { slots: [3, 1, 1, 9] }, { enabled: true, slots: [2] }];
+  for (const input of inputs) {
+    assert.deepEqual(ui.parseEstamaCoverSync(input), parseEstamaCoverSync(input));
+  }
+  assert.deepEqual(ui.ESTAMA_COVER_SLOTS, [1, 2, 3]);
 });
