@@ -132,14 +132,94 @@ test("findAdjustmentCandidates: 同日の他セラピスト（希望時刻の前
     reservations,
   });
 
+  // cast-a は 18:00 の予約（〜19:20＋20分）が空く 19:40 が同日の次の枠、その次が 21:20
   // cast-b は 17:00 の予約（〜18:20＋20分=18:40）が空く 18:40 が希望にいちばん近い
   assert.deepEqual(
     candidates.map((c) => [c.kind, c.date, c.castName, formatClockLabel(c.start)]),
     [
+      ["same_cast_same_day", "2026-12-12", "北乃みか", "19:40"],
+      ["same_cast_same_day", "2026-12-12", "北乃みか", "21:20"],
       ["other_cast", "2026-12-12", "早川みな", "18:40"],
       ["other_cast", "2026-12-12", "白石もえ", "19:00"],
       ["same_cast", "2026-12-13", "北乃みか", "18:00"],
     ],
+  );
+});
+
+test("findAdjustmentCandidates: 同日・同じセラピストは希望時刻より後の次の枠を近い順に出す", () => {
+  const shifts: CandidateShift[] = [
+    shift({ castId: "cast-a", castName: "桐生まい", start: 12 * 60, end: 22 * 60 }),
+  ];
+  const reservations: CandidateReservation[] = [
+    // 16:00〜17:20 ＋準備20分 → 17:40 から空く
+    reservation({ castId: "cast-a", start: 16 * 60, duration: 80 }),
+  ];
+  const candidates = findAdjustmentCandidates({
+    date: "2026-12-12",
+    start: 16 * 60,
+    duration: 80,
+    castId: "cast-a",
+    shifts,
+    reservations,
+  });
+
+  // 希望時刻（16:00）自体は候補にせず、空く 17:40 から。次の枠は 17:40＋80＋20=19:20
+  assert.deepEqual(
+    candidates.slice(0, 2).map((c) => [c.kind, formatClockLabel(c.start), c.castName]),
+    [
+      ["same_cast_same_day", "17:40", "桐生まい"],
+      ["same_cast_same_day", "19:20", "桐生まい"],
+    ],
+  );
+});
+
+test("findAdjustmentCandidates: 同日の同セラピストに次の枠がなければ出さない（翌日だけ）", () => {
+  const shifts: CandidateShift[] = [
+    // この日は 18:00 で退勤、希望は 17:30〜90分 → 収まらない
+    shift({ castId: "cast-a", castName: "桐生まい", start: 12 * 60, end: 18 * 60 }),
+    shift({
+      castId: "cast-a",
+      castName: "桐生まい",
+      date: "2026-12-13",
+      start: 12 * 60,
+      end: 22 * 60,
+    }),
+  ];
+  const candidates = findAdjustmentCandidates({
+    date: "2026-12-12",
+    start: 17 * 60 + 30,
+    duration: 90,
+    castId: "cast-a",
+    shifts,
+    reservations: [],
+  });
+  assert.equal(candidates.filter((c) => c.kind === "same_cast_same_day").length, 0);
+  assert.deepEqual(
+    candidates.map((c) => [c.kind, c.date]),
+    [["same_cast", "2026-12-13"]],
+  );
+});
+
+test("findAdjustmentCandidates: 店舗の準備間隔（intervalMinutes）を空き枠に使う", () => {
+  const shifts: CandidateShift[] = [
+    shift({ castId: "cast-a", castName: "桐生まい", start: 12 * 60, end: 22 * 60 }),
+  ];
+  const reservations: CandidateReservation[] = [
+    reservation({ castId: "cast-a", start: 16 * 60, duration: 60 }),
+  ];
+  const base = {
+    date: "2026-12-12",
+    start: 16 * 60,
+    duration: 60,
+    castId: "cast-a",
+    shifts,
+    reservations,
+  };
+  // 準備20分なら 17:20 から、30分なら 17:30 から
+  assert.equal(formatClockLabel(findAdjustmentCandidates(base)[0].start), "17:20");
+  assert.equal(
+    formatClockLabel(findAdjustmentCandidates({ ...base, intervalMinutes: 30 })[0].start),
+    "17:30",
   );
 });
 
@@ -205,6 +285,56 @@ test("findAdjustmentCandidates: 深夜の希望（25:30）も営業日の分で�
   assert.equal(candidates.length, 1);
   assert.equal(candidates[0].start, 25 * 60 + 30);
   assert.equal(candidateLabel(candidates[0]), "12/12(土) 01:30〜 早川みな");
+});
+
+test("buildShiftProposalSms: 同日・同じセラピストの枠だけなら「同日の下記のお時間」と書く", () => {
+  const text = buildShiftProposalSms({
+    customerName: "土方",
+    date: "2026-12-15",
+    start: 16 * 60,
+    castName: "桐生まい",
+    candidates: [
+      {
+        kind: "same_cast_same_day",
+        date: "2026-12-15",
+        start: 17 * 60 + 30,
+        castId: "cast-a",
+        castName: "桐生まい",
+      },
+    ],
+  });
+  assert.match(text, /^土方様/);
+  assert.match(text, /あいにく桐生まいはそのお時間が埋まっております。/);
+  assert.match(text, /同日の下記のお時間でしたらご案内できます。/);
+  assert.match(text, /① 12\/15\(火\) 17:30〜 桐生まい/);
+});
+
+test("buildShiftProposalSms: 同日の同セラピストと他のセラピストが混ざるときは「同日の枠を含め」と書く", () => {
+  const text = buildShiftProposalSms({
+    customerName: "土方",
+    date: "2026-12-15",
+    start: 16 * 60,
+    castName: "桐生まい",
+    candidates: [
+      {
+        kind: "same_cast_same_day",
+        date: "2026-12-15",
+        start: 17 * 60 + 30,
+        castId: "cast-a",
+        castName: "桐生まい",
+      },
+      {
+        kind: "other_cast",
+        date: "2026-12-15",
+        start: 16 * 60,
+        castId: "cast-b",
+        castName: "早川みな",
+      },
+    ],
+  });
+  assert.match(text, /同日の枠を含め、下記でしたらご案内できます。/);
+  assert.match(text, /① 12\/15\(火\) 17:30〜 桐生まい/);
+  assert.match(text, /② 12\/15\(火\) 16:00〜 早川みな/);
 });
 
 test("buildShiftProposalSms: お客様名・希望日時・セラピスト名・候補①②③を入れる", () => {

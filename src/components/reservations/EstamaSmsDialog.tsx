@@ -28,6 +28,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  CANDIDATE_KIND_LABEL,
   DECLINE_REASON_META,
   buildDeclineSms,
   buildShiftProposalSms,
@@ -313,9 +314,7 @@ export function EstamaSmsDialog({
                           variant="outline"
                           className="shrink-0 text-[10px]"
                         >
-                          {candidate.kind === "same_cast"
-                            ? "翌日・同じセラピスト"
-                            : "同日・他のセラピスト"}
+                          {CANDIDATE_KIND_LABEL[candidate.kind]}
                         </Badge>
                       </button>
                     );
