@@ -28,7 +28,8 @@ export function toPayItems(rows: unknown[] | null, typeKey: string | null, noteK
   });
 }
 
-export function masterSheetSections(savedRates: RateRow[], savedDiscounts: DiscountRow[], savedPayments: PaymentRow[], deductions: PayItem[], allowances: PayItem[], referrals: PayItem[]): SheetSection[] {
+// referrals（広告費・紹介）はお店の内部の費用なので、セラピストのマイページでは渡さない（表ごと出さない）
+export function masterSheetSections(savedRates: RateRow[], savedDiscounts: DiscountRow[], savedPayments: PaymentRow[], deductions: PayItem[], allowances: PayItem[], referrals?: PayItem[]): SheetSection[] {
     const rateSection = (kind: RateKind): SheetSection => ({
       title: RATE_KIND_LABEL[kind],
       headers: ["内容", "料金", "バック", "店落ち"],
@@ -62,7 +63,7 @@ export function masterSheetSections(savedRates: RateRow[], savedDiscounts: Disco
       },
       payItems("控除", deductions, "決まり"),
       payItems("手当", allowances, ""),
-      payItems("広告費（紹介）", referrals, "メモ"),
+      ...(referrals ? [payItems("広告費（紹介）", referrals, "メモ")] : []),
     ];
 }
 
