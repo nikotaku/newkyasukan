@@ -61,6 +61,7 @@ export default function HpTopBanners({ embedded = false }: { embedded?: boolean 
   const [storeSettings, setStoreSettings] = useState<StoreSettings>({});
   const [savedCoverEnabled, setSavedCoverEnabled] = useState(false);
   const [savedCoverSync, setSavedCoverSync] = useState(parseEstamaCoverSync(undefined));
+  const [coverSyncWatch, setCoverSyncWatch] = useState(0);
   const [storeName, setStoreName] = useState("店舗");
   const [customDomain, setCustomDomain] = useState<string | null>(null);
   const dragIndex = useRef<number | null>(null);
@@ -256,6 +257,7 @@ export default function HpTopBanners({ embedded = false }: { embedded?: boolean 
         if (result.skipped) {
           toast.message("エステ魂との連動はオフになっているため、エステ魂は変えていません");
         } else if (result.queued) {
+          setCoverSyncWatch((count) => count + 1);
           toast.success("エステ魂のトップバナーも同じ画像に差し替えます（数分かかります）");
         }
       } catch (error) {
@@ -316,6 +318,7 @@ export default function HpTopBanners({ embedded = false }: { embedded?: boolean 
               estama_cover_sync: { enabled: next.enabled, slots: next.slots },
             }))}
             onSyncNow={requestEstamaCoverSync}
+            watchKey={coverSyncWatch}
           />
         )}
 
