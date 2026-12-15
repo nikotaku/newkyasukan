@@ -4,14 +4,20 @@
 // @/ のエイリアスも他のモジュールも import しない（日付・時刻は自前で扱う）。
 //
 // 候補の考え方（農さんの指示：当日・翌日の空き枠。同日同時刻前後の他セラピスト＋同セラピストの別日時）
+//   ・同じセラピストの同日の次の枠：希望時刻より後で入る枠。近い順に最大2件（2026-12-15の追加）
 //   ・他のセラピスト：同じ日の、希望時刻の前後60分で入る枠。希望時刻に近い順に最大2件
-//   ・同じセラピスト：翌日の、希望時刻に近い枠。無ければ翌日のいちばん早い枠。最大1件
-// 予約の重なりは「予約の長さ＋次の準備20分」で見る（予約表の空き枠と同じ扱い）。
+//   ・同じセラピストの翌日：希望時刻に近い枠。無ければ翌日のいちばん早い枠。最大1件
+// 予約の重なりは「予約の長さ＋次の準備20分（店舗設定 reservation_interval_minutes）」で見る
+// （予約表の空き枠と同じ扱い）。
 
 export const RESERVATION_INTERVAL_MINUTES = 20;
 export const CANDIDATE_STEP_MINUTES = 10;
 export const SAME_DAY_WINDOW_MINUTES = 60;
 export const SAME_CAST_WINDOW_MINUTES = 180;
+/** 同日・同じセラピストの次の枠を探す範囲（希望時刻から先へ何分まで） */
+export const SAME_CAST_NEXT_WINDOW_MINUTES = 240;
+/** 同日・同じセラピストの次の枠を候補に出す数 */
+export const SAME_CAST_NEXT_LIMIT = 2;
 const MINUTES_PER_DAY = 24 * 60;
 
 export interface MinuteRange {
@@ -37,7 +43,14 @@ export interface CandidateReservation {
   phone?: string | null;
 }
 
-export type SmsCandidateKind = "other_cast" | "same_cast";
+export type SmsCandidateKind = "other_cast" | "same_cast" | "same_cast_same_day";
+
+/** 候補の見出し（モーダルのバッジ） */
+export const CANDIDATE_KIND_LABEL: Record<SmsCandidateKind, string> = {
+  same_cast_same_day: "同日・同じセラピスト",
+  other_cast: "同日・他のセラピスト",
+  same_cast: "翌日・同じセラピスト",
+};
 
 export interface SmsCandidate {
   kind: SmsCandidateKind;
@@ -119,6 +132,8 @@ export function slotIsOpen(args: {
   shift: CandidateShift;
   reservations: CandidateReservation[];
   customerPhone?: string | null;
+  /** 予約のあとに空ける準備の分数（店舗設定。省略時は20分） */
+  intervalMinutes?: number;
 }): boolean {
   const range = shiftRange(args.shift);
   if (!range) return false;
@@ -145,7 +160,9 @@ export function slotIsOpen(args: {
     // 同じお客様の予約は重なりとみなさない（仮予約がすでに登録されている場合）
     if (phone && digitsOf(reservation.phone) === phone) return false;
     const reservedEnd =
-      reservation.start + reservation.duration + RESERVATION_INTERVAL_MINUTES;
+      reservation.start +
+      reservation.duration +
+      (args.intervalMinutes ?? RESERVATION_INTERVAL_MINUTES);
     return args.start < reservedEnd && end > reservation.start;
   });
 }
@@ -166,10 +183,76 @@ function candidateStarts(
   return starts;
 }
 
+const ceilToStep = (minutes: number) =>
+  Math.ceil(minutes / CANDIDATE_STEP_MINUTES) * CANDIDATE_STEP_MINUTES;
+
+/**
+ * 同日・同じセラピストの「希望時刻より後の次の枠」を、近い順に最大 limit 件返す。
+ * 10分刻みで希望時刻から後ろへ進み、1件見つけたらその枠の終わり＋準備分から次を探す
+ * （同じ枠の途中を候補に並べないため）。希望時刻そのものは元の希望なので候補にしない。
+ */
+function sameCastNextSlots(args: {
+  date: string;
+  start: number;
+  duration: number;
+  castId: string;
+  customerPhone?: string | null;
+  shifts: CandidateShift[];
+  reservations: CandidateReservation[];
+  limit: number;
+  window: number;
+  intervalMinutes: number;
+}): SmsCandidate[] {
+  const slots: SmsCandidate[] = [];
+  const limitDate = args.start + args.window;
+  const shifts = args.shifts.filter(
+    (shift) => shift.castId === args.castId && shift.date === args.date,
+  );
+  for (const shift of shifts) {
+    const range = shiftRange(shift);
+    if (!range) continue;
+    let cursor = Math.max(ceilToStep(args.start), range.start);
+    while (
+      cursor + args.duration <= range.end &&
+      cursor <= limitDate &&
+      slots.length < args.limit
+    ) {
+      // 希望時刻ちょうどは「振替」にならないので飛ばす
+      if (cursor === args.start) {
+        cursor += CANDIDATE_STEP_MINUTES;
+        continue;
+      }
+      const open = slotIsOpen({
+        start: cursor,
+        duration: args.duration,
+        shift,
+        reservations: args.reservations,
+        customerPhone: args.customerPhone,
+        intervalMinutes: args.intervalMinutes,
+      });
+      if (open) {
+        slots.push({
+          kind: "same_cast_same_day",
+          date: args.date,
+          start: cursor,
+          castId: args.castId,
+          castName: shift.castName,
+        });
+        cursor = ceilToStep(cursor + args.duration + args.intervalMinutes);
+      } else {
+        cursor += CANDIDATE_STEP_MINUTES;
+      }
+    }
+    if (slots.length >= args.limit) break;
+  }
+  return slots;
+}
+
 /**
  * 振替先の候補を返す。
- *   1. 同じ日の他のセラピスト（希望時刻の前後60分・最大2件）
- *   2. 同じセラピストの翌日（希望時刻に近い枠・最大1件）
+ *   1. 同じセラピストの同日の次の枠（希望時刻より後・近い順に最大2件）
+ *   2. 同じ日の他のセラピスト（希望時刻の前後60分・最大2件）
+ *   3. 同じセラピストの翌日（希望時刻に近い枠・最大1件）
  */
 export function findAdjustmentCandidates(args: {
   date: string;
@@ -180,13 +263,37 @@ export function findAdjustmentCandidates(args: {
   shifts: CandidateShift[];
   reservations: CandidateReservation[];
   otherCastLimit?: number;
+  sameCastNextLimit?: number;
+  sameCastNextWindowMinutes?: number;
+  /** 予約のあとに空ける準備の分数（店舗設定。省略時は20分） */
+  intervalMinutes?: number;
 }): SmsCandidate[] {
   const duration = args.duration > 0 ? args.duration : 60;
   const otherCastLimit = args.otherCastLimit ?? 2;
+  const sameCastNextLimit = args.sameCastNextLimit ?? SAME_CAST_NEXT_LIMIT;
+  const sameCastNextWindow =
+    args.sameCastNextWindowMinutes ?? SAME_CAST_NEXT_WINDOW_MINUTES;
+  const intervalMinutes = args.intervalMinutes ?? RESERVATION_INTERVAL_MINUTES;
   const shiftsOf = (date: string) =>
     args.shifts.filter((shift) => shift.date === date && shift.castId);
   const reservationsOf = (date: string) =>
     args.reservations.filter((reservation) => reservation.date === date);
+
+  // 同じセラピストの同日の次の枠（いちばん希望に近い案内なので先頭に置く）
+  const sameCastNext: SmsCandidate[] = args.castId
+    ? sameCastNextSlots({
+        date: args.date,
+        start: args.start,
+        duration,
+        castId: args.castId,
+        customerPhone: args.customerPhone,
+        shifts: args.shifts,
+        reservations: reservationsOf(args.date),
+        limit: sameCastNextLimit,
+        window: sameCastNextWindow,
+        intervalMinutes,
+      })
+    : [];
 
   const otherCast: SmsCandidate[] = [];
   const sameDay = shiftsOf(args.date);
@@ -206,6 +313,7 @@ export function findAdjustmentCandidates(args: {
           shift,
           reservations: sameDayReservations,
           customerPhone: args.customerPhone,
+          intervalMinutes,
         })
       ) {
         const current = best.get(shift.castId);
@@ -255,6 +363,7 @@ export function findAdjustmentCandidates(args: {
             shift,
             reservations: nextReservations,
             customerPhone: args.customerPhone,
+            intervalMinutes,
           })
         ) {
           picked = start;
@@ -276,6 +385,7 @@ export function findAdjustmentCandidates(args: {
               shift,
               reservations: nextReservations,
               customerPhone: args.customerPhone,
+              intervalMinutes,
             })
           ) {
             picked = start;
@@ -296,7 +406,7 @@ export function findAdjustmentCandidates(args: {
     }
   }
 
-  return [...otherCast, ...sameCast];
+  return [...sameCastNext, ...otherCast, ...sameCast];
 }
 
 const MARKS = ["①", "②", "③", "④", "⑤"];
@@ -329,11 +439,20 @@ export function buildShiftProposalSms(input: ShiftProposalSmsInput): string {
   const lines: string[] = [greeting(input.customerName)];
 
   if (input.candidates.length > 0) {
+    const sameDaySameCast = input.candidates.filter(
+      (candidate) => candidate.kind === "same_cast_same_day",
+    );
+    const onlySameDaySameCast =
+      sameDaySameCast.length === input.candidates.length;
     lines.push(
       cast
         ? `${when}〜のご希望をいただきましたが、あいにく${cast}はそのお時間が埋まっております。`
         : `${when}〜のご希望をいただきました。`,
-      "下記でしたらご案内できます。",
+      sameDaySameCast.length === 0
+        ? "下記でしたらご案内できます。"
+        : onlySameDaySameCast
+          ? "同日の下記のお時間でしたらご案内できます。"
+          : "同日の枠を含め、下記でしたらご案内できます。",
       ...input.candidates.map(
         (candidate, index) =>
           `${candidateMark(index)} ${candidateLabel(candidate)}`,

@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   addDays,
   businessMinutes,
+  RESERVATION_INTERVAL_MINUTES,
   findAdjustmentCandidates,
   type CandidateReservation,
   type CandidateShift,
@@ -46,7 +47,7 @@ export async function loadAdjustmentCandidates(args: {
   // 深夜枠は翌日付で保存されるので、営業日の判定に1日余分に読む
   const queryDates = [date, nextDate, addDays(nextDate, 1)];
 
-  const [shiftResult, reservationResult] = await Promise.all([
+  const [shiftResult, reservationResult, settingsResult] = await Promise.all([
     untyped("shifts")
       .select(
         "cast_id, shift_date, start_time, end_time, break_start, break_end, status, approval_status, casts(name, is_active, is_estama_dummy)",
@@ -58,7 +59,19 @@ export async function loadAdjustmentCandidates(args: {
       .eq("store_id", args.storeId)
       .in("reservation_date", queryDates)
       .neq("status", "cancelled"),
+    // 予約のあとに空ける準備の分数は店舗設定に合わせる（取れなければ20分）
+    untyped("shop_settings")
+      .select("reservation_interval_minutes")
+      .eq("store_id", args.storeId)
+      .limit(1)
+      .maybeSingle(),
   ]);
+
+  const intervalMinutes =
+    Number(
+      (settingsResult.data as { reservation_interval_minutes?: number } | null)
+        ?.reservation_interval_minutes,
+    ) || RESERVATION_INTERVAL_MINUTES;
 
   const shifts: CandidateShift[] = [];
   for (const row of (shiftResult.data ?? []) as Array<Record<string, unknown>>) {
@@ -113,5 +126,6 @@ export async function loadAdjustmentCandidates(args: {
     customerPhone: args.customerPhone,
     shifts,
     reservations,
+    intervalMinutes,
   });
 }
