@@ -154,8 +154,11 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
   H += data.reservations.length * 46; // 予約行
   H += 16; // 区切り
   H += summaryRowCount * 26 + (anonymous ? 30 : 0);
-  H += 12; // 区切り
-  H += 16 + 3 * 32 + 8; // ❶現金預かり・❷店落ち・❸投函（3行）
+  // 紹介者用明細はセラピスト給与で終わる（現金預かり・投函金額・不足分は載せない）
+  if (!anonymous) {
+    H += 12; // 区切り
+    H += 16 + 3 * 32 + 8; // ❶現金預かり・❷セラピスト給与・❸投函（3行）
+  }
   if (methodLines.length > 0) {
     H += 16 + 20 + methodLines.length * 20;
   }
@@ -312,7 +315,8 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
     ctx.font = `bold 28px ${FONT}`;
     ctx.fillText(share(data.salary), right - 12, y + 34, contentW - 190);
     ctx.textAlign = "left";
-    y += 56;
+    // 紹介者用明細はここまで。お店のお金の流れ（現金預かり・投函金額・不足分）は紹介者に見せない
+    return canvas;
   } else {
     summaryRow("セラピスト給与", share(data.salary), { color: primary, bold: true });
   }
@@ -357,8 +361,6 @@ function renderSingleReceipt(data: ClearanceReceiptData, pair?: { name: string; 
     payoutRow("❸", "投函金額", total(cashPayout), { highlight: true });
   }
   y += 8;
-
-  if (anonymous) return canvas;
 
   // 投函方法
   if (methodLines.length > 0) {
