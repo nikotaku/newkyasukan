@@ -44,7 +44,7 @@ const HERO_CONTENT: Record<RecruitVariant, {
 
 const RECRUIT_CTA_LABEL = "LINEでまず相談する";
 const ENKA_STORE_ID = "404499ab-5350-490f-9608-5814faffda6f";
-const ENKA_RECRUIT_LINE_URL = "https://lin.ee/UCwlbv5";
+const ENKA_RECRUIT_LINE_URL = "https://line.me/ti/p/XgF2NXcP0T";
 const ENKA_BENEFITS = [
   {
     image: benefitSnsManagementImage,
