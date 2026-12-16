@@ -29,6 +29,7 @@ export interface ScoutInvite {
   roomImages: string[];
   roomNote: string;
   conditions: ScoutCondition[];
+  /** @deprecated LINEのリンク先は正本（stores.settings.recruit_line_url＝設定→連絡先・SNSの求人用LINE）に移した。読む側は resolveRecruitLineUrl を使う */
   lineUrl: string;
   phone: string;
   xAccount: string;

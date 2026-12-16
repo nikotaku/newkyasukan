@@ -3,6 +3,7 @@ import { useStore } from "@/hooks/useStore";
 import { supabase } from "@/integrations/supabase/client";
 import { Banknote, Home, ListChecks, MessageCircle, Phone, X as XIcon, Lock } from "lucide-react";
 import { normalizeScoutInvite, SCOUT_INVITE_KEY, type ScoutInvite } from "@/lib/scoutInvite";
+import { resolveRecruitLineUrl } from "@/lib/storeContact";
 
 /**
  * 引き抜きDMのリンク先（非公開・noindex）。/invite?to=名前 で「◯◯さんへ」と表示する。
@@ -74,7 +75,8 @@ export default function ScoutInvitePage() {
     return <div className="flex min-h-screen items-center justify-center bg-[#0d0b09] text-sm text-white/50">読み込み中...</div>;
   }
 
-  const lineUrl = invite.lineUrl || (typeof store?.settings?.recruit_line_url === "string" ? store.settings.recruit_line_url : "");
+  // LINEのリンク先は、設定ダッシュボード「連絡先・SNS（正本）」の求人用LINE（stores.settings.recruit_line_url）だけを見る
+  const lineUrl = resolveRecruitLineUrl(store?.settings);
   const xHandle = invite.xAccount.replace(/^@/, "");
 
   return (

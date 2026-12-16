@@ -8,6 +8,7 @@ import recruitBannerImage from "@/assets/recruit/enka-recruit-banner-30s.webp";
 import waitingRoomImage from "@/assets/recruit/waiting-room-600x300.webp";
 import { useStore } from "@/hooks/useStore";
 import { usePageTracking } from "@/hooks/usePageTracking";
+import { resolveRecruitLineUrl } from "@/lib/storeContact";
 import {
   assignRecruitVariant,
   recordRecruitEvent,
@@ -44,7 +45,6 @@ const HERO_CONTENT: Record<RecruitVariant, {
 
 const RECRUIT_CTA_LABEL = "LINEでまず相談する";
 const ENKA_STORE_ID = "404499ab-5350-490f-9608-5814faffda6f";
-const ENKA_RECRUIT_LINE_URL = "https://line.me/ti/p/XgF2NXcP0T";
 const ENKA_BENEFITS = [
   {
     image: benefitSnsManagementImage,
@@ -85,11 +85,8 @@ export default function RecruitTalk() {
   const configuredBrand = typeof store?.settings?.brand_en === "string"
     ? store.settings.brand_en
     : undefined;
-  const configuredRecruitLine = typeof store?.settings?.recruit_line_url === "string"
-    ? store.settings.recruit_line_url
-    : undefined;
-  const recruitLineUrl = configuredRecruitLine
-    ?? (storeId === ENKA_STORE_ID ? ENKA_RECRUIT_LINE_URL : null);
+  // 求人用LINEのリンク先は、設定ダッシュボード「連絡先・SNS（正本）」の求人用LINE（stores.settings.recruit_line_url）だけを見る
+  const recruitLineUrl = resolveRecruitLineUrl(store?.settings);
   const previewVariant = recruitPreviewVariant();
   const trackingDisabled = previewVariant !== null
     || new URLSearchParams(window.location.search).get("recruit_tracking") === "off";
