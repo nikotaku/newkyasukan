@@ -20,6 +20,7 @@ import {
   normalizeScoutInvite,
   type ScoutInvite,
 } from "@/lib/scoutInvite";
+import { resolveRecruitLineUrl } from "@/lib/storeContact";
 
 /** 引き抜きDM：DM文面の作成と、DMに貼る限定案内ページ（/invite）の編集 */
 
@@ -136,6 +137,7 @@ export default function RecruitScout() {
   const [dirty, setDirty] = useState(false);
   const [targetName, setTargetName] = useState("");
   const [templateIndex, setTemplateIndex] = useState(0);
+  const [recruitLineUrl, setRecruitLineUrl] = useState(resolveRecruitLineUrl(null));
 
   const { user, loading: authLoading } = useAuth();
   const { store, loading: storeLoading } = useAdminStore();
@@ -149,10 +151,15 @@ export default function RecruitScout() {
     if (!user || storeLoading || !store) return;
     (async () => {
       setLoading(true);
-      const { data } = await supabase.from("site_content").select("value").eq("store_id", store.id).eq("key", SCOUT_INVITE_KEY).maybeSingle();
+      const [{ data }, { data: storeRow }] = await Promise.all([
+        supabase.from("site_content").select("value").eq("store_id", store.id).eq("key", SCOUT_INVITE_KEY).maybeSingle(),
+        supabase.from("stores").select("settings").eq("id", store.id).maybeSingle(),
+      ]);
       if (data?.value) {
         try { setInvite(normalizeScoutInvite(JSON.parse(data.value))); } catch { /* 初期値のまま */ }
       }
+      // LINEのリンク先は正本（設定→連絡先・SNSの求人用LINE）から読む
+      setRecruitLineUrl(resolveRecruitLineUrl(storeRow?.settings));
       setLoading(false);
     })();
   }, [user, store, storeLoading]);
@@ -178,7 +185,7 @@ export default function RecruitScout() {
   const link = useMemo(() => buildScoutLink(publicOrigin(store?.custom_domain), targetName), [store?.custom_domain, targetName]);
   const template = invite.dmTemplates[templateIndex] ?? invite.dmTemplates[0];
   const dm = template
-    ? fillScoutDm(template.body, { name: targetName.trim(), store: store?.name ?? "", link, line: invite.lineUrl })
+    ? fillScoutDm(template.body, { name: targetName.trim(), store: store?.name ?? "", link, line: recruitLineUrl })
     : "";
 
   const copy = async (text: string, label: string) => {
@@ -311,7 +318,13 @@ export default function RecruitScout() {
 
                 <div className="space-y-2">
                   <p className="text-sm font-medium">連絡先</p>
-                  <Input placeholder="LINE URL（https://lin.ee/...）" value={invite.lineUrl} onChange={(e) => set("lineUrl", e.target.value)} />
+                  <div className="rounded-md border bg-muted/40 px-3 py-2">
+                    <p className="text-[11px] text-muted-foreground">LINEのリンク先URL（正本）</p>
+                    <p className="break-all text-sm">{recruitLineUrl}</p>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    LINEのリンク先は<a href="/settings?tab=contact" className="mx-0.5 underline">設定→連絡先・SNS（正本）の「求人用LINE」</a>で変えます。ここで変えると、求人LPとこの案内ページ・DM文面の {`{line}`} がすべて同時に切り替わります。
+                  </p>
                   <Input placeholder="電話番号（空欄なら非表示）" value={invite.phone} onChange={(e) => set("phone", e.target.value)} />
                   <Input placeholder="XのID（@なしでもOK・空欄なら非表示）" value={invite.xAccount} onChange={(e) => set("xAccount", e.target.value)} />
                   <Textarea rows={2} placeholder="連絡先の下に出す一言" value={invite.contactNote} onChange={(e) => set("contactNote", e.target.value)} />
