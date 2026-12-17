@@ -81,3 +81,71 @@ test("背景モザイクのマスクはふちをくっきりそろえる", async
   assert.ok(Math.abs(sharpenAlpha(128, [0.42, 0.58]) - 128) < 8);
   assert.equal(sharpenAlpha(170, [0.42, 0.58]), 255);
 });
+
+test("まわりの平均（箱ぼかし）は端で暗くならず、平らな所は変えない", async () => {
+  const { boxMean } = await import("../src/lib/maskRefine.ts");
+  const flat = new Float32Array(5 * 4).fill(0.6);
+  const out = boxMean(flat, 5, 4, 2);
+  assert.ok(out.every((v) => Math.abs(v - 0.6) < 1e-6));
+  // 1列だけ明るい：横の平均は端でも数えた分だけで割る
+  const line = new Float32Array([1, 0, 0, 0, 0]);
+  const row = boxMean(line, 5, 1, 1);
+  assert.ok(Math.abs(row[0] - 0.5) < 1e-6);
+  assert.ok(Math.abs(row[1] - 1 / 3) < 1e-6);
+  assert.equal(row[3], 0);
+});
+
+test("ガウスぼかしに近い3回の箱ぼかしの半径", async () => {
+  const { boxRadiiForGauss } = await import("../src/lib/maskRefine.ts");
+  const radii = boxRadiiForGauss(10);
+  assert.equal(radii.length, 3);
+  // 3回の箱（幅 2r+1）の分散の合計が σ² に近い
+  const variance = radii.reduce((sum, r) => sum + ((2 * r + 1) ** 2 - 1) / 12, 0);
+  assert.ok(Math.abs(Math.sqrt(variance) - 10) < 1);
+  assert.deepEqual(boxRadiiForGauss(0), [0, 0, 0]);
+});
+
+test("人のマスクのふちを写真の色の境目に合わせる", async () => {
+  const { refineSubjectMask } = await import("../src/lib/maskRefine.ts");
+  // 長い辺 1024（実際に見分ける大きさ）。左 500 列が人（赤）、右が背景（青）。
+  // モデルのマスクは境目が 8 列ずれて、16 列かけてぼやけている
+  const w = 1024;
+  const h = 4;
+  const guide = new Uint8ClampedArray(w * h * 4);
+  const coarse = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      const person = x < 500;
+      guide[i * 4] = person ? 220 : 40;
+      guide[i * 4 + 1] = 60;
+      guide[i * 4 + 2] = person ? 50 : 200;
+      guide[i * 4 + 3] = 255;
+      coarse[i] = Math.min(1, Math.max(0, (516 - x) / 16));
+    }
+  }
+  const refined = refineSubjectMask(coarse, w, h, guide, w, h);
+  const at = (x: number) => refined[2 * w + x];
+  // 境目のすぐ外の背景は消え、すぐ内側の人は残る（ぼやけたままだと背景に人の形が食い込む）
+  assert.ok(coarse[2 * w + 504] > 0.7 && at(504) < 0.15, `背景 ${at(504)}`);
+  assert.ok(at(496) > 0.9, `人 ${at(496)}`);
+  assert.ok(at(100) > 0.99);
+  assert.ok(at(900) < 0.01);
+});
+
+test("小さいマスクを広げる（同じ値はそのまま・端はそろえる）", async () => {
+  const { resizeBilinear } = await import("../src/lib/maskRefine.ts");
+  const out = resizeBilinear(new Float32Array([0, 1, 0, 1]), 2, 2, 4, 2);
+  assert.deepEqual([...out.slice(0, 4)], [0, 0.25, 0.75, 1]);
+  assert.deepEqual([...resizeBilinear(new Float32Array([0.3]), 1, 1, 3, 3)], Array(9).fill(Float32Array.from([0.3])[0]));
+});
+
+test("光の量と sRGB の行き来・ポートレートのぼかしの強さ", async () => {
+  const { SRGB_TO_LINEAR, linearToSrgb, portraitSigma } = await import("../src/lib/maskRefine.ts");
+  for (const v of [0, 12, 128, 200, 255]) assert.equal(linearToSrgb(SRGB_TO_LINEAR[v]), v);
+  assert.equal(linearToSrgb(1.7), 255);
+  assert.equal(linearToSrgb(-1), 0);
+  assert.ok(Math.abs(portraitSigma(50, 2000) - 24) < 1e-9);
+  assert.ok(portraitSigma(100, 2000) > portraitSigma(50, 2000));
+  assert.equal(portraitSigma(500, 1000), portraitSigma(100, 1000));
+});

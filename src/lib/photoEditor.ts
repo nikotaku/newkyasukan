@@ -1,6 +1,8 @@
 // セラピスト写真の簡単な加工（切り抜き・回転・反転・明るさなど・顔隠しのハート／モザイク）。
 // ブラウザの canvas だけで描く（Safari は ctx.filter が使えないので、色の調整は画素を直接いじる）。
 
+import { boxMean, gaussianish, linearToSrgb, portraitSigma, SRGB_TO_LINEAR } from "./maskRefine.ts";
+
 export type PhotoAspect = "original" | "1:1" | "3:4" | "4:3" | "9:16";
 
 export type PhotoOverlay = {
@@ -258,8 +260,8 @@ export function ellipseFromDrag(a: { x: number; y: number }, b: { x: number; y: 
   };
 }
 
-/** 背景用に、全体をモザイク／ぼかしにした絵を作る（Safari でも動くよう縮小→拡大で作る） */
-function processedCopy(source: HTMLCanvasElement, effect: PhotoBackground["effect"], strength: number) {
+/** 背景用に、全体をモザイクにした絵を作る（Safari でも動くよう縮小→拡大で作る） */
+function mosaicCopy(source: HTMLCanvasElement, strength: number) {
   const { width, height } = source;
   const out = document.createElement("canvas");
   out.width = width;
@@ -267,40 +269,113 @@ function processedCopy(source: HTMLCanvasElement, effect: PhotoBackground["effec
   const ctx = out.getContext("2d");
   if (!ctx) return out;
   const small = document.createElement("canvas");
-  if (effect === "mosaic") {
-    const block = Math.max(4, Math.round((width / 120) * (0.4 + strength / 25)));
-    small.width = Math.max(1, Math.round(width / block));
-    small.height = Math.max(1, Math.round(height / block));
-    const sctx = small.getContext("2d");
-    if (!sctx) return out;
-    sctx.imageSmoothingEnabled = true;
-    sctx.drawImage(source, 0, 0, small.width, small.height);
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(small, 0, 0, width, height);
-    return out;
-  }
-  // ぼかし：小さくしてなめらかに戻すのを2回
-  const factor = Math.max(2, Math.round(2 + strength / 6));
-  small.width = Math.max(1, Math.round(width / factor));
-  small.height = Math.max(1, Math.round(height / factor));
+  const block = Math.max(4, Math.round((width / 120) * (0.4 + strength / 25)));
+  small.width = Math.max(1, Math.round(width / block));
+  small.height = Math.max(1, Math.round(height / block));
   const sctx = small.getContext("2d");
   if (!sctx) return out;
   sctx.imageSmoothingEnabled = true;
-  sctx.imageSmoothingQuality = "high";
   sctx.drawImage(source, 0, 0, small.width, small.height);
-  const tiny = document.createElement("canvas");
-  tiny.width = Math.max(1, Math.round(small.width / 2));
-  tiny.height = Math.max(1, Math.round(small.height / 2));
-  const tctx = tiny.getContext("2d");
-  if (tctx) {
-    tctx.imageSmoothingEnabled = true;
-    tctx.drawImage(small, 0, 0, tiny.width, tiny.height);
-    sctx.clearRect(0, 0, small.width, small.height);
-    sctx.drawImage(tiny, 0, 0, small.width, small.height);
-  }
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = "high";
+  ctx.imageSmoothingEnabled = false;
   ctx.drawImage(small, 0, 0, width, height);
+  return out;
+}
+
+/**
+ * 照明・光の反射のような小さく光っている所だけ光を強めてからぼかすと、光が丸くにじんでレンズのボケらしくなる。
+ * 窓・白い壁のような広く明るい所まで強めると真っ白に飛ぶので、まわりより目立って明るい所だけにする。
+ */
+const HIGHLIGHT_BOOST = 3;
+
+/** ぼかした後の光の量を 0〜1 に収める（0.92 までは変えず、それより上をなめらかに丸める） */
+function softClip(v: number) {
+  return v <= 0.92 ? v : 0.92 + 0.08 * (1 - Math.exp(-(v - 0.92) / 0.08));
+}
+
+/**
+ * ポートレート風の背景ぼかし（スマホのポートレートモードに近い、なめらかなボケ）。
+ * ・ガウスぼかしに近いぼかし（箱ぼかし3回）で、縮小→拡大のカクカク（モザイクっぽさ）を出さない
+ * ・光の量（リニア）で混ぜ、白飛びしかけの明るい所は少し強めるので、照明がふんわり丸くにじむ
+ * ・残す人（keepMask の不透明な所）の色は混ぜない（人のまわりに人の色のにじみ・後光が出ない）
+ * 計算は小さくして行い、ぼけた絵なので広げても粗さは見えない。
+ */
+function portraitBlurCopy(source: HTMLCanvasElement, keepMask: HTMLCanvasElement | null, strength: number) {
+  const { width, height } = source;
+  const longEdge = Math.max(width, height);
+  const sigma = portraitSigma(strength, longEdge);
+  // 計算は長い辺 480px くらいまで小さくして行う（σ が3画素より細かくならない大きさまで）
+  const scale = Math.min(1, Math.max(480 / longEdge, 3 / sigma));
+  const ww = Math.max(1, Math.round(width * scale));
+  const wh = Math.max(1, Math.round(height * scale));
+
+  const work = document.createElement("canvas");
+  work.width = ww;
+  work.height = wh;
+  const wctx = work.getContext("2d", { willReadFrequently: true });
+  const out = document.createElement("canvas");
+  out.width = width;
+  out.height = height;
+  const octx = out.getContext("2d");
+  if (!wctx || !octx) return out;
+  wctx.imageSmoothingEnabled = true;
+  wctx.imageSmoothingQuality = "high";
+  wctx.drawImage(source, 0, 0, ww, wh);
+  const pixels = wctx.getImageData(0, 0, ww, wh);
+  const data = pixels.data;
+
+  let keepAlpha: Uint8ClampedArray | null = null;
+  if (keepMask) {
+    const m = document.createElement("canvas");
+    m.width = ww;
+    m.height = wh;
+    const mctx = m.getContext("2d", { willReadFrequently: true });
+    if (mctx) {
+      mctx.imageSmoothingEnabled = true;
+      mctx.imageSmoothingQuality = "high";
+      mctx.drawImage(keepMask, 0, 0, ww, wh);
+      keepAlpha = mctx.getImageData(0, 0, ww, wh).data;
+    }
+  }
+
+  const n = ww * wh;
+  const s = sigma * scale;
+  const r = new Float32Array(n);
+  const g = new Float32Array(n);
+  const b = new Float32Array(n);
+  const w = new Float32Array(n);
+  const lum = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    r[i] = SRGB_TO_LINEAR[data[i * 4]];
+    g[i] = SRGB_TO_LINEAR[data[i * 4 + 1]];
+    b[i] = SRGB_TO_LINEAR[data[i * 4 + 2]];
+    lum[i] = 0.2126 * r[i] + 0.7152 * g[i] + 0.0722 * b[i];
+  }
+  // まわり（ぼかしの幅くらい）の明るさ。これより目立って明るい点だけを光として強める
+  const around = boxMean(lum, ww, wh, Math.max(1, Math.round(s)));
+  for (let i = 0; i < n; i++) {
+    const boost = 1 + HIGHLIGHT_BOOST * smoothstep(0.75, 1, lum[i]) * smoothstep(0.15, 0.45, lum[i] - around[i]);
+    // 人の所はほとんど数えない（全部が人の所だけ、人の色が少し残る）
+    const weight = keepAlpha ? Math.max(0.002, 1 - keepAlpha[i * 4 + 3] / 255) : 1;
+    r[i] *= boost * weight;
+    g[i] *= boost * weight;
+    b[i] *= boost * weight;
+    w[i] = weight;
+  }
+  const br = gaussianish(r, ww, wh, s);
+  const bg = gaussianish(g, ww, wh, s);
+  const bb = gaussianish(b, ww, wh, s);
+  const bw = gaussianish(w, ww, wh, s);
+  for (let i = 0; i < n; i++) {
+    const k = bw[i] > 0 ? 1 / bw[i] : 0;
+    data[i * 4] = linearToSrgb(softClip(br[i] * k));
+    data[i * 4 + 1] = linearToSrgb(softClip(bg[i] * k));
+    data[i * 4 + 2] = linearToSrgb(softClip(bb[i] * k));
+    data[i * 4 + 3] = 255;
+  }
+  wctx.putImageData(pixels, 0, 0);
+  octx.imageSmoothingEnabled = true;
+  octx.imageSmoothingQuality = "high";
+  octx.drawImage(work, 0, 0, width, height);
   return out;
 }
 
@@ -325,23 +400,23 @@ function sharpenedMask(mask: HTMLCanvasElement, range: [number, number]) {
 }
 
 /**
- * 背景だけのモザイク／ぼかしを作る。人の色が背景のマスに混ざって、人のまわりに
+ * 背景だけのモザイクを作る。人の色が背景のマスに混ざって、人のまわりに
  * 人の色のふちが出ないように、人を抜いた絵で平均を取る（抜いた所は縮小のときに重みが0になる）。
  * 人ばかりで背景の色が取れないマスは、ふつうに作った絵の色を使う（人の下に隠れる所）。
  */
-function backgroundOnlyCopy(source: HTMLCanvasElement, mask: HTMLCanvasElement, effect: PhotoBackground["effect"], strength: number) {
+function backgroundOnlyMosaic(source: HTMLCanvasElement, mask: HTMLCanvasElement, strength: number) {
   const { width, height } = source;
   const bgOnly = document.createElement("canvas");
   bgOnly.width = width;
   bgOnly.height = height;
   const bctx = bgOnly.getContext("2d");
-  if (!bctx) return processedCopy(source, effect, strength);
+  if (!bctx) return mosaicCopy(source, strength);
   bctx.drawImage(source, 0, 0);
   bctx.globalCompositeOperation = "destination-out";
   bctx.drawImage(mask, 0, 0);
 
-  const background = processedCopy(bgOnly, effect, strength);
-  const plain = processedCopy(source, effect, strength);
+  const background = mosaicCopy(bgOnly, strength);
+  const plain = mosaicCopy(source, strength);
   const bgCtx = background.getContext("2d", { willReadFrequently: true });
   const plainCtx = plain.getContext("2d", { willReadFrequently: true });
   if (!bgCtx || !plainCtx) return plain;
@@ -361,46 +436,53 @@ function backgroundOnlyCopy(source: HTMLCanvasElement, mask: HTMLCanvasElement, 
   return background;
 }
 
+/** 楕円の形の、ふちがぼけたマスク（不透明＝残す） */
+function ellipseMask(width: number, height: number, keep: PhotoBackground["keep"]) {
+  const mask = document.createElement("canvas");
+  mask.width = width;
+  mask.height = height;
+  const mctx = mask.getContext("2d");
+  if (!mctx) return mask;
+  const cx = keep.x * width;
+  const cy = keep.y * height;
+  const rx = Math.max(1, keep.rx * width);
+  const ry = Math.max(1, keep.ry * height);
+  mctx.translate(cx, cy);
+  mctx.scale(1, ry / rx);
+  const gradient = mctx.createRadialGradient(0, 0, rx * 0.82, 0, 0, rx);
+  gradient.addColorStop(0, "rgba(0,0,0,1)");
+  gradient.addColorStop(1, "rgba(0,0,0,0)");
+  mctx.fillStyle = gradient;
+  mctx.beginPath();
+  mctx.arc(0, 0, rx, 0, Math.PI * 2);
+  mctx.fill();
+  return mask;
+}
+
 /** 背景をモザイク／ぼかしにし、人（自動）か楕円の中だけ元の絵を残す（ふちはなめらかにつなぐ） */
 function applyBackground(ctx: CanvasRenderingContext2D, background: PhotoBackground, frameMask: HTMLCanvasElement | null) {
   const canvas = ctx.canvas;
   const { width, height } = canvas;
+  const auto = background.mode === "auto" && frameMask;
+  // 残す所（不透明）。自動はモザイクならふちをくっきり、ぼかしは髪の毛先が自然につながるくらいに
+  const mask = auto
+    ? sharpenedMask(frameMask, background.effect === "mosaic" ? [0.42, 0.58] : [0.36, 0.64])
+    : ellipseMask(width, height, background.keep);
   const keep = document.createElement("canvas");
   keep.width = width;
   keep.height = height;
   const kctx = keep.getContext("2d");
   if (!kctx) return;
   kctx.drawImage(canvas, 0, 0);
-  if (background.mode === "auto" && frameMask) {
-    // 自動で見分けた人の形で残す。モザイクはふちをくっきり、ぼかしは少しなめらかに
-    const mask = sharpenedMask(frameMask, background.effect === "mosaic" ? [0.42, 0.58] : [0.3, 0.7]);
-    kctx.globalCompositeOperation = "destination-in";
-    kctx.drawImage(mask, 0, 0);
-    const processed = backgroundOnlyCopy(canvas, mask, background.effect, background.strength);
-    ctx.clearRect(0, 0, width, height);
-    ctx.drawImage(processed, 0, 0);
-    ctx.drawImage(keep, 0, 0);
-    return;
-  }
-  // 楕円の形の、ふちがぼけたマスク
-  const cx = background.keep.x * width;
-  const cy = background.keep.y * height;
-  const rx = Math.max(1, background.keep.rx * width);
-  const ry = Math.max(1, background.keep.ry * height);
   kctx.globalCompositeOperation = "destination-in";
-  kctx.save();
-  kctx.translate(cx, cy);
-  kctx.scale(1, ry / rx);
-  const gradient = kctx.createRadialGradient(0, 0, rx * 0.82, 0, 0, rx);
-  gradient.addColorStop(0, "rgba(0,0,0,1)");
-  gradient.addColorStop(1, "rgba(0,0,0,0)");
-  kctx.fillStyle = gradient;
-  kctx.beginPath();
-  kctx.arc(0, 0, rx, 0, Math.PI * 2);
-  kctx.fill();
-  kctx.restore();
+  kctx.drawImage(mask, 0, 0);
 
-  const processed = processedCopy(canvas, background.effect, background.strength);
+  const processed =
+    background.effect === "blur"
+      ? portraitBlurCopy(canvas, mask, background.strength)
+      : auto
+        ? backgroundOnlyMosaic(canvas, mask, background.strength)
+        : mosaicCopy(canvas, background.strength);
   ctx.clearRect(0, 0, width, height);
   ctx.drawImage(processed, 0, 0);
   ctx.drawImage(keep, 0, 0);

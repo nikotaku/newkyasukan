@@ -2,6 +2,9 @@
 // MediaPipe の人の切り抜きモデル（selfie_segmenter・約250KB）をブラウザの中だけで動かす（写真は外に送らない）。
 // 髪・服まで分ける selfie_multiclass（16MB）も試したが、仕上がりはほぼ同じでスマホの通信が重いのでこちらにした。
 // 仕組みのファイル（wasm）とモデルは、初めて使うときに CDN から読む。
+// モデルのマスクは 256×256 と荒いので、写真の色の境目に合わせてふちを整える（maskRefine の refineSubjectMask）。
+
+import { refineSubjectMask } from "./maskRefine.ts";
 
 const TASKS_VISION_VERSION = "0.10.35";
 const WASM_BASE = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${TASKS_VISION_VERSION}/wasm`;
@@ -69,33 +72,45 @@ export async function detectSubjectMask(image: HTMLImageElement): Promise<HTMLCa
   input.getContext("2d")?.drawImage(image, 0, 0, input.width, input.height);
 
   const result = segmenter.segment(input);
+  let person: Float32Array;
+  let mw: number;
+  let mh: number;
   try {
     const masks = result.confidenceMasks ?? [];
     const background = masks[0];
     if (!background) throw new Error("人を見分けられませんでした");
     // selfie_segmenter はマスク1枚＝人の確からしさ。複数あるモデル（multiclass）は1枚目が背景
+    // （結果は close で消えるので写しておく）
     const values = background.getAsFloat32Array();
-    const person = masks.length === 1 ? values : values.map((v) => 1 - v);
-    const small = document.createElement("canvas");
-    small.width = background.width;
-    small.height = background.height;
-    const sctx = small.getContext("2d");
-    if (!sctx) throw new Error("人を見分けられませんでした");
-    sctx.putImageData(new ImageData(personAlpha(person), background.width, background.height), 0, 0);
-
-    // 元の写真の大きさに広げる（なめらかに広げてふちを自然に）
-    const mask = document.createElement("canvas");
-    mask.width = iw;
-    mask.height = ih;
-    const mctx = mask.getContext("2d");
-    if (!mctx) throw new Error("人を見分けられませんでした");
-    mctx.imageSmoothingEnabled = true;
-    mctx.imageSmoothingQuality = "high";
-    mctx.drawImage(small, 0, 0, iw, ih);
-    return mask;
+    person = masks.length === 1 ? Float32Array.from(values) : values.map((v) => 1 - v);
+    mw = background.width;
+    mh = background.height;
   } finally {
     result.close();
   }
+
+  // モデルのマスク（256×256）を見分けた写真の大きさに広げ、ふちを写真の輪郭に合わせる
+  const ictx = input.getContext("2d", { willReadFrequently: true });
+  if (!ictx) throw new Error("人を見分けられませんでした");
+  const guide = ictx.getImageData(0, 0, input.width, input.height).data;
+  const refined = refineSubjectMask(person, mw, mh, guide, input.width, input.height);
+  const small = document.createElement("canvas");
+  small.width = input.width;
+  small.height = input.height;
+  const sctx = small.getContext("2d");
+  if (!sctx) throw new Error("人を見分けられませんでした");
+  sctx.putImageData(new ImageData(personAlpha(refined), input.width, input.height), 0, 0);
+
+  // 元の写真の大きさに広げる（なめらかに広げてふちを自然に）
+  const mask = document.createElement("canvas");
+  mask.width = iw;
+  mask.height = ih;
+  const mctx = mask.getContext("2d");
+  if (!mctx) throw new Error("人を見分けられませんでした");
+  mctx.imageSmoothingEnabled = true;
+  mctx.imageSmoothingQuality = "high";
+  mctx.drawImage(small, 0, 0, iw, ih);
+  return mask;
 }
 
 /**
