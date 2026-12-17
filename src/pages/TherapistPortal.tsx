@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Plus, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera } from "lucide-react";
+import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Plus, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { format, addDays } from "date-fns";
@@ -43,6 +43,7 @@ import { TherapistSettlementGuide } from "@/components/therapist/TherapistSettle
 import type { CalendarFocus } from "@/components/therapist/TherapistShiftCalendar";
 import { TherapistCalendarCard } from "@/components/therapist/TherapistCalendarCard";
 import { shrinkImageToDataUrl } from "@/lib/receiptImage";
+import { TherapistShiftBanner } from "@/components/therapist/TherapistShiftBanner";
 
 
 interface Cast {
@@ -120,7 +121,7 @@ interface EntryPhotoViewer {
   total: number;
 }
 
-type View = "menu" | "settlement" | "transport" | "entry" | "customers" | "upcoming" | "promotion" | "sns" | "profile" | "photos" | "photo-review" | "notices" | "manual" | "settlement-guide";
+type View = "menu" | "settlement" | "transport" | "entry" | "customers" | "upcoming" | "promotion" | "sns" | "profile" | "photos" | "photo-review" | "notices" | "manual" | "settlement-guide" | "banner";
 
 interface UpcomingReservation {
   id: string;
@@ -175,7 +176,7 @@ export default function TherapistPortal() {
   // ?view=sns（SNSアカウントの準備ができた通知）・?view=profile（お店から送るプロフィール入力のURL）で直接開く
   const [view, setView] = useState<View>(() => {
     const requested = searchParams.get("view");
-    return requested === "sns" || requested === "profile" || requested === "photos" || requested === "photo-review" || requested === "notices" || requested === "promotion" ? requested : "menu";
+    return requested === "sns" || requested === "profile" || requested === "photos" || requested === "photo-review" || requested === "notices" || requested === "promotion" || requested === "banner" ? requested : "menu";
   });
   // カレンダー（シフトの確認・提出・時間の変更・空き）を開く月。?view=calendar|shift&month=YYYY-MM（変更の結果の通知）・
   // ?view=calendar&from=&to=（以前のシフト提出のURL・お知らせ）で開いたときは、その月へ動いてカレンダーまで下げる
@@ -198,7 +199,7 @@ export default function TherapistPortal() {
   }, [reloadSnsAccount]);
   useEffect(() => {
     if (view === "sns") void reloadSnsAccount();
-    if (!isProfileTab(view) && view !== "photo-review" && view !== "notices" && view !== "promotion" && searchParams.get("view")) setSearchParams({}, { replace: true });
+    if (!isProfileTab(view) && view !== "photo-review" && view !== "notices" && view !== "promotion" && view !== "banner" && searchParams.get("view")) setSearchParams({}, { replace: true });
     // 「プロフィール・写真・SNS」のタブは、一度開いたものを切り替えても開いたままにする（入力中の内容を消さない）
     setOpenedProfileTabs((prev) => (isProfileTab(view) ? (prev.includes(view) ? prev : [...prev, view]) : []));
     if (view === "menu" && token) void fetchTherapistPhotoReview(token).then(setPhotoReview).catch(() => setPhotoReview(null));
@@ -594,6 +595,7 @@ export default function TherapistPortal() {
     { title: "バック表", description: "コース別・オプション別のバック率を確認", icon: Receipt, action: () => setShowBackRates(true) },
     { title: "顧客カルテ", description: "担当したお客様の好み・来店履歴を確認", icon: Users, action: () => setView("customers") },
     { title: "プロフィール・写真・SNS", description: "プロフィールの入力・写真を送る・X/O2のログイン情報", icon: PencilLine, action: () => setView("profile") },
+    { title: "出勤告知バナーを作る", description: "写真と背景を選ぶだけで、確定シフト入りのHP用・SNS用バナーが2枚できる", icon: Sparkles, action: () => setView("banner") },
     { title: "お知らせ", description: unreadNotices.length ? `お店からのお知らせ（まだ確認していない ${unreadNotices.length}件）` : "お店からのお知らせ・注意事項", icon: Megaphone, action: () => setView("notices") },
     { title: "入室方法・マニュアル", description: "入室手順・鍵・入室後のマニュアル（動画）と精算の流れ", icon: DoorOpen, action: () => setView("entry") },
   ];
@@ -636,7 +638,7 @@ export default function TherapistPortal() {
           <div className="min-w-0">
             <p className="font-bold text-base leading-tight truncate">{cast.name}様</p>
             <p className="text-xs text-muted-foreground">
-              {view === "menu" ? "セラピストポータル" : view === "settlement" ? "精算・売上確認" : isEntryTab(view) ? "入室方法・マニュアル" : view === "customers" ? "顧客カルテ" : view === "upcoming" ? "事前予約" : view === "promotion" ? "投稿宣伝スケジュール" : isProfileTab(view) ? "プロフィール・写真・SNS" : view === "photo-review" ? "写真の確認" : view === "notices" ? "お知らせ" : "交通費申請"}
+              {view === "menu" ? "セラピストポータル" : view === "settlement" ? "精算・売上確認" : isEntryTab(view) ? "入室方法・マニュアル" : view === "customers" ? "顧客カルテ" : view === "upcoming" ? "事前予約" : view === "promotion" ? "投稿宣伝スケジュール" : isProfileTab(view) ? "プロフィール・写真・SNS" : view === "photo-review" ? "写真の確認" : view === "notices" ? "お知らせ" : view === "banner" ? "出勤告知バナー" : "交通費申請"}
             </p>
           </div>
         </div>
@@ -1167,6 +1169,7 @@ export default function TherapistPortal() {
           </div>
         )}
         {view === "photo-review" && token && <TherapistPhotoReview token={token} />}
+        {view === "banner" && token && <TherapistShiftBanner token={token} castName={cast.name} />}
         {view === "notices" && token && <TherapistNotices token={token} notices={notices} onChange={setNotices} onOpenShifts={openShifts} />}
 
         {view === "customers" && (

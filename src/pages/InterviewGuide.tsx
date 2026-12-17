@@ -29,6 +29,7 @@ const PORTAL_FEATURES: { icon: LucideIcon; title: string; body: string }[] = [
   { icon: Send, title: "2媒体投稿", body: "写真1枚と文章で、HP・O2・魂セラピストへ同時に投稿" },
   { icon: Megaphone, title: "宣伝スケジュール", body: "カレンダーの「宣伝スケジュール」タブで、お店が決めた日別の投稿予定を確認。投稿できたら「投稿しました」にチェックして、お店へ報告" },
   { icon: PencilLine, title: "プロフィール・写真・SNS", body: "タブで切り替え：HPに載るプロフィールを自分で入力してお店に送る／プロフィール・宣伝用の写真を送る（HPに載せる写真はお店が選びます）／お店が用意したX・O2のログイン情報と設定マニュアル" },
+  { icon: ImageIcon, title: "出勤告知バナー", body: "写真を選んで背景（10種類）を決めるだけで、確定したシフトの日付・時間入りのHP用・SNS用バナーが2枚できます。お店にも自動で届きます" },
   { icon: Megaphone, title: "お知らせ", body: "お店からの連絡・注意事項（清掃・シフト提出のお願いなど）。読んだら「確認しました」" },
   { icon: ImageIcon, title: "写真の確認", body: "お店が加工した写真を見て、1枚ずつOK・直してほしいを返事" },
   { icon: Plane, title: "交通費申請", body: "交通費の申請と申請履歴の確認" },
