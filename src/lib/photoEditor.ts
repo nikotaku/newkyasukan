@@ -14,7 +14,31 @@ export type PhotoOverlay = {
   size: number;
   /** 白ぼかしのキラキラの並び（動かしても変わらないように置いたときに決める） */
   seed?: number;
+  /** 白ぼかしの強さ（1〜100、無ければ DEFAULT_GLOW_STRENGTH） */
+  strength?: number;
 };
+
+/** 白ぼかしの強さの既定（強さを選べるようにする前と同じまっ白さ） */
+export const DEFAULT_GLOW_STRENGTH = 60;
+
+/**
+ * 白ぼかしの強さ（1〜100）から見た目を決める。弱いほど白がうすく下の写真がぼんやり透け、
+ * 強いほどまっ白な所が広がる。既定（60）までは白の濃さ、それより上はまっ白な範囲を広げる。
+ * white＝まん中の白の濃さ、core＝白のまま保つ範囲（外側の半径に対する割合）、
+ * blur＝下の写真をぼかす幅（白ぼかしの直径に対する割合）、sparkle＝キラキラの粒の濃さ
+ */
+export function glowLook(strength: number) {
+  const t = Math.min(100, Math.max(1, Number.isFinite(strength) ? strength : DEFAULT_GLOW_STRENGTH)) / 100;
+  const base = DEFAULT_GLOW_STRENGTH / 100;
+  const low = Math.min(1, t / base);
+  const high = Math.max(0, (t - base) / (1 - base));
+  return {
+    white: 0.2 + 0.78 * low + 0.02 * high,
+    core: 0.35 + 0.2 * high,
+    blur: 0.015 + 0.06 * t,
+    sparkle: 0.4 + 0.6 * low,
+  };
+}
 
 /**
  * 背景のモザイク・ぼかし。残す範囲は、auto＝写真の人を自動で見分けたマスク（renderEditedPhoto の subjectMask）、
@@ -192,18 +216,88 @@ function smoothstep(edge0: number, edge1: number, x: number) {
   return t * t * (3 - 2 * t);
 }
 
-/** 白ぼかし（顔隠し）：まん中は白く、ふちに向かって線が見えないように少しずつ消え、まわりにキラキラした白い粒を散らす */
-function glow(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, seed: number) {
+/**
+ * 白ぼかしの下の写真をぼかす（まん中ほど強く、ふちは元の写真へなめらかに戻す）。
+ * ガウスぼかしに近いぼかしを光の量（リニア）で、σ が3画素より細かくならない大きさまで小さくして行う
+ */
+function blurUnderGlow(ctx: CanvasRenderingContext2D, cx: number, cy: number, outer: number, sigma: number) {
+  if (sigma < 0.6) return;
+  const source = ctx.canvas;
+  const pad = Math.ceil(sigma * 2);
+  const x0 = Math.max(0, Math.floor(cx - outer - pad));
+  const y0 = Math.max(0, Math.floor(cy - outer - pad));
+  const x1 = Math.min(source.width, Math.ceil(cx + outer + pad));
+  const y1 = Math.min(source.height, Math.ceil(cy + outer + pad));
+  const sw = x1 - x0;
+  const sh = y1 - y0;
+  if (sw < 2 || sh < 2) return;
+  const scale = Math.min(1, Math.max(3 / sigma, 192 / Math.max(sw, sh)));
+  const ww = Math.max(1, Math.round(sw * scale));
+  const wh = Math.max(1, Math.round(sh * scale));
+  const work = document.createElement("canvas");
+  work.width = ww;
+  work.height = wh;
+  const wctx = work.getContext("2d", { willReadFrequently: true });
+  if (!wctx) return;
+  wctx.imageSmoothingEnabled = true;
+  wctx.imageSmoothingQuality = "high";
+  wctx.drawImage(source, x0, y0, sw, sh, 0, 0, ww, wh);
+  const pixels = wctx.getImageData(0, 0, ww, wh);
+  const data = pixels.data;
+  const n = ww * wh;
+  const r = new Float32Array(n);
+  const g = new Float32Array(n);
+  const b = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    r[i] = SRGB_TO_LINEAR[data[i * 4]];
+    g[i] = SRGB_TO_LINEAR[data[i * 4 + 1]];
+    b[i] = SRGB_TO_LINEAR[data[i * 4 + 2]];
+  }
+  const s = sigma * scale;
+  const br = gaussianish(r, ww, wh, s);
+  const bg = gaussianish(g, ww, wh, s);
+  const bb = gaussianish(b, ww, wh, s);
+  for (let i = 0; i < n; i++) {
+    data[i * 4] = linearToSrgb(br[i]);
+    data[i * 4 + 1] = linearToSrgb(bg[i]);
+    data[i * 4 + 2] = linearToSrgb(bb[i]);
+    data[i * 4 + 3] = 255;
+  }
+  wctx.putImageData(pixels, 0, 0);
+  // まん中はぼかしたまま、外側の半径に向かって元の写真に戻す（ぼかした丸のふちが線にならないように）
+  wctx.globalCompositeOperation = "destination-in";
+  const fade = wctx.createRadialGradient((cx - x0) * scale, (cy - y0) * scale, 0, (cx - x0) * scale, (cy - y0) * scale, outer * scale);
+  const steps = 16;
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    fade.addColorStop(t, `rgba(0,0,0,${(1 - smoothstep(0.45, 0.95, t)).toFixed(4)})`);
+  }
+  wctx.fillStyle = fade;
+  wctx.fillRect(0, 0, ww, wh);
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(work, 0, 0, ww, wh, x0, y0, sw, sh);
+  ctx.restore();
+}
+
+/**
+ * 白ぼかし（顔隠し）：下の写真をぼかし、まん中は白く、ふちに向かって線が見えないように少しずつ消し、
+ * まわりにキラキラした白い粒を散らす。白の濃さ・まっ白な範囲・ぼかしの幅は強さ（glowLook）で決まる
+ */
+function glow(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, seed: number, strength: number) {
+  const look = glowLook(strength);
   const r = size / 2;
   // 白いところは r まで。ふちは r の外まで長く伸ばして、濃さを少しずつ落とす
   const outer = r * 1.35;
+  blurUnderGlow(ctx, cx, cy, outer, size * look.blur);
   ctx.save();
   const gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, outer);
   const steps = 24;
   for (let i = 0; i <= steps; i += 1) {
     const t = i / steps;
-    const fade = 1 - smoothstep(0.35, 1, t);
-    gradient.addColorStop(t, `rgba(255,255,255,${(Math.pow(fade, 1.2) * 0.98).toFixed(4)})`);
+    const fade = 1 - smoothstep(look.core, 1, t);
+    gradient.addColorStop(t, `rgba(255,255,255,${(Math.pow(fade, 1.2) * look.white).toFixed(4)})`);
   }
   ctx.fillStyle = gradient;
   ctx.beginPath();
@@ -220,11 +314,12 @@ function glow(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: numbe
     const x = cx + Math.cos(angle) * distance;
     const y = cy + Math.sin(angle) * distance;
     const fade = 1 - smoothstep(r * 0.55, r * 1.7, distance);
-    const alpha = (0.35 + random() * 0.65) * fade;
+    const alpha = (0.35 + random() * 0.65) * fade * look.sparkle;
+    const radius = dot * (0.4 + random() * 1.1);
     if (alpha < 0.03) continue;
     ctx.fillStyle = `rgba(255,255,255,${Math.min(1, alpha).toFixed(3)})`;
     ctx.beginPath();
-    ctx.arc(x, y, dot * (0.4 + random() * 1.1), 0, Math.PI * 2);
+    ctx.arc(x, y, radius, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -550,7 +645,11 @@ export function renderEditedPhoto(
     if (overlay.kind === "mosaic") {
       mosaic(ctx, cx, cy, size / 2, Math.max(4, Math.round(frame.width / 40)));
     } else if (overlay.kind === "glow") {
-      glow(ctx, cx, cy, size, overlay.seed ?? Math.round(overlay.x * 100000) * 7919 + Math.round(overlay.y * 100000));
+      glow(
+        ctx, cx, cy, size,
+        overlay.seed ?? Math.round(overlay.x * 100000) * 7919 + Math.round(overlay.y * 100000),
+        overlay.strength ?? DEFAULT_GLOW_STRENGTH,
+      );
     } else {
       heart(ctx, cx, cy, size);
     }

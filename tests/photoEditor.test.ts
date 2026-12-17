@@ -149,3 +149,27 @@ test("光の量と sRGB の行き来・ポートレートのぼかしの強さ",
   assert.ok(portraitSigma(100, 2000) > portraitSigma(50, 2000));
   assert.equal(portraitSigma(500, 1000), portraitSigma(100, 1000));
 });
+
+test("白ぼかしの強さ：既定は今までと同じ白さ、弱いほど透け、強いほどまっ白な範囲が広い", async () => {
+  const { DEFAULT_GLOW_STRENGTH, glowLook } = await import("../src/lib/photoEditor.ts");
+  const base = glowLook(DEFAULT_GLOW_STRENGTH);
+  assert.ok(Math.abs(base.white - 0.98) < 1e-9);
+  assert.ok(Math.abs(base.core - 0.35) < 1e-9);
+  assert.equal(base.sparkle, 1);
+  const weak = glowLook(1);
+  const strong = glowLook(100);
+  assert.ok(weak.white < 0.25 && weak.white > 0);
+  assert.ok(strong.white <= 1 && strong.white > base.white);
+  assert.ok(strong.core > base.core && strong.core < 1);
+  assert.ok(weak.blur < base.blur && base.blur < strong.blur);
+  let prev = glowLook(1).white;
+  for (let s = 2; s <= 100; s++) {
+    const w = glowLook(s).white;
+    assert.ok(w >= prev);
+    prev = w;
+  }
+  // 範囲の外・壊れた値は端か既定にそろえる
+  assert.deepEqual(glowLook(-5), glowLook(1));
+  assert.deepEqual(glowLook(500), glowLook(100));
+  assert.deepEqual(glowLook(Number.NaN), base);
+});

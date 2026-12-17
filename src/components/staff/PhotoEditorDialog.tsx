@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Slider } from "@/components/ui/slider";
 import {
   clampOffsets,
+  DEFAULT_GLOW_STRENGTH,
   ellipseFromDrag,
   exportEditedPhoto,
   initialPhotoEditState,
@@ -12,6 +13,7 @@ import {
   renderEditedPhoto,
   type PhotoAspect,
   type PhotoEditState,
+  type PhotoOverlay,
 } from "@/lib/photoEditor";
 import { detectSubjectMask } from "@/lib/subjectSegmentation";
 import { cn } from "@/lib/utils";
@@ -49,6 +51,8 @@ export function PhotoEditorDialog({
   const [state, setState] = useState<PhotoEditState>(initialPhotoEditState);
   const [tool, setTool] = useState<Tool>("move");
   const [stampSize, setStampSize] = useState(0.3);
+  /** これから置く白ぼかしの強さ（点線で囲んだ白ぼかしを触ると、その強さになる） */
+  const [glowStrength, setGlowStrength] = useState(DEFAULT_GLOW_STRENGTH);
   const [saving, setSaving] = useState(false);
   /** 大きさを変える・消す対象（最後に置いた・触った白ぼかし・ハート・モザイク） */
   const [selected, setSelected] = useState<number | null>(null);
@@ -141,12 +145,16 @@ export function PhotoEditorDialog({
         drag.current = { x: e.clientX, y: e.clientY, offsetX: 0, offsetY: 0, moveIndex: i, grabX: p.x - o.x, grabY: p.y - o.y };
         setSelected(i);
         setStampSize(o.size);
+        if (o.kind === "glow") setGlowStrength(o.strength ?? DEFAULT_GLOW_STRENGTH);
         return;
       }
     }
     const index = state.overlays.length;
     const seed = Math.floor(Math.random() * 2 ** 31);
-    setState((s) => ({ ...s, overlays: [...s.overlays, { kind: tool, x: p.x, y: p.y, size: stampSize, seed }] }));
+    const placed: PhotoOverlay = tool === "glow"
+      ? { kind: tool, x: p.x, y: p.y, size: stampSize, seed, strength: glowStrength }
+      : { kind: tool, x: p.x, y: p.y, size: stampSize, seed };
+    setState((s) => ({ ...s, overlays: [...s.overlays, placed] }));
     setSelected(index);
     // 白ぼかし・ハートは置いたまま指を離さずに動かせる（モザイクはなぞった跡を足す）
     drag.current = tool === "mosaic"
@@ -207,6 +215,7 @@ export function PhotoEditorDialog({
   };
 
   const selectedOverlay = selected !== null ? state.overlays[selected] ?? null : null;
+  const selectedGlowStrength = selectedOverlay?.kind === "glow" ? selectedOverlay.strength ?? DEFAULT_GLOW_STRENGTH : glowStrength;
 
   const toolButton = (value: Tool, label: string, Icon: typeof Move) => (
     <button
@@ -387,6 +396,32 @@ export function PhotoEditorDialog({
                     setState((s) => ({ ...s, overlays: s.overlays.map((o, i) => (i === selected ? { ...o, size } : o)) }));
                   }}
                 />
+                {(tool === "glow" || selectedOverlay?.kind === "glow") && (
+                  <div className="mt-3">
+                    <div className="mb-1 flex items-center justify-between gap-2 text-xs">
+                      <span>
+                        白ぼかしの強さ
+                        {selectedOverlay?.kind === "glow" && <span className="ml-1 text-muted-foreground">（点線で囲んだ白ぼかしを変えます）</span>}
+                      </span>
+                      <span className="tabular-nums text-muted-foreground">{selectedGlowStrength}</span>
+                    </div>
+                    <Slider
+                      min={1}
+                      max={100}
+                      step={1}
+                      value={[selectedGlowStrength]}
+                      onValueChange={([v]) => {
+                        setGlowStrength(v);
+                        if (selected === null || selectedOverlay?.kind !== "glow") return;
+                        setState((s) => ({ ...s, overlays: s.overlays.map((o, i) => (i === selected ? { ...o, strength: v } : o)) }));
+                      }}
+                    />
+                    <div className="mt-0.5 flex justify-between text-[10px] text-muted-foreground">
+                      <span>うっすら（ぼんやり透ける）</span>
+                      <span>まっ白</span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
