@@ -56,15 +56,15 @@ export function personAlpha(personConfidence: Float32Array): Uint8ClampedArray {
  * 写真の人を見分けて、元の写真と同じ大きさのマスク（人＝不透明、背景＝透明）を返す。
  * 加工の回転・切り抜きはマスクにも同じようにかけるので、ここでは元の向きのまま作る。
  */
-export async function detectSubjectMask(image: HTMLImageElement): Promise<HTMLCanvasElement> {
+export async function detectSubjectMask(image: HTMLImageElement | HTMLCanvasElement): Promise<HTMLCanvasElement> {
   segmenterPromise ??= loadSegmenter().catch((error) => {
     segmenterPromise = null;
     throw error;
   });
   const segmenter = await segmenterPromise;
 
-  const iw = image.naturalWidth;
-  const ih = image.naturalHeight;
+  const iw = image instanceof HTMLImageElement ? image.naturalWidth : image.width;
+  const ih = image instanceof HTMLImageElement ? image.naturalHeight : image.height;
   const scale = Math.min(1, SEGMENT_EDGE / Math.max(iw, ih));
   const input = document.createElement("canvas");
   input.width = Math.max(1, Math.round(iw * scale));

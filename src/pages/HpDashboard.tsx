@@ -8,12 +8,14 @@ import ArticleCreation from "./ArticleCreation";
 import HpBlogManagement from "./HpBlogManagement";
 import PrDesk from "./PrDesk";
 import { BannerManagement } from "@/components/BannerManagement";
+import { ShiftBannerList } from "@/components/pr/ShiftBannerList";
 
 const TABS = [
   { value: "news", label: "ニュース" },
   { value: "realtime", label: "AI広報部" },
   { value: "editor", label: "AI EDITOR" },
   { value: "banners", label: "バナー" },
+  { value: "shift-banners", label: "出勤告知バナー" },
   { value: "blog", label: "店長ブログ" },
   { value: "links", label: "リンク" },
 ];
@@ -35,6 +37,7 @@ export default function HpDashboard() {
           <TabsContent value="realtime"><PrDesk /></TabsContent>
           <TabsContent value="editor"><AiEditor /></TabsContent>
           <TabsContent value="banners"><HpTopBanners embedded /><BannerManagement /></TabsContent>
+          <TabsContent value="shift-banners"><ShiftBannerList /></TabsContent>
           <TabsContent value="blog"><HpBlogManagement embedded /></TabsContent>
           <TabsContent value="links"><HpLinkBanners embedded /></TabsContent>
         </Tabs>
