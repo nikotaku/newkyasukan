@@ -37,6 +37,7 @@
     "test:subline": "node --experimental-strip-types --test tests/sublinePhone.test.ts",
     "test:ivry-reception": "node --experimental-strip-types --test tests/ivryReception.test.ts",
     "test:photo-editor": "node --experimental-strip-types --test tests/photoEditor.test.ts",
+    "test:cast-title-ideas": "node --experimental-strip-types --test tests/castTitleIdeas.test.ts",
     "test:expense-suggestions": "node --experimental-strip-types --test tests/expenseSuggestions.test.ts",
     "test:therapist-notices": "node --experimental-strip-types --test tests/therapistNotices.test.ts tests/shiftOpenSlots.test.ts",
     "test:training-checklist": "node --experimental-strip-types --test tests/trainingChecklist.test.ts",

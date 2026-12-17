@@ -39,6 +39,8 @@ import { estamaFingerprint, estamaProfileCompletion, type EstamaConfirmation, ty
 import { ENKA_ROOMS } from "@/lib/storeRooms";
 import { CastMissingFields } from "@/components/staff/CastMissingFields";
 import { CastProfileSubmissions } from "@/components/staff/CastProfileSubmissions";
+import { CastTitlePicker } from "@/components/staff/CastTitlePicker";
+import { CAST_TITLE_PICKS_KEY, readTitlePicks, withTitlePicks } from "@/lib/castTitleIdeas";
 import { AI_GENERATION_ENABLED } from "@/lib/aiFeatures";
 
 const THERAPIST_FEATURES = [
@@ -733,7 +735,7 @@ export default function Staff() {
       setBlogIconUrl(cf.blog_icon || "");
       setSkebiyIconUrl(cf.skebiy_icon || "");
       setCustomTagInput("");
-      setMgmtProps(Object.entries(cf).filter(([k]) => !['blog_icon','skebiy_icon'].includes(k)).map(([key, value]) => ({ key, value: String(value) })));
+      setMgmtProps(Object.entries(cf).filter(([k]) => !['blog_icon','skebiy_icon',CAST_TITLE_PICKS_KEY].includes(k)).map(([key, value]) => ({ key, value: String(value) })));
       setIsEditDialogOpen(true);
     } catch (error) {
       console.error('Error fetching latest cast data:', error);
@@ -742,7 +744,7 @@ export default function Staff() {
       setSkebiyIconUrl(cf.skebiy_icon || "");
       setCustomTagInput("");
       setEditingCast(cast);
-      setMgmtProps(Object.entries(cf).filter(([k]) => !['blog_icon','skebiy_icon'].includes(k)).map(([key, value]) => ({ key, value: String(value) })));
+      setMgmtProps(Object.entries(cf).filter(([k]) => !['blog_icon','skebiy_icon',CAST_TITLE_PICKS_KEY].includes(k)).map(([key, value]) => ({ key, value: String(value) })));
       setIsEditDialogOpen(true);
     }
   };
@@ -814,6 +816,8 @@ export default function Staff() {
           ),
           ...(blogIconUrl ? { blog_icon: blogIconUrl } : {}),
           ...(skebiyIconUrl ? { skebiy_icon: skebiyIconUrl } : {}),
+          // 肩書ネタ集で選んだ肩書（インタビュータブ）
+          ...withTitlePicks(null, readTitlePicks(editingCast.custom_fields)),
         },
       };
       // 公開プロフィールに使う項目も同じ更新にまとめ、エスたま同期を1回だけ起動する。
@@ -977,7 +981,7 @@ export default function Staff() {
       setBlogIconUrl(cf.blog_icon || "");
       setSkebiyIconUrl(cf.skebiy_icon || "");
       setCustomTagInput("");
-      setMgmtProps(Object.entries(cf).filter(([k]) => !['blog_icon','skebiy_icon'].includes(k)).map(([key, value]) => ({ key, value: String(value) })));
+      setMgmtProps(Object.entries(cf).filter(([k]) => !['blog_icon','skebiy_icon',CAST_TITLE_PICKS_KEY].includes(k)).map(([key, value]) => ({ key, value: String(value) })));
       setShowProfileDetail(true);
       setMemoText("");
       setDeleteConfirmId(null);
@@ -2021,6 +2025,12 @@ export default function Staff() {
                           })}
                         </div>
                       </div>
+
+                      {/* 肩書ネタ集：プロフィールに使う肩書の候補（custom_fields.title_picks） */}
+                      <CastTitlePicker
+                        value={readTitlePicks(editingCast.custom_fields)}
+                        onChange={(picks) => setEditingCast({ ...editingCast, custom_fields: withTitlePicks(editingCast.custom_fields, picks) as Cast["custom_fields"] })}
+                      />
                     </TabsContent>
 
                     <TabsContent value="photos" className="space-y-5 pb-4">
