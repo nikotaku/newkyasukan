@@ -84,11 +84,6 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
 
   useEffect(() => { void fetchRows(); }, [fetchRows]);
 
-  useEffect(() => {
-    const requestedName = searchParams.get("supply");
-    setSelectedName(requestedName && items.some(item => item.name === requestedName) ? requestedName : null);
-  }, [items, searchParams]);
-
   const items = useMemo(() => {
     const groups = new Map<string, SupplyRow[]>();
     rows.filter(row => row.category === category || equipmentCategory(row.name) === category).forEach(row => {
@@ -98,6 +93,11 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
     });
     return [...groups.entries()].map(([name, supplies]) => ({ name, supplies })).sort((a, b) => a.name.localeCompare(b.name, "ja"));
   }, [rows, category]);
+
+  useEffect(() => {
+    const requestedName = searchParams.get("supply");
+    setSelectedName(requestedName && items.some(item => item.name === requestedName) ? requestedName : null);
+  }, [items, searchParams]);
 
   const addItem = async () => {
     const name = newName.trim();
