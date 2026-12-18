@@ -32,6 +32,7 @@ const CATEGORIES = [
   { key: "ルール", label: "ルール・規則", emoji: "📏" },
   { key: "清掃", label: "清掃チェック", emoji: "🧹" },
   { key: "顧客対応", label: "顧客対応", emoji: "👥" },
+  { key: "LINE受付Q&A", label: "LINE受付Q&A", emoji: "💬" },
   { key: "トラブル", label: "トラブル対応", emoji: "⚠️" },
   { key: "SNS・媒体", label: "SNS・媒体", emoji: "📱" },
   { key: "経費・支払い", label: "経費・支払い", emoji: "💴" },
@@ -455,6 +456,11 @@ export default function Knowledge({ embedded = false, initialArticleId = null }:
                         ))}
                       </SelectContent>
                     </Select>
+                    {form.category === "LINE受付Q&A" && (
+                      <p className="mt-1.5 text-xs text-muted-foreground">
+                        タイトルに質問、本文にお店の回答を登録します。LINE・電話AIが回答時に参照し、タイトルはLINEのタップ式質問候補にも表示します。会話から自動学習はしないため、確認済みの答えを追加してください。
+                      </p>
+                    )}
                   </div>
                   <div className="flex-1 min-w-[160px]">
                     <Label className="text-xs text-muted-foreground">タグ（カンマ区切り）</Label>

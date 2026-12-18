@@ -93,6 +93,49 @@ export function usableKnowledge(articles: Array<{ title: string | null; content:
   return out;
 }
 
+/** 位置を尋ねられたときの固定案内。詳細住所・部屋番号は予約確定後に案内する */
+export const STORE_LOCATION_REPLY = "二日町のパラディソの向かいになります！詳しい住所やルームのご案内は、ご予約確定後にお伝えいたします。";
+
+/** 場所の質問だけを切り分け、空き・予約・出勤の質問を誤って所在地案内にしない */
+export function isStoreLocationQuestion(text: string | null | undefined) {
+  const normalized = (text ?? "").normalize("NFKC").replace(/\s+/g, "");
+  if (!normalized || /(空き|空いて|出勤|予約|料金|コース|セラピスト|駐車場)/.test(normalized)) return false;
+  return /(場所|アクセス|住所|どの辺|どのへん|どこ|行き方|最寄り|目印)/.test(normalized);
+}
+
+/** FAQ記事をLINEのタップ式質問候補にする（LINEのボタン名上限に合わせる） */
+export function buildLineFaqQuickReplies(knowledge: Array<{ title: string; content?: string }> | null | undefined, maxItems = 5) {
+  const articles = (knowledge ?? []).flatMap((article) => {
+    const question = article.title.replace(/^\s*【[^】]+】\s*/, "").trim();
+    if (!question) return [];
+    const label = Array.from(question).length > 20 ? `${Array.from(question).slice(0, 19).join("")}…` : question;
+    const text = /[?？]$/.test(question) ? question : `${question}について教えてください。`;
+    return [{ label, text: Array.from(text).slice(0, 300).join("") }];
+  });
+  const unique = articles.filter((item, index) => articles.findIndex((candidate) => candidate.label === item.label) === index);
+  if (unique.length) return unique.slice(0, Math.max(1, Math.min(maxItems, 13)));
+  return [
+    { label: "料金・コース", text: "料金とコースを教えてください。" },
+    { label: "アクセス", text: "お店の場所を教えてください。" },
+    { label: "予約方法", text: "予約方法を教えてください。" },
+    { label: "お支払い", text: "支払い方法を教えてください。" },
+  ].slice(0, Math.max(1, Math.min(maxItems, 13)));
+}
+
+/** 所在地だけは誤った空き状況テンプレートに流れないよう、AIを介さず固定案内にする */
+export function storeLocationReceptionResult(): ReceptionResult {
+  return {
+    reply: STORE_LOCATION_REPLY,
+    intent: "faq",
+    handoff: false,
+    handoffReason: null,
+    reservation: null,
+    reservationReady: false,
+    request: null,
+    requestReady: false,
+  };
+}
+
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 export function dayLabel(date: string) {
   const [y, m, d] = date.split("-").map(Number);
@@ -151,7 +194,7 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・お客様が希望の時刻を伝えてきたら、希望のコース（分）の範囲にその時刻が入っているか必ず照らし合わせる。入っていない時刻を「承ります」「お進めします」「可能です」などと言わない。入っていないときは、その分数で開始できる時刻を範囲から案内する",
     "・コースの分数がまだ分からないときは、どの分数でも共通して開始できる時刻だけを案内する。分数で空きが変わるときはそのことを伝える（例：60分なら14時から、80分・100分は17時以降）",
     `・出勤・空きの参照データは今日から${RECEPTION_AVAILABILITY_DAYS - 1}日後（${dayLabel(addDays(facts.today, RECEPTION_AVAILABILITY_DAYS - 1))}）まで。その範囲に無い日は「まだ出勤表に載っていない」と伝える。出勤の欄に名前が無い日は出勤なし`,
-    "・住所の詳細・ルームの場所・暗証番号は伝えない（予約確定後にスタッフが案内）。ほかのお客様やセラピストの個人情報は出さない",
+    "・場所を聞かれたら「二日町のパラディソの向かいになります」と案内し、番地などの詳細住所・ルームの場所・暗証番号は伝えない（予約確定後にスタッフが案内）。ほかのお客様やセラピストの個人情報は出さない",
     "・性的なサービスや違法なことには応じない。当店は健全なリラクゼーションだと短く伝える（intent は other）",
     "【予約】",
     "・予約に要る項目：日付・開始時刻・セラピスト（指名なしならフリー）・コース（分）・お名前・携帯電話番号（11桁）",

@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildLineFaqQuickReplies,
   buildReceptionPrompt,
   DEFAULT_HANDOFF_REPLY,
   guardReply,
+  isStoreLocationQuestion,
   normalizeReservation,
   ownerHandoffText,
   ownerReservationText,
@@ -11,6 +13,8 @@ import {
   parseReceptionResult,
   provisionalReply,
   SAFE_RESERVATION_REPLY,
+  STORE_LOCATION_REPLY,
+  storeLocationReceptionResult,
   type ReceptionFacts,
 } from "../supabase/functions/_shared/lineAiReception.ts";
 
@@ -47,6 +51,30 @@ test("指示には事実（空き・クーポン・キャンペーン・求人�
   assert.match(user, /冬のキャンペーン/);
   assert.match(user, /日払い可/);
   assert.match(user, /お客様: 今日空いてますか/);
+});
+
+test("「場所どの辺でしょう？」は空き状況テンプレートではなく店舗案内になる", () => {
+  assert.equal(isStoreLocationQuestion("場所どの辺でしょう？"), true);
+  assert.equal(isStoreLocationQuestion("アクセスを教えてください"), true);
+  assert.equal(isStoreLocationQuestion("どこが空いてますか？"), false);
+  assert.equal(isStoreLocationQuestion("予約方法はどこからですか？"), false);
+  const result = storeLocationReceptionResult();
+  assert.equal(result.reply, STORE_LOCATION_REPLY);
+  assert.match(result.reply, /二日町のパラディソの向かい/);
+  assert.equal(result.intent, "faq");
+  assert.equal(result.reservationReady, false);
+  assert.match(buildReceptionPrompt(facts, []).system, /場所を聞かれたら「二日町のパラディソの向かい/);
+});
+
+test("FAQは登録済みナレッジからLINEのタップ式質問候補になり、未登録時は基本項目を出す", () => {
+  const items = buildLineFaqQuickReplies([
+    { title: "【アクセス】場所はどの辺ですか？", content: "二日町" },
+    { title: "【支払い】カードは使えますか？", content: "カードが使えます" },
+  ]);
+  assert.deepEqual(items.map((item) => item.label), ["場所はどの辺ですか？", "カードは使えますか？"]);
+  assert.equal(items[0].text, "場所はどの辺ですか？");
+  assert.ok(items.every((item) => Array.from(item.label).length <= 20 && Array.from(item.text).length <= 300));
+  assert.deepEqual(buildLineFaqQuickReplies([]).map((item) => item.label), ["料金・コース", "アクセス", "予約方法", "お支払い"]);
 });
 
 test("AIの返事（JSON）を読む。```で囲まれていても・形が違っても安全に", () => {

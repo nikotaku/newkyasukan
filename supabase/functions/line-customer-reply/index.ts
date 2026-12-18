@@ -12,9 +12,11 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { type ConversationLine } from "../_shared/lineCustomerReply.ts";
 import {
   buildReceptionPrompt,
+  buildLineFaqQuickReplies,
   DEFAULT_HANDOFF_REPLY,
   guardReply,
   guardReservationAvailability,
+  isStoreLocationQuestion,
   NEEDS_CHECK_REPLY,
   nextRequestQuestion,
   nextReservationQuestion,
@@ -30,6 +32,7 @@ import {
   ownerReservationText,
   parseReceptionResult,
   provisionalReply,
+  storeLocationReceptionResult,
 } from "../_shared/lineAiReception.ts";
 import { loadReceptionFacts } from "../_shared/receptionFacts.ts";
 import { type AiMeta, AiUnavailableError, generateJson } from "../_shared/aiJson.ts";
@@ -123,13 +126,16 @@ async function conversationOf(threadId: string) {
 /** AI受付：事実と会話から、返事・意図・引き継ぎ・予約の項目を作る（送らない） */
 async function runReception(threadId: string, storeId: string, channel: Channel) {
   const [facts, conversation] = await Promise.all([loadFacts(storeId, channel.instructions, channel.label), conversationOf(threadId)]);
+  const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
+  if (isStoreLocationQuestion(lastIn?.text)) {
+    return { facts, conversation, result: storeLocationReceptionResult(), lastIn, ai: { provider: "rule-based" } as AiMeta };
+  }
   const { system, user } = buildReceptionPrompt(facts, conversation);
   const ai: AiMeta = {};
   const raw = await generateJson(sb, system, user, ai);
   console.log(`line-ai ${threadId} ${ai.provider ?? "?"} in=${ai.inputTokens ?? "?"} out=${ai.outputTokens ?? "?"}`);
   const result = parseReceptionResult(raw);
   if (!result) throw new AiUnavailableError("AIの返事を読み取れませんでした", true); // 次の回にもう一度作らせる
-  const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
   return { facts, conversation, result, lastIn, ai };
 }
 
@@ -252,7 +258,13 @@ async function autoReply(threadIds: string[]) {
         continue;
       }
       const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
-      const sent = await pushLineMessage(token, claim.lineUserId, text, crypto.randomUUID());
+      const quickReply = result.intent === "faq"
+        ? { items: buildLineFaqQuickReplies(facts.knowledge).map(({ label, text: question }) => ({
+          type: "action" as const,
+          action: { type: "message" as const, label, text: question },
+        })) }
+        : undefined;
+      const sent = await pushLineMessage(token, claim.lineUserId, text, crypto.randomUUID(), quickReply);
       await sb.rpc("finish_line_customer_reply", {
         p_thread_id: threadId, p_direction: "ai", p_ok: sent.ok, p_text: text, p_error: sent.ok ? null : sent.error, p_user_id: null,
       });
