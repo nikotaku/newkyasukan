@@ -38,7 +38,7 @@ const facts: ReceptionFacts = {
   today: "2026-12-10",
   now: "15:00",
   instructions: "テストの追加指示",
-  availability: [{ date: "2026-12-10", name: "テスト花子", start: "12:00", end: "22:00", earliest: "16:30" }],
+  availability: [{ date: "2026-12-10", name: "テスト花子", start: "12:00", end: "22:00", earliest: "16:30", courses: { "80": [{ from: "16:30", to: "20:00" }] } }],
   coupons: [],
   campaigns: [],
   recruit: null,
@@ -58,7 +58,7 @@ test("電話向けの指示：基本ルール・読み上げの決まり・事�
   assert.match(system, /わからない情報を勝手に回答しない/);
   assert.match(system, /人間の担当者に引き継ぐ/);
   assert.match(system, /URL・絵文字・記号/);
-  assert.match(system, /最短16:30〜/);
+  assert.match(system, /80分 16:30〜20:00/);
   assert.match(system, /近くのコインパーキング/);
   assert.match(system, /テストの追加指示/);
   assert.match(system, /09012345678/);

@@ -73,8 +73,10 @@ export function formatFacts(facts: StoreFacts) {
   if (facts.options.length) lines.push(`オプション: ${facts.options.map((o) => `${o.name} ${o.price.toLocaleString("ja-JP")}円`).join(" / ")}`);
   const byDay = new Map<string, ShiftFact[]>();
   for (const s of facts.shifts) byDay.set(s.date, [...(byDay.get(s.date) ?? []), s]);
+  const tomorrow = new Date(Date.parse(`${facts.today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
   for (const [date, shifts] of [...byDay.entries()].sort()) {
-    const label = date === facts.today ? "本日" : "明日";
+    // 今日・明日以外は日付だけ（以前は「明日12/21(月)」のように、明日より先も「明日」と書いていた）
+    const label = date === facts.today ? "本日" : date === tomorrow ? "明日" : "";
     const list = shifts
       .sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""))
       .map((s) => `${s.name}${s.start ? ` ${hhmm(s.start)}〜${hhmm(s.end)}` : ""}`)
