@@ -28,7 +28,7 @@ const facts: ReceptionFacts = {
   today: "2026-12-07",
   now: "15:00",
   instructions: null,
-  availability: [{ date: "2026-12-07", name: "テスト花子", start: "12:00", end: "22:00", earliest: "16:30" }],
+  availability: [{ date: "2026-12-07", name: "テスト花子", start: "12:00", end: "22:00", earliest: "16:30", courses: { "80": [{ from: "16:30", to: "20:00" }] } }],
   coupons: [{ name: "新規割", amount: 1000, advanceDays: 0 }],
   campaigns: [{ name: "冬のキャンペーン", content: "延長10分サービス", until: "2026-12-31" }],
   recruit: "セラピスト募集中。日払い可。",
@@ -42,7 +42,7 @@ test("指示には事実（空き・クーポン・キャンペーン・求人�
   assert.match(system, /JSONだけ/);
   assert.match(system, /予約を確定したとは絶対に言わない/);
   assert.match(system, /自動の受付であることを正直に伝え/);
-  assert.match(user, /最短16:30〜/);
+  assert.match(user, /80分 16:30〜20:00/);
   assert.match(user, /新規割（1,000円引き）/);
   assert.match(user, /冬のキャンペーン/);
   assert.match(user, /日払い可/);

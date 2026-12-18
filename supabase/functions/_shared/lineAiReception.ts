@@ -48,12 +48,22 @@ export interface ReceptionResult {
   requestReady: boolean;
 }
 
+/** 参照データの出勤・空きを渡す日数（今日を含む14日分＝今日〜13日後） */
+export const RECEPTION_AVAILABILITY_DAYS = 14;
+
+export interface AvailabilityRange {
+  from: string; // 開始できる一番早い時刻（営業日時刻。深夜は 24:00〜）
+  to: string; // 開始できる一番遅い時刻（同じく営業日時刻、10分刻み）
+}
+
 export interface AvailabilityFact {
   date: string;
   name: string;
   start: string;
   end: string;
   earliest: string | null;
+  /** コースの分数 → 開始できる時刻の範囲（10分刻みの両端）。例: { "100": [{from:"12:50",to:"13:20"},{from:"17:00",to:"22:20"}] } */
+  courses?: Record<string, AvailabilityRange[]>;
 }
 
 export interface ReceptionFacts extends StoreFacts {
@@ -89,14 +99,27 @@ export function dayLabel(date: string) {
   return `${m}/${d}(${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]})`;
 }
 
-/** 参照データ：今までの事実（店舗・料金・出勤）に、最短の空き・クーポン・キャンペーン・求人を足す */
+/** 開始できる時刻の範囲を「12:50〜14:00 / 17:00〜23:00」の形にする */
+export function formatAvailabilityRanges(ranges: AvailabilityRange[]) {
+  return ranges.length ? ranges.map((r) => (r.from === r.to ? r.from : `${r.from}〜${r.to}`)).join(" / ") : "空きなし";
+}
+
+/** 参照データ：今までの事実（店舗・料金・出勤）に、コース分数ごとの空き・クーポン・キャンペーン・求人を足す */
 export function formatReceptionFacts(facts: ReceptionFacts) {
   const lines = [formatFacts(facts)];
   if (facts.availability.length) {
-    lines.push("空き（いちばん早くご案内できる時刻。予約で埋まると変わる。約束はしない）:");
+    const last = addDays(facts.today, RECEPTION_AVAILABILITY_DAYS - 1);
+    lines.push(`空き（${dayLabel(facts.today)}〜${dayLabel(last)}の出勤日。コースの分数ごとに開始できる時刻。「A〜B」はAからBまで10分刻みで開始できる目安。予約で埋まると変わる。約束はしない）:`);
     for (const a of facts.availability) {
       const label = a.date === facts.today ? "本日" : dayLabel(a.date);
-      lines.push(`・${label} ${a.name} 出勤${a.start}〜${a.end} ${a.earliest ? `最短${a.earliest}〜` : "空きなし"}`);
+      const byCourse = a.courses
+        ? Object.entries(a.courses)
+          .sort(([x], [y]) => Number(x) - Number(y))
+          .map(([minutes, ranges]) => `${minutes}分 ${formatAvailabilityRanges(ranges)}`)
+          .join(" ｜ ")
+        : "";
+      const tail = byCourse || (a.earliest ? `最短${a.earliest}〜` : "空きなし");
+      lines.push(`・${label} ${a.name} 出勤${a.start}〜${a.end}: ${tail}`);
     }
   }
   if (facts.coupons.length) {
@@ -124,7 +147,10 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "【事実】",
     "・料金・コース・営業時間・出勤・空き・クーポン・キャンペーン・求人は「参照データ」にあるものだけを使う。無いことは推測しない",
     "・過去のやりとりは話し方の参考だけ。過去の会話にある料金・時間・約束は事実として使わない",
-    "・空きは「最短◯時〜」の目安だけ。「空いています」と約束しない",
+    "・空きはコースの分数ごとの「開始できる時刻の範囲」で示す。「12:50〜14:00」は12:50から14:00まで10分刻みで開始できるという意味。予約で埋まると変わるので「空いています」と約束しない",
+    "・お客様が希望の時刻を伝えてきたら、希望のコース（分）の範囲にその時刻が入っているか必ず照らし合わせる。入っていない時刻を「承ります」「お進めします」「可能です」などと言わない。入っていないときは、その分数で開始できる時刻を範囲から案内する",
+    "・コースの分数がまだ分からないときは、どの分数でも共通して開始できる時刻だけを案内する。分数で空きが変わるときはそのことを伝える（例：60分なら14時から、80分・100分は17時以降）",
+    `・出勤・空きの参照データは今日から${RECEPTION_AVAILABILITY_DAYS - 1}日後（${dayLabel(addDays(facts.today, RECEPTION_AVAILABILITY_DAYS - 1))}）まで。その範囲に無い日は「まだ出勤表に載っていない」と伝える。出勤の欄に名前が無い日は出勤なし`,
     "・住所の詳細・ルームの場所・暗証番号は伝えない（予約確定後にスタッフが案内）。ほかのお客様やセラピストの個人情報は出さない",
     "・性的なサービスや違法なことには応じない。当店は健全なリラクゼーションだと短く伝える（intent は other）",
     "【予約】",
@@ -255,7 +281,7 @@ export interface ReservationCheckInput {
   note: string | null;
 }
 
-const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+export const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
 /** AIが集めた予約の項目を確かめる。足りない・おかしい項目は missing に入れる */
 export function normalizeReservation(res: ReceptionReservation | null, today: string): { ok: true; value: ReservationCheckInput } | { ok: false; missing: string[] } {
@@ -443,6 +469,68 @@ export const DEFAULT_HANDOFF_REPLY = "お問い合わせありがとうござい
 /** キャンセル・変更をしたかのように読める返事も送らない（AIは予約を変えない） */
 const CHANGED_PATTERN = /(キャンセル|変更)(の手続き)?(が|を)?(完了|いたしました|致しました|しました|済み)/;
 export const SAFE_REQUEST_REPLY = "ありがとうございます。スタッフがご予約を確認し、あらためてご連絡いたします。少々お待ちください。";
+
+/**
+ * 参照データ（空き）と照らして、AIが取れない時刻・コースを承諾した返事をしていないか確かめる。
+ * 取れない組み合わせを「承ります」「お進めします」と答えていて、まだ「難しい」と伝えていないときだけ、
+ * 実際の開始できる時刻を添えた決まった文に差し替える（AIの言い間違いの最後のブレーキ）。
+ */
+const AFFIRMATIVE_AVAILABILITY_PATTERN = /(承ります|承りました|お進めします|お進めいたします|お受けします|お受けいたします|ご案内できます|ご案内いたします|お取りできます|お取りいたします)/;
+const NEGATIVE_AVAILABILITY_PATTERN = /(難しい|むずかしい|できません|できない|承れません|承ることができません|厳しい|不可|ご案内できません|ご案内できない|ご案内できかね|お取りできません|お取りできない|空いておりませ|空きがございません|空きはございません|満席)/;
+
+const normalizeCastName = (name: string) => name.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+
+/** 出勤日・セラピスト名から、参照データの空きを探す */
+export function findAvailabilityFact(facts: Pick<ReceptionFacts, "availability">, date: string, castName: string): AvailabilityFact | null {
+  const target = normalizeCastName(castName);
+  if (!target) return null;
+  return facts.availability.find((a) => a.date === date && (() => {
+    const name = normalizeCastName(a.name);
+    return name === target || (name.length >= 2 && (name.includes(target) || target.includes(name)));
+  })()) ?? null;
+}
+
+/** 営業日時刻 HH:MM が、開始できる時刻の範囲に入っているか（10分刻み）。形がおかしければ null */
+export function isBusinessTimeOpen(ranges: AvailabilityRange[], time: string): boolean | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(time.normalize("NFKC").trim());
+  if (!match || Number(match[2]) > 59) return null;
+  const minutes = Number(match[1]) * 60 + Number(match[2]);
+  const toMinutes = (value: string) => {
+    const [h, m] = value.split(":").map(Number);
+    return h * 60 + m;
+  };
+  return ranges.some((range) => {
+    const from = toMinutes(range.from);
+    const to = toMinutes(range.to);
+    return minutes >= from && minutes <= to && (minutes - from) % 10 === 0;
+  });
+}
+
+export function unavailableSlotReply(input: { date: string; time: string | null; castName: string; courseMinutes: number; ranges: AvailabilityRange[] }) {
+  if (!input.ranges.length) {
+    return `恐れ入ります。${dayLabel(input.date)}の${input.castName}さんは${input.courseMinutes}分の空きがない状況です。別の日やコースはいかがでしょうか？`;
+  }
+  const list = formatAvailabilityRanges(input.ranges);
+  return `恐れ入ります。${dayLabel(input.date)}の${input.castName}さんは${input.courseMinutes}分ですと、${input.time ? `${input.time}〜の` : ""}ご希望のお時間ではご案内が難しい状況です。${input.courseMinutes}分で開始できる時間は ${list}（10分刻み）です。いかがでしょうか？`;
+}
+
+export function guardReservationAvailability(facts: ReceptionFacts, reservation: ReceptionReservation | null | undefined, reply: string): string {
+  if (!reservation || !reply) return reply;
+  const date = (reservation.date ?? "").normalize("NFKC").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < facts.today) return reply;
+  const castName = reservation.cast?.trim();
+  if (!castName || reservation.free || /^(フリー|指名なし|おまかせ|お任せ|どなたでも)$/.test(castName)) return reply;
+  const minutes = reservation.courseMinutes ?? Number((reservation.course ?? "").normalize("NFKC").match(/(\d{2,3})\s*分/)?.[1] ?? NaN);
+  if (!Number.isFinite(minutes) || minutes <= 0) return reply;
+  const time = (reservation.time ?? "").normalize("NFKC").trim();
+  if (!/^\d{1,2}:\d{2}$/.test(time)) return reply;
+  const fact = findAvailabilityFact(facts, date, castName);
+  const ranges = fact?.courses?.[String(minutes)];
+  if (!ranges) return reply; // 出勤・空きのデータが無い日/分数は判定できないのでAIの文のまま
+  if (isBusinessTimeOpen(ranges, time) !== false) return reply;
+  if (NEGATIVE_AVAILABILITY_PATTERN.test(reply) || !AFFIRMATIVE_AVAILABILITY_PATTERN.test(reply)) return reply;
+  return unavailableSlotReply({ date, time, castName, courseMinutes: Math.round(minutes), ranges });
+}
 
 export function guardReply(reply: string, handoff: boolean) {
   const text = reply.replace(/\r/g, "").trim();

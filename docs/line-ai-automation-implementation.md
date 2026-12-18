@@ -77,6 +77,13 @@
 6. 過去履歴の取り込み・接客ガイド化を実装
 7. テスト・本番反映・LINE接続確認
 
+## AIに渡す出勤・空きの範囲（2026-12-18修正）
+
+- 出勤（shifts）は今日（営業日・朝6時切り替え）から14日分を読む（`supabase/functions/_shared/receptionFacts.ts`）。以前は今日・明日の2日分だけで、3日後の出勤を「確認できておりません」と誤案内した（12/21 望月せな）。
+- 空きは `supabase/functions/_shared/receptionAvailability.ts` で、出勤シフト・予約（`status` が cancelled / hold 以外）・準備インターバル（`shop_settings.reservation_interval_minutes`）・休憩から、コースの分数ごとに10分刻みで開始できる時刻を計算し、連続する時刻を範囲にまとめて渡す（例: `100分 12:50〜13:20 / 17:00〜22:20`）。以前は `line_ai_availability` が今日・明日の「60分コースの最短時刻」1つだけを返していたため、先約と重なる長いコースの時刻を承諾してしまった（本日14:00 白石もえ 100分は15:00〜の先約と重なる）。DB関数 `line_ai_availability` はAI受付では使わない。
+- AIは希望の時刻が希望コース（分）の範囲に入っているか照らし合わせ、範囲外の時刻を「承ります」「お進めします」と言わない。それでも取れない組み合わせを承諾した返事には `guardReservationAvailability` が実際の範囲を添えた決まった文に差し替える（LINE `line-customer-reply`）。
+- 修正後は `_shared` を共有する `line-customer-reply` と `phone-ai` の両方を配備し直す。
+
 ## 注意
 
 この計画はコード調査に基づく実装開始時点の仕様。LINE公式アカウントのWebhook・Channel設定、個人LINEの友だち状態、既存DBの予約制約を実機・DBで確認してから本番有効化する。

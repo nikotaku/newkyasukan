@@ -14,6 +14,7 @@ import {
   buildReceptionPrompt,
   DEFAULT_HANDOFF_REPLY,
   guardReply,
+  guardReservationAvailability,
   NEEDS_CHECK_REPLY,
   nextRequestQuestion,
   nextReservationQuestion,
@@ -213,6 +214,7 @@ async function autoReply(threadIds: string[]) {
           };
         } else {
           text = guardReply(result.reply, false) || nextReservationQuestion(checked.missing);
+          if (text) text = guardReservationAvailability(facts, result.reservation, text);
         }
       } else if (result.requestReady && result.request) {
         // 予約の変更・キャンセルの依頼／求人の応募：依頼として残してスタッフに引き継ぐ（AIは予約を変えない）
@@ -236,6 +238,8 @@ async function autoReply(threadIds: string[]) {
         }
       } else {
         text = guardReply(result.reply, handoff);
+        // 取れない時刻・コースを「承ります」と答えていないか、参照データの空きと照らして確かめる
+        if (text) text = guardReservationAvailability(facts, result.reservation, text);
       }
       if (handoff && !text) text = DEFAULT_HANDOFF_REPLY;
 
@@ -349,7 +353,7 @@ Deno.serve(async (req) => {
           reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
           requestKind: result.request?.kind ?? null, requestReady: result.requestReady,
           requestMissing: requestChecked && !requestChecked.ok ? requestChecked.missing : null,
-          reply: guardReply(result.reply, result.handoff),
+          reply: guardReservationAvailability(facts, result.reservation, guardReply(result.reply, result.handoff)),
           facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit), knowledge: facts.knowledge?.length ?? 0, manual: facts.manual?.length ?? 0 },
         });
       }
