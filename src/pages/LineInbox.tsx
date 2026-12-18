@@ -55,6 +55,7 @@ export default function LineInbox() {
   const [selected, setSelected] = useState<string | null>(searchParams.get("thread"));
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState<"send" | "draft" | "handled" | null>(null);
+  const [autoReplyBusy, setAutoReplyBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [query, setQuery] = useState("");
   const [pendingOnly, setPendingOnly] = useState(false);
@@ -179,6 +180,7 @@ export default function LineInbox() {
   const current = threads.find((t) => t.id === selected && t.store_id === storeId) ?? null;
   const autoSeconds = settings?.enabled && settings.autoReply ? settings.waitSeconds ?? settings.waitMinutes * 60 : null;
   const autoMinutes = autoSeconds == null ? null : Math.max(1, Math.ceil(autoSeconds / 60));
+  const anyLineConfigured = Boolean(settings?.configured || settings?.channels?.some((channel) => channel.configured));
   const waitingCount = threads.filter((t) => t.status === "waiting" || t.status === "failed").length;
 
   const invokeReply = async (body: Record<string, unknown>) => {
@@ -188,6 +190,33 @@ export default function LineInbox() {
       throw new Error(detail?.error || error.message);
     }
     return data as Record<string, unknown>;
+  };
+
+  const toggleAutoReply = async () => {
+    if (!storeId || !settings || autoReplyBusy || !canManage) return;
+    const next = !settings.autoReply;
+    setAutoReplyBusy(true);
+    try {
+      const { error } = await (supabase.rpc as unknown as (name: string, args: Record<string, unknown>) => Promise<{ error: { message: string } | null }>)(
+        "save_line_customer_settings",
+        {
+          p_store_id: storeId,
+          p_enabled: settings.enabled,
+          p_auto_reply: next,
+          p_wait_minutes: settings.waitMinutes,
+          p_instructions: settings.instructions,
+          p_channel_id: settings.channelId ?? "",
+          p_channel_secret: "",
+        },
+      );
+      if (error) throw new Error(error.message);
+      toast.success(next ? "AI受付を再開しました" : "AI受付を停止しました");
+      await reloadSettings();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setAutoReplyBusy(false);
+    }
   };
 
   const send = async () => {
@@ -282,6 +311,19 @@ export default function LineInbox() {
                   : autoSeconds ? `${waitLabel(autoSeconds)}返事が無ければAIが受付として返事をします。ここから返信すると対応済みになります。`
                   : "公式LINEの会話をここで確認・返信できます。"}
               </p>
+              {LINE_AI_RECEPTION_ENABLED && canManage && settings && (
+                <Button
+                  size="sm"
+                  className="w-full"
+                  variant={settings.autoReply ? "outline" : "secondary"}
+                  onClick={() => void toggleAutoReply()}
+                  disabled={autoReplyBusy || !anyLineConfigured}
+                  aria-label={settings.autoReply ? "AI自動応答を停止" : "AI自動応答を再開"}
+                >
+                  {autoReplyBusy ? <Loader2 size={14} className="mr-1 animate-spin" /> : <Bot size={14} className="mr-1" />}
+                  {settings.autoReply ? "AI受付を停止" : "AI受付を再開"}
+                </Button>
+              )}
               <div className="relative"><Search size={14} className="absolute left-2.5 top-2.5 text-muted-foreground" />
                 <Input aria-label="会話を検索" placeholder="名前・最新メッセージで検索" className="pl-8 h-9" value={query} onChange={(e) => setQuery(e.target.value)} />
               </div>

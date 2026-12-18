@@ -56,7 +56,10 @@ export async function getLineWebhookEndpoint(token: string) {
 }
 
 // retryKey はUUID。同じキーの再送はLINE側で1回に畳まれる
-export type LineOutgoingMessage = { type: "text"; text: string } | { type: "image"; originalContentUrl: string; previewImageUrl: string };
+export type LineQuickReply = {
+  items: Array<{ type: "action"; action: { type: "message"; label: string; text: string } }>;
+};
+export type LineOutgoingMessage = { type: "text"; text: string; quickReply?: LineQuickReply } | { type: "image"; originalContentUrl: string; previewImageUrl: string };
 
 export async function pushLineMessages(token: string, to: string, messages: LineOutgoingMessage[], retryKey: string) {
   const r = await fetch("https://api.line.me/v2/bot/message/push", {
@@ -75,8 +78,8 @@ export async function pushLineMessages(token: string, to: string, messages: Line
   return { ok: false as const, error: `${reason}${detail ? ` ${detail.slice(0, 200)}` : ""}` };
 }
 
-export const pushLineMessage = (token: string, to: string, text: string, retryKey: string) =>
-  pushLineMessages(token, to, [{ type: "text", text }], retryKey);
+export const pushLineMessage = (token: string, to: string, text: string, retryKey: string, quickReply?: LineQuickReply) =>
+  pushLineMessages(token, to, [{ type: "text", text, ...(quickReply ? { quickReply } : {}) }], retryKey);
 
 export async function setLineWebhookEndpoint(token: string, endpoint: string) {
   const r = await fetch("https://api.line.me/v2/bot/channel/webhook/endpoint", {
