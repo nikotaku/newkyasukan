@@ -5172,6 +5172,7 @@ export type Database = {
         Row: {
           category: string
           created_at: string
+          consumption_frequency: string | null
           id: string
           name: string
           notes: string | null
@@ -5179,6 +5180,9 @@ export type Database = {
           quantity_confirmed: boolean
           minimum_quantity: number | null
           room_id: string
+          storage_code: string | null
+          storage_location: string | null
+          stock_level: string | null
           store_id: string
           unit: string
           updated_at: string
@@ -5186,6 +5190,7 @@ export type Database = {
         Insert: {
           category?: string
           created_at?: string
+          consumption_frequency?: string | null
           id?: string
           name: string
           notes?: string | null
@@ -5193,6 +5198,9 @@ export type Database = {
           quantity_confirmed?: boolean
           minimum_quantity?: number | null
           room_id: string
+          storage_code?: string | null
+          storage_location?: string | null
+          stock_level?: string | null
           store_id?: string
           unit?: string
           updated_at?: string
@@ -5200,6 +5208,7 @@ export type Database = {
         Update: {
           category?: string
           created_at?: string
+          consumption_frequency?: string | null
           id?: string
           name?: string
           notes?: string | null
@@ -5207,6 +5216,9 @@ export type Database = {
           quantity_confirmed?: boolean
           minimum_quantity?: number | null
           room_id?: string
+          storage_code?: string | null
+          storage_location?: string | null
+          stock_level?: string | null
           store_id?: string
           unit?: string
           updated_at?: string

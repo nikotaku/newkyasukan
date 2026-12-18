@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RoomSupplyInventory } from "@/components/RoomSupplyInventory";
+import { RoomSupplyCatalog } from "@/components/RoomSupplyCatalog";
 import { sharedRooms, equipmentRoomId, equipmentProperties, equipmentFields } from "@/lib/facilityEquipment";
 import { useAdminStore } from "@/hooks/useAdminStore";
 import { useAuth } from "@/hooks/useAuth";
@@ -89,6 +90,9 @@ const QUICK_PRESETS: Record<string, Array<{ name: string; unit: string }>> = {
 };
 
 const COMMON_UNITS = ["個", "本", "枚", "リットル", "袋", "箱", "着", "台"];
+
+const isPerRoomSupplyCategory = (category: string): category is "amenities" | "cleaning" =>
+  category === "amenities" || category === "cleaning";
 
 const emptyForm = () => ({
   category: "",
@@ -382,13 +386,14 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
 
   // 全アイテム中、在庫0個のアイテム一覧（全ルーム横断）
   const outOfStockItems = useMemo(() => {
-    return items.filter((i) => i.quantity === 0);
+    return items.filter((i) => !isPerRoomSupplyCategory(equipmentCategory(i.name, i.item_type)) && i.quantity === 0);
   }, [items]);
 
   // 各ルームごとの在庫切れ件数マップ（ピルバッジ用）
   const roomZeroCountMap = useMemo(() => {
     const map: Record<string, number> = {};
     for (const item of items) {
+      if (isPerRoomSupplyCategory(equipmentCategory(item.name, item.item_type))) continue;
       if (item.quantity === 0) {
         const rId = equipmentRoomId(item);
         if (rId) map[rId] = (map[rId] || 0) + 1;
@@ -402,6 +407,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
   const roomItemCountMap = useMemo(() => {
     const map: Record<string, number> = {};
     for (const item of items) {
+      if (isPerRoomSupplyCategory(equipmentCategory(item.name, item.item_type))) continue;
       const rId = equipmentRoomId(item);
       if (rId) map[rId] = (map[rId] || 0) + 1;
       else map["unassigned"] = (map["unassigned"] || 0) + 1;
@@ -748,8 +754,8 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
           </div>
         )}
 
-        {/* 2. ルーム選択ピルタブ（横スクロールで1タップ切替） */}
-        <div className="mb-4">
+        {/* 消耗品は常に全ルームを並べて管理するため、個別ルーム絞り込みを出さない */}
+        {!isPerRoomSupplyCategory(activeTab) && <div className="mb-4">
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
               ルームで絞り込み
@@ -832,7 +838,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
               </span>
             </button>
           </div>
-        </div>
+        </div>}
 
         {/* 3. メインタブ（ルーム設定 ＆ 各備品カテゴリ） */}
         <Tabs
@@ -842,6 +848,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
             setSearchParams((previous) => {
               const next = new URLSearchParams(previous);
               next.set("type", value);
+              next.delete("supply");
               return next;
             });
           }}
@@ -860,6 +867,21 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
           </TabsContent>
 
           {ITEM_TYPES.map(({ key, label }) => {
+            if (isPerRoomSupplyCategory(key)) {
+              return (
+                <TabsContent key={key} value={key} className="space-y-3">
+                  <RoomSupplyCatalog
+                    storeId={storeId}
+                    rooms={rooms}
+                    category={key}
+                    label={label}
+                    legacyInventory={items
+                      .filter(item => equipmentCategory(item.name, item.item_type) === key)
+                      .map(({ name, quantity, unit }) => ({ name, quantity, unit }))}
+                  />
+                </TabsContent>
+              );
+            }
             // 絞り込みアイテム
             const typeItems = items.filter(
               (i) =>

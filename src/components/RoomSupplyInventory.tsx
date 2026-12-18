@@ -9,10 +9,26 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 
 interface Item {
-  id: string; room_id: string; name: string; quantity: number; unit: string;
+  id: string;
+  room_id: string;
+  name: string;
+  quantity: number;
+  unit: string;
+  category?: string | null;
   consumption_frequency: "visit" | "day" | null;
-  minimum_quantity: number | null; quantity_confirmed: boolean;
-  storage_location: string | null; storage_code: string | null; notes: string | null;
+  minimum_quantity: number | null;
+  quantity_confirmed: boolean;
+  storage_location: string | null;
+  storage_code: string | null;
+  notes: string | null;
+}
+
+interface RoomSupplyInventoryProps {
+  roomId: string;
+  category?: string;
+  supplyName?: string;
+  compact?: boolean;
+  onChanged?: () => void;
 }
 
 function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: Partial<Item>) => Promise<void>; restock: (amount: number) => Promise<boolean>; busy: boolean }) {
@@ -27,24 +43,38 @@ function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: P
     {isBelowMinimum(item) && <p role="status" className="text-xs font-semibold text-destructive">在庫不足：下限 {item.minimum_quantity}{item.unit || "個"} を下回っています</p>}
     {item.consumption_frequency && <div className="space-y-2">
       <p className="text-xs">{item.consumption_frequency === "visit" ? "接客1件につき" : "ルームの最初の接客完了時に営業日1回"} {item.name === "オイル270ml" && item.unit?.toLowerCase() === "ml" && item.consumption_frequency === "visit" ? 270 : 1}{item.unit}使用</p>
-      <label className="text-sm">{item.quantity_confirmed ? "補充数" : "初回登録数（現在庫の合計）"}<Input type="number" min="1" step="1" value={amount} onChange={e => setAmount(e.target.value)} /></label>
+      <label className="text-sm">{item.quantity_confirmed ? "補充数" : "初回登録数（このルームの現在庫）"}<Input type="number" min="1" step="1" value={amount} onChange={e => setAmount(e.target.value)} /></label>
       <Button disabled={busy || !Number.isSafeInteger(Number(amount)) || Number(amount) <= 0} onClick={async () => { if (await restock(Number(amount))) setAmount(""); }}>在庫に追加</Button>
     </div>}
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <label className="text-sm space-y-1 sm:col-span-2">予約完了時の自動減算
+        <select className="block w-full rounded-md border bg-background p-2 text-sm" value={draft.consumption_frequency || ""} disabled={busy} onChange={e => setDraft({ ...draft, consumption_frequency: e.target.value === "visit" || e.target.value === "day" ? e.target.value : null })}>
+          <option value="">自動減算しない</option>
+          <option value="visit">接客完了ごとに1回（オイル270mlは270ml）</option>
+          <option value="day">営業日ごとに1回</option>
+        </select>
+        <span className="block text-xs text-muted-foreground">使用量がルームごとに異なる場合は、品目の単位・使用頻度を各ルームで設定してください。</span>
+      </label>
       {field("保管場所", "storage_location")}{field("収納番号", "storage_code")}
-      <label className="text-sm space-y-1">個数（空欄は未確認）<Input type="number" min="0" step="1" value={draft.quantity_confirmed ? draft.quantity : ""} disabled={busy} onChange={e => setDraft({ ...draft, quantity_confirmed: e.target.value !== "", quantity: e.target.value === "" ? 0 : Number(e.target.value) })} /></label>
+      <label className="text-sm space-y-1">個数（空欄は未確認）
+        <div className="flex items-center gap-1">
+          <Button type="button" size="icon" variant="outline" className="h-10 w-10 shrink-0" disabled={busy || !draft.quantity_confirmed || draft.quantity <= 0} aria-label={`${item.name}を1減らす`} onClick={() => setDraft({ ...draft, quantity_confirmed: true, quantity: Math.max(0, draft.quantity - 1) })}>−</Button>
+          <Input type="number" min="0" step="1" value={draft.quantity_confirmed ? draft.quantity : ""} disabled={busy} onChange={e => setDraft({ ...draft, quantity_confirmed: e.target.value !== "", quantity: e.target.value === "" ? 0 : Number(e.target.value) })} />
+          <Button type="button" size="icon" variant="outline" className="h-10 w-10 shrink-0" disabled={busy} aria-label={`${item.name}を1増やす`} onClick={() => setDraft({ ...draft, quantity_confirmed: true, quantity: (draft.quantity_confirmed ? draft.quantity : 0) + 1 })}>＋</Button>
+        </div>
+      </label>
       <label className="text-sm space-y-1">最低在庫数（空欄は通知なし）<Input type="number" min="1" max="2147483647" step="1" value={draft.minimum_quantity ?? ""} disabled={busy} onChange={e => setDraft({ ...draft, minimum_quantity: e.target.value === "" ? null : Number(e.target.value) })} /><span className="block text-xs text-muted-foreground">この数を下回るとお知らせに表示</span></label>
       {field("単位", "unit")}{field("メモ", "notes")}
     </div>
     <Button variant="outline" disabled={busy} onClick={() => {
       if (!Number.isSafeInteger(draft.quantity) || draft.quantity < 0) { toast.error("個数は0以上の整数で入力してください"); return; }
       if (draft.minimum_quantity !== null && (!Number.isInteger(draft.minimum_quantity) || draft.minimum_quantity < 1 || draft.minimum_quantity > 2147483647)) { toast.error("最低在庫数は1以上の整数、または空欄にしてください"); return; }
-      void save({ minimum_quantity: draft.minimum_quantity, quantity: draft.quantity, quantity_confirmed: draft.quantity_confirmed, unit: draft.unit, storage_location: draft.storage_location, storage_code: draft.storage_code, notes: draft.notes });
-    }}>在庫数・下限・収納場所を保存</Button>
+      void save({ minimum_quantity: draft.minimum_quantity, quantity: draft.quantity, quantity_confirmed: draft.quantity_confirmed, consumption_frequency: draft.consumption_frequency, unit: draft.unit, storage_location: draft.storage_location, storage_code: draft.storage_code, notes: draft.notes });
+    }}>このルームの在庫数・下限・収納場所を保存</Button>
   </div>;
 }
 
-export function RoomSupplyInventory({ roomId, category }: { roomId: string; category?: string }) {
+export function RoomSupplyInventory({ roomId, category, supplyName, compact = false, onChanged }: RoomSupplyInventoryProps) {
   const [items, setItems] = useState<Item[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -56,11 +86,11 @@ export function RoomSupplyInventory({ roomId, category }: { roomId: string; cate
     supabase.from("room_supplies").select("*").eq("room_id", roomId).order("created_at").then(({ data, error }) => {
       if (!active) return;
       if (error) { setFailed(true); toast.error("在庫を読み込めませんでした"); }
-      else setItems(((data || []) as unknown as Item[]).filter(item => !category || equipmentCategory(item.name) === category));
+      else setItems(((data || []) as unknown as Item[]).filter(item => (!category || item.category === category || equipmentCategory(item.name) === category) && (!supplyName || item.name === supplyName)));
       setLoading(false);
     });
     return () => { active = false; };
-  }, [roomId, category]);
+  }, [roomId, category, supplyName]);
   const save = async (item: Item, patch: Partial<Item>) => {
     setBusy(true);
     try {
@@ -69,6 +99,7 @@ export function RoomSupplyInventory({ roomId, category }: { roomId: string; cate
       setItems(previous => previous.map(row => row.id === item.id ? data as unknown as Item : row));
       void queryClient.invalidateQueries({ queryKey: ["admin-notices-shopping"] });
       toast.success("在庫を保存しました");
+      onChanged?.();
     } catch (error) { console.error("room_supplies update failed", error); toast.error("保存できませんでした。変更は反映されていません"); }
     finally { setBusy(false); }
   };
@@ -80,13 +111,16 @@ export function RoomSupplyInventory({ roomId, category }: { roomId: string; cate
       setItems(rows => rows.map(row => row.id === item.id ? data as unknown as Item : row));
       void queryClient.invalidateQueries({ queryKey: ["admin-notices-shopping"] });
       toast.success("補充数を反映しました");
+      onChanged?.();
       return true;
     } catch { toast.error("補充を保存できませんでした"); return false; }
     finally { setBusy(false); }
   };
+  const body = loading ? <p className="text-sm">在庫を読み込み中</p> : failed ? <p role="alert" className="text-sm">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <p className="text-sm text-muted-foreground">このルームには未登録です。画面を更新するか、管理者に確認してください。</p> : items.map(item => <ItemEditor key={item.id} item={item} busy={busy} restock={amount => restock(item, amount)} save={patch => save(item, patch)} />);
+  if (compact) return <div className="space-y-3">{body}</div>;
   return <Card id="supply-inventory"><CardHeader><CardTitle>備品の在庫・収納管理</CardTitle></CardHeader><CardContent className="space-y-4">
     <p className="text-sm">トイレ用品はトイレ、その他はキッチン周り。収納番号は全ルーム共通の分類です。箱の配置は現地の寸法に合わせて調整してください。</p>
     <p className="text-sm text-muted-foreground">K01：ゴミ袋 ／ K02：紙類 ／ K03：衛生用品 ／ K04：清掃用品 ／ K05：施術用品 ／ K06：水 ／ T01：トイレ用品。収納番号は配置案です。</p>
-    {loading ? <p>在庫を読み込み中</p> : failed ? <p role="alert">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <p>この条件の備品は未登録です</p> : items.map(item => <ItemEditor key={item.id} item={item} busy={busy} restock={amount => restock(item, amount)} save={patch => save(item, patch)} />)}
+    {body}
   </CardContent></Card>;
 }
