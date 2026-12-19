@@ -2,6 +2,8 @@
 // 上げた写真は casts.management_photos（非公開のストック）に入り、HPに出すかはお店が編集画面の「HP表示」で決める。
 // マイページは写真を 357×556（HP・エステ魂のパネル）に切り抜いて image で送る。元の写真（original、長い辺2000pxまで）は
 // 念のため therapist-uploads/<cast_id>/originals/ に同じファイル名で残す（一覧には出さない・写真を消すと一緒に消える）。
+// アップロードした写真は管理画面の通知（ベル・お知らせ）に溜めるため cast_photo_submissions へ pending で1行残す。
+// 本人が写真を消したときは、同じ写真の未確認通知も確認済みにして残さない。
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -48,7 +50,7 @@ serve(async (req) => {
 
     const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } });
     const { data: cast, error } = await admin.from("casts")
-      .select("id, photos, management_photos")
+      .select("id, store_id, photos, management_photos")
       .eq("access_token", token)
       .eq("is_active", true)
       .maybeSingle();
@@ -87,10 +89,26 @@ serve(async (req) => {
       const nextStock = [...stock, url];
       const { error: updateError } = await admin.from("casts").update({ management_photos: nextStock }).eq("id", cast.id);
       if (updateError) throw updateError;
+      // お店の通知（ベル・お知らせ）用に「マイページから届いた写真」として1行残す。
+      // 通知の記録に失敗しても、アップロード自体は成功として返す。
+      if (cast.store_id) {
+        try {
+          const { error: noticeError } = await admin.from("cast_photo_submissions").insert({
+            store_id: cast.store_id,
+            cast_id: cast.id,
+            photo_url: url,
+            status: "pending",
+          });
+          if (noticeError) console.error("therapist-photos: photo submission insert failed:", noticeError);
+        } catch (noticeError) {
+          console.error("therapist-photos: photo submission insert failed:", noticeError);
+        }
+      }
       return json(listResult(shown, nextStock));
     }
 
-    if (action === "remove") {
+    // 写真の削除は action "remove"（古い呼び方の "delete" も同じ扱い）
+    if (action === "remove" || action === "delete") {
       const url = text(body.url);
       if (!url || !own(url)) return json({ error: "この写真は消せません" }, 400);
       if (shown.includes(url)) return json({ error: "HPに載っている写真は消せません。お店に連絡してください" }, 400);
@@ -102,6 +120,17 @@ serve(async (req) => {
       const name = path.slice(prefix.length).split("?")[0];
       const originals = name && !name.includes("/") ? [`${prefix}originals/${name}`] : [];
       await admin.storage.from(BUCKET).remove([path, ...originals]);
+      // 消した写真の未確認通知は残さない（同じ photo_url の pending 行を確認済みにする）
+      try {
+        const { error: reviewError } = await admin.from("cast_photo_submissions")
+          .update({ status: "reviewed", reviewed_at: new Date().toISOString() })
+          .eq("cast_id", cast.id)
+          .eq("photo_url", url)
+          .eq("status", "pending");
+        if (reviewError) console.error("therapist-photos: photo submission review failed:", reviewError);
+      } catch (reviewError) {
+        console.error("therapist-photos: photo submission review failed:", reviewError);
+      }
       return json(listResult(shown, nextStock));
     }
 

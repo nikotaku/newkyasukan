@@ -4,10 +4,11 @@
 // ・セラピストの投稿完了報告（確認済みにするまで残る）
 // ・セラピストからのシフト時間の変更申請（月間シフトで承認・却下するまで残る）
 // ・セラピストから届いたプロフィール（スタッフ画面で反映・見送りするまで残る）
+// ・セラピストがマイページからアップロードした写真（確認済みにするまで残る。タップでスタッフ画面のその子の写真タブ）
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Clock, FileText, Megaphone, Wallet, ShoppingCart } from "lucide-react";
+import { Bell, Camera, Clock, FileText, Megaphone, Wallet, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -17,9 +18,11 @@ import { useSupplyAlerts } from "@/hooks/useSupplyAlerts";
 import { usePendingSettlements } from "@/hooks/usePendingSettlements";
 import { usePendingShiftChangeRequests } from "@/hooks/useShiftChangeRequests";
 import { usePendingProfileSubmissions } from "@/hooks/usePendingProfileSubmissions";
+import { groupPhotoSubmissionsByCast, PHOTO_SUBMISSIONS_QUERY_KEY, usePendingPhotoSubmissions } from "@/hooks/usePendingPhotoSubmissions";
 import { formatShiftRange, shiftDateLabel } from "@/lib/shiftChangeRequest";
 import { pendingSettlementUrl, settlementDayLabel } from "@/lib/pendingSettlements";
 import { promotionPlanUrl, promotionReportedAt } from "@/lib/therapistPromotion";
+import { PHOTO_SUBMISSIONS_URL, photoSubmissionUrl } from "@/lib/pendingPhotoSubmissions";
 import { PROFILE_SUBMISSIONS_URL, profileSubmissionUrl } from "@/lib/pendingProfileSubmissions";
 
 const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
@@ -29,13 +32,35 @@ export function AdminNotificationBell({ storeId, inline = false }: { storeId: st
   const { data: reports = [], isLoading: reportsLoading, isError: reportsError } = useTherapistPromotionReports(storeId, true);
   const { data: shiftChanges = [] } = usePendingShiftChangeRequests(storeId);
   const { data: profileSubmissions = [], isLoading: profilesLoading, isError: profilesError } = usePendingProfileSubmissions(storeId);
+  const { data: photoSubmissions = [], isLoading: photosLoading, isError: photosError } = usePendingPhotoSubmissions(storeId);
+  const photoGroups = groupPhotoSubmissionsByCast(photoSubmissions);
   const supplyAlerts = useSupplyAlerts(storeId);
   const supplyCount = (supplyAlerts.data ?? []).reduce((sum, room) => sum + room.items.length, 0);
-  const total = settlements.length + reports.length + supplyCount + shiftChanges.length + profileSubmissions.length;
+  const total = settlements.length + reports.length + supplyCount + shiftChanges.length + profileSubmissions.length + photoSubmissions.length;
   // 人ごとにまとめる（同じ人が何日分か出したら1行）
   const shiftChangeGroups = [...shiftChanges.reduce((map, item) => map.set(item.cast_id, [...(map.get(item.cast_id) ?? []), item]), new Map<string, typeof shiftChanges>()).values()];
   const queryClient = useQueryClient();
   const [dismissing, setDismissing] = useState<string | null>(null);
+  const [reviewingPhotosKey, setReviewingPhotosKey] = useState<string | null>(null);
+
+  // 届いた写真を「確認済みにする」（status = reviewed にして、ベルの件数からもすぐ消す）
+  const markPhotosReviewed = async (ids: string[], castName: string) => {
+    if (!storeId || !ids.length) return;
+    setReviewingPhotosKey(ids.join(","));
+    const { error } = await supabase
+      .from("cast_photo_submissions" as never)
+      .update({ status: "reviewed", reviewed_at: new Date().toISOString() } as never)
+      .eq("store_id", storeId)
+      .in("id", ids)
+      .eq("status", "pending");
+    setReviewingPhotosKey(null);
+    if (error) {
+      toast.error("確認済みにできませんでした。もう一度お試しください");
+      return;
+    }
+    toast.success(`${castName}さんの写真${ids.length}枚を確認済みにしました`);
+    await queryClient.invalidateQueries({ queryKey: [PHOTO_SUBMISSIONS_QUERY_KEY] });
+  };
 
   const dismiss = async (castId: string, date: string, castName: string) => {
     if (!storeId) return;
@@ -138,6 +163,41 @@ export function AdminNotificationBell({ storeId, inline = false }: { storeId: st
             </div>
           ) : (
             <p className="px-4 py-4 text-center text-xs text-muted-foreground">未確認のプロフィールはありません</p>
+          )}
+
+          <div className="flex items-center gap-1.5 border-y bg-muted/40 px-4 py-2 text-xs font-bold">
+            <Camera size={14} className="text-primary" />
+            セラピストから届いた写真（未確認 {photoSubmissions.length}件）
+          </div>
+          {photosError ? <p className="p-4 text-sm text-destructive">写真の通知を取得できませんでした</p> : photosLoading ? <p className="p-4 text-sm text-muted-foreground">読み込み中…</p> : photoGroups.length ? (
+            <div className="divide-y">
+              {(inline ? photoGroups : photoGroups.slice(0, 5)).map((group) => (
+                <div key={group.castId} className="px-4 py-3 hover:bg-muted/50">
+                  <Link to={photoSubmissionUrl(group.castId)} className="block">
+                    <p className="text-sm font-semibold">{group.castName}さんから写真が{group.count}枚届きました</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      最新 {promotionReportedAt(group.latestSubmittedAt)}
+                    </p>
+                    <p className="mt-1 text-right text-[11px] font-semibold text-primary">写真を見て選ぶ →</p>
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={reviewingPhotosKey === group.ids.join(",")}
+                    onClick={() => void markPhotosReviewed(group.ids, group.castName)}
+                    className="mt-1.5 text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                  >
+                    {reviewingPhotosKey === group.ids.join(",") ? "確認済みにしています…" : "確認済みにする"}
+                  </button>
+                </div>
+              ))}
+              {!inline && photoGroups.length > 5 && (
+                <Link to={PHOTO_SUBMISSIONS_URL} className="block px-4 py-2 text-center text-[11px] text-muted-foreground hover:bg-muted/50">
+                  ほか{photoGroups.length - 5}名を見る
+                </Link>
+              )}
+            </div>
+          ) : (
+            <p className="px-4 py-4 text-center text-xs text-muted-foreground">未確認の写真はありません</p>
           )}
 
           <div className="flex items-center gap-1.5 border-y bg-muted/40 px-4 py-2 text-xs font-bold">
