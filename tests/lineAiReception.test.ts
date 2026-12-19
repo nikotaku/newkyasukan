@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyArrivalNotice,
+  ARRIVAL_EARLY_REPLY,
+  ARRIVAL_LATE_REPLY,
+  arrivalNoticeReceptionResult,
   buildLineFaqQuickReplies,
   buildOfferFlexMessage,
   buildOptionAnswerReply,
@@ -8,6 +12,7 @@ import {
   buildPaymentQuickReply,
   buildReceptionPrompt,
   DEFAULT_HANDOFF_REPLY,
+  detectArrivalNotice,
   formatReceptionFacts,
   guardReply,
   guessRoomFromConversation,
@@ -582,5 +587,92 @@ test("クッション言葉・別の時間帯の一言を落とし、セラピ�
   assert.equal(text, "同じ60分で、次は白石もえ(19:00〜)がおすすめです。\n場所は春日町のメディアテーク裏あたりです。\nお電話番号だけ貰えれば、最短でお取りします！");
   assert.doesNotMatch(text, /承知しました|お問い合わせありがとうございます|別の時間帯がよければ|仮押さえ進めますね/);
   assert.equal(stripCushionPhrases("こちらで仮押さえ進めますね。場所は二日町のパラディソの向かいです。"), "場所は二日町のパラディソの向かいです。");
+});
+
+test("到着時間の連絡（遅れる・早く着く）を見分ける", () => {
+  assert.equal(detectArrivalNotice("りりかももか姉妹を予約した伊東です。予定より5分くらい早く着きそうなのですが、差し支えないですか？"), "early");
+  assert.equal(detectArrivalNotice("早めに着いてもいい？"), "early");
+  assert.equal(detectArrivalNotice("5分ほど早く着きます。"), "early");
+  assert.equal(detectArrivalNotice("少し早めに到着できそうです"), "early");
+  assert.equal(detectArrivalNotice("遅れます"), "late");
+  assert.equal(detectArrivalNotice("渋滞で5分ほど遅れそうです"), "late");
+  assert.equal(detectArrivalNotice("少し遅れて行きます。すみません"), "late");
+  assert.equal(detectArrivalNotice("道に迷って間に合わなそうです"), "late");
+  // 到着時間の連絡ではないもの（早く着きたい・遅れたくない・普通の質問）
+  assert.equal(detectArrivalNotice("早く着きたいので何時に出ればいいですか"), null);
+  assert.equal(detectArrivalNotice("遅れたくないので早く出ます"), null);
+  assert.equal(detectArrivalNotice("今日は空いてますか？"), null);
+});
+
+test("遅れる・早く着く連絡は確認に回さず、決まった文面で即答する（handoff にしない）", () => {
+  assert.equal(ARRIVAL_EARLY_REPLY, "準備があるためお時間ちょうどの入室でお願いいたします。");
+  assert.equal(ARRIVAL_LATE_REPLY, "承知しました。お気をつけてお越しください");
+  const rule = arrivalNoticeReceptionResult("early");
+  assert.equal(rule.reply, ARRIVAL_EARLY_REPLY);
+  assert.equal(rule.handoff, false);
+  assert.equal(rule.intent, "other");
+  assert.equal(rule.offer, null);
+  // 事故事例：AIが「早めのご到着について、担当とスタッフに確認して折り返しご連絡いたします。」と handoff:true にしても差し替える
+  const incident = applyArrivalNotice({
+    lastText: "りりかももか姉妹を予約した伊東です。予定より5分くらい早く着きそうなのですが、差し支えないですか？",
+    reply: "早めのご到着について、担当とスタッフに確認して折り返しご連絡いたします。",
+    handoff: true,
+    handoffReason: "早めの到着の確認",
+    intent: "faq",
+  });
+  assert.ok(incident);
+  assert.equal(incident.reply, ARRIVAL_EARLY_REPLY);
+  assert.equal(incident.handoff, false);
+  assert.equal(incident.handoffReason, null);
+  assert.equal(incident.intent, "other");
+  assert.equal(incident.arrivalOnly, true);
+  assert.equal(incident.suppressOffer, true);
+  // 遅れる連絡
+  const late = applyArrivalNotice({
+    lastText: "すみません、渋滞で5分ほど遅れそうです",
+    reply: DEFAULT_HANDOFF_REPLY,
+    handoff: true,
+    handoffReason: null,
+    intent: "other",
+  });
+  assert.ok(late);
+  assert.equal(late.reply, ARRIVAL_LATE_REPLY);
+  assert.equal(late.handoff, false);
+  // 到着時間の連絡ではないメッセージは触らない
+  assert.equal(applyArrivalNotice({ lastText: "今日空いてますか？", reply: "テスト", handoff: false, handoffReason: null, intent: "faq" }), null);
+});
+
+test("到着時間の連絡に場所などの質問が一緒なら、即答文に続けてその答えも返す", () => {
+  const combined = applyArrivalNotice({
+    lastText: "5分遅れそうです。場所はどこですか？",
+    reply: "二日町のパラディソの向かいです。",
+    handoff: false,
+    handoffReason: null,
+    intent: "faq",
+  });
+  assert.ok(combined);
+  assert.equal(combined.reply, `${ARRIVAL_LATE_REPLY}\n二日町のパラディソの向かいです。`);
+  assert.equal(combined.handoff, false);
+  assert.equal(combined.arrivalOnly, false);
+  // ほかの質問が引き継ぎ向きのときは、即答文のあとに定型の折り返しを添えて引き継ぎは残す
+  const handoffOther = applyArrivalNotice({
+    lastText: "5分遅れます。駐車場はありますか？",
+    reply: DEFAULT_HANDOFF_REPLY,
+    handoff: true,
+    handoffReason: "駐車場の確認",
+    intent: "faq",
+  });
+  assert.ok(handoffOther);
+  assert.equal(handoffOther.reply, `${ARRIVAL_LATE_REPLY}\n${DEFAULT_HANDOFF_REPLY}`);
+  assert.equal(handoffOther.handoff, true);
+  assert.equal(handoffOther.handoffReason, "駐車場の確認");
+});
+
+test("プロンプトに到着時間の連絡への即答ルールが入っている", () => {
+  const { system } = buildReceptionPrompt(offerFacts, []);
+  assert.match(system, /【到着時間の連絡（遅れる・早く着く）には即答】/);
+  assert.match(system, /承知しました。お気をつけてお越しください/);
+  assert.match(system, /準備があるためお時間ちょうどの入室でお願いいたします。/);
+  assert.match(system, /handoff は false/);
 });
 

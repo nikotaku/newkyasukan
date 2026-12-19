@@ -135,3 +135,15 @@ supabase functions deploy phone-ai --project-ref <project-ref>
 - **別日の古い履歴で謝罪しない**: `recentConversation` が、最新メッセージと別の営業日・12時間以上空いた古いメッセージを AI の履歴から外す（12/8 の天音かれん案内が 12/19 に混ざった件）。プロンプトにも「過去の別日の案内には触れず、訂正・謝罪の文は絶対に書かない」を追加し、`guardReply` の `stripStaleApology` が「先ほどのご案内に誤りがありました。申し訳ございません。」のような文を落とす。
 - **最も早い枠を最優先**: `formatReceptionFacts` が本日の空きを開始時刻の早い順に並べ、「本日の最短枠（現在時刻以降で最も早く開始できる枠）」と「本日の空き（開始が早い順）」を明記。プロンプトでも「出勤開始が早い人・名前順・リストの先頭ではなく、実際に開始できる時刻が一番早い人を選ぶ」と指示。
 - **dry_run の確認項目**: `offer`・`offerSource`（ai / fallback）・`flexCard`（altText / summary / quickReply / contents プレビュー）・`offerCardNote`・`recentHistoryCount` を返す。
+
+### 2026-12-19（続き）：到着時間の連絡（遅れる・早く着く）への即答
+
+予約済みのお客様の「予定より5分くらい早く着きそうなのですが、差し支えないですか？」に、AIが「早めのご到着について、担当とスタッフに確認して折り返しご連絡いたします。」（handoff）と返した件の修正（農さん指定）。
+
+- **遅れる旨の連絡**（「遅れます」「5分遅れそう」「渋滞で遅れる」など）→ `承知しました。お気をつけてお越しください`（`ARRIVAL_LATE_REPLY`）
+- **早く着く旨の連絡**（「早く着きます」「5分早く着きそう」「少し早めに着いてもいい？」など）→ `準備があるためお時間ちょうどの入室でお願いいたします。`（`ARRIVAL_EARLY_REPLY`）
+- どちらも確認・折り返しに回さず（`handoff: false`）、`intent: "other"`・`offer: null` で即答する。
+- `_shared/lineAiReception.ts` の `detectArrivalNotice`（遅れ／早着の判定）、`hasArrivalOtherQuestion`（場所・料金・変更などの別用件が一緒にあるか）、`applyArrivalNotice`（AIが「確認して折り返します」「handoff: true」としても決まった文面にそろえるガード）、`arrivalNoticeReceptionResult`（規則ベースの即答）。
+- `line-customer-reply` の `runReception` は、到着時間の連絡だけのメッセージならAIを呼ばず `arrivalNoticeReceptionResult` で即答する。場所など別の質問が一緒のときはAIの返事を使い、`applyArrivalNotice` が即答文に続けてその答えを残す（別の質問が引き継ぎ向きなら引き継ぎも残す）。
+- `phone-ai` も `buildPhonePrompt` に同じ即答ルールを入れ、`decidePhoneTurn` が最後のお客様の発言（`lastCallerText`）を見て同じガードをかける。
+- プロンプト（LINE・電話）と Obsidian の「艶華 公式LINE応対マニュアル」§1・§9 にも同じ文面を明記。`dry_run` は `arrivalKind` と差し替え後の `reply`・`handoff` を返す。

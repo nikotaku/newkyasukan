@@ -11,6 +11,10 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { type ConversationLine } from "../_shared/lineCustomerReply.ts";
 import {
+  applyArrivalNotice,
+  arrivalNoticeReceptionResult,
+  detectArrivalNotice,
+  hasArrivalOtherQuestion,
   buildReceptionPrompt,
   buildLineFaqQuickReplies,
   buildOfferFlexMessage,
@@ -150,6 +154,11 @@ async function runReception(threadId: string, storeId: string, channel: Channel)
     const room = guessRoomFromConversation(facts, recentConversation(conversation));
     return { facts, conversation, result: storeLocationReceptionResult(room), lastIn, ai: { provider: "rule-based" } as AiMeta };
   }
+  // 到着時間の連絡（遅れる・早く着く）だけなら、AIを呼ばず決まった文面で即答する（2026-12-19 農さん指定）
+  const arrivalKind = detectArrivalNotice(lastIn?.text);
+  if (arrivalKind && !hasArrivalOtherQuestion(lastIn?.text)) {
+    return { facts, conversation, result: arrivalNoticeReceptionResult(arrivalKind), lastIn, ai: { provider: "rule-based" } as AiMeta };
+  }
   const { system, user } = buildReceptionPrompt(facts, conversation);
   const ai: AiMeta = {};
   const raw = await generateJson(sb, system, user, ai);
@@ -210,6 +219,7 @@ async function autoReply(threadIds: string[]) {
       let text = "";
       let handoff = result.handoff;
       let reason = result.handoffReason;
+      let intent = result.intent;
       let reservationEvent: Omit<EventInput, "storeId" | "channel" | "threadId"> | null = null;
       let handoffOwnerText: string | null = null;
 
@@ -302,13 +312,27 @@ async function autoReply(threadIds: string[]) {
           }
         }
       }
+      // 到着時間の連絡（遅れる・早く着く）は確認に回さず即答する（2026-12-19 農さん指定）
+      // AIが「確認して折り返します」「handoff: true」としていても、決まった文面にそろえて handoff にしない
+      let suppressOffer = false;
+      if (!reservationEvent && !requestBranch) {
+        const arrival = applyArrivalNotice({ lastText: lastIn?.text, reply: text, handoff, handoffReason: reason, intent });
+        if (arrival) {
+          text = arrival.reply;
+          handoff = arrival.handoff;
+          reason = arrival.handoffReason;
+          intent = arrival.intent;
+          suppressOffer = arrival.suppressOffer;
+          if (!handoff) handoffOwnerText = null;
+        }
+      }
       // お客様向けの文に残ったセラピスト名の「さん」は外す
       text = stripTherapistHonorific(text, facts);
 
       // おすすめ枠はカード（Flex Message）でも見せる（「この枠で進める」「別の時間帯を見る」で押すだけ）。
       // AIが offer を書き忘れても、空き案内・枠提案のときは resolveOfferSource がフォールバックで組み立てる。
       let offer: OfferCheckInput | null = null;
-      if (!reservationEvent && !handoff) {
+      if (!reservationEvent && !handoff && !suppressOffer) {
         const offerSource = resolveOfferSource(result, facts, conversation);
         if (offerSource) {
           const checkedOffer = normalizeOffer(offerSource, facts);
@@ -319,7 +343,7 @@ async function autoReply(threadIds: string[]) {
       const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
       const paymentQR: LineQuickReply | undefined = (!requestBranch && (paymentAsked || result.paymentQuestion || Boolean(reservationEvent))) ? buildPaymentQuickReply(facts) : undefined;
       const optionQR: LineQuickReply | undefined = (!requestBranch && optionAsked) ? buildOptionQuickReply(facts) : undefined;
-      const faqQR: LineQuickReply | undefined = result.intent === "faq" && !paymentQR && !optionQR
+      const faqQR: LineQuickReply | undefined = intent === "faq" && !paymentQR && !optionQR
         ? { items: buildLineFaqQuickReplies(facts.knowledge).map(({ label, text: question }) => ({
           type: "action" as const,
           action: { type: "message" as const, label, text: question },
@@ -342,7 +366,7 @@ async function autoReply(threadIds: string[]) {
       if (!messages.length) {
         // スタンプ・お礼だけなど、返事が要らないと判断したもの
         await sb.from("line_customer_threads")
-          .update({ status: "auto_replied", auto_replied_at: new Date().toISOString(), error: null, ai_intent: result.intent, ai_retry_count: 0, ai_retry_at: null })
+          .update({ status: "auto_replied", auto_replied_at: new Date().toISOString(), error: null, ai_intent: intent, ai_retry_count: 0, ai_retry_at: null })
           .eq("id", threadId).eq("status", "replying");
         results.push({ threadId, result: "no_reply_needed" });
         continue;
@@ -351,7 +375,7 @@ async function autoReply(threadIds: string[]) {
       await sb.rpc("finish_line_customer_reply", {
         p_thread_id: threadId, p_direction: "ai", p_ok: sent.ok, p_text: storedText, p_error: sent.ok ? null : sent.error, p_user_id: null,
       });
-      await sb.rpc("set_line_thread_ai_result", { p_thread_id: threadId, p_intent: result.intent, p_handoff: handoff, p_reason: reason ?? null });
+      await sb.rpc("set_line_thread_ai_result", { p_thread_id: threadId, p_intent: intent, p_handoff: handoff, p_reason: reason ?? null });
       if (reservationEvent) await recordEvent({ ...reservationEvent, storeId: claim.storeId, channel, threadId });
       if (handoff) {
         await recordEvent({
@@ -359,7 +383,7 @@ async function autoReply(threadIds: string[]) {
           summary: reason ?? "スタッフの対応が必要です",
           ownerText: handoffOwnerText ?? ownerHandoffText({ accountLabel: channel.label, displayName: claim.displayName, lastText: lastIn?.text ?? "", reason, threadId, siteUrl: facts.siteUrl }),
           dedupe: `handoff:${threadId}:${dedupeBase}`,
-          detail: { intent: result.intent },
+          detail: { intent },
         });
       }
       if (!sent.ok) {
@@ -444,21 +468,27 @@ Deno.serve(async (req) => {
         const checked = result.reservationReady ? normalizeReservation(result.reservation, facts.today) : null;
         const requestChecked = result.request ? normalizeRequest(result.request, facts.today) : null;
         // autoReply と同じ条件・同じ組み方でおすすめ枠とカードのプレビューを作る
-        const offerSource = (!result.handoff && !result.reservationReady && !(result.requestReady && result.request))
-          ? resolveOfferSource(result, facts, conversation)
+        const optionAsked = isOptionQuestion(lastIn?.text) || result.optionQuestion === true;
+        let baseReply = guardReservationAvailability(facts, result.reservation ?? result.offer, guardReply(result.reply, result.handoff));
+        if (optionAsked && !result.reservationReady && !(result.requestReady && result.request) && !isWCourseContext(conversation, result)) {
+          baseReply = buildOptionAnswerReply(facts);
+        }
+        // autoReply と同じく、到着時間の連絡（遅れる・早く着く）は即答にそろえる
+        const arrival = (!result.reservationReady && !(result.requestReady && result.request))
+          ? applyArrivalNotice({ lastText: lastIn?.text, reply: baseReply, handoff: result.handoff, handoffReason: result.handoffReason, intent: result.intent })
           : null;
+        const dryReply = stripTherapistHonorific(arrival ? arrival.reply : baseReply, facts);
+        const dryHandoff = arrival ? arrival.handoff : result.handoff;
+        const dryIntent = arrival ? arrival.intent : result.intent;
+        const offerAllowed = !result.handoff && !arrival?.suppressOffer && !result.reservationReady && !(result.requestReady && result.request);
+        const offerSource = offerAllowed ? resolveOfferSource(result, facts, conversation) : null;
         const offerChecked = offerSource ? normalizeOffer(offerSource, facts) : null;
         const offerValue = offerChecked?.ok ? offerChecked.value : null;
         const flexCard = offerValue ? buildOfferFlexMessage(offerValue, facts) : null;
-        const optionAsked = isOptionQuestion(lastIn?.text) || result.optionQuestion === true;
-        let dryReply = guardReservationAvailability(facts, result.reservation ?? result.offer, guardReply(result.reply, result.handoff));
-        if (optionAsked && !result.reservationReady && !(result.requestReady && result.request) && !isWCourseContext(conversation, result)) {
-          dryReply = buildOptionAnswerReply(facts);
-        }
-        dryReply = stripTherapistHonorific(dryReply, facts);
-        const optionQuickReply = optionAsked ? buildOptionQuickReply(facts) : null;
+        const optionQuickReply = optionAsked && !arrival?.suppressOffer ? buildOptionQuickReply(facts) : null;
         return json({
-          ms: Date.now() - started, ai, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason,
+          ms: Date.now() - started, ai, intent: dryIntent, handoff: dryHandoff, handoffReason: arrival ? arrival.handoffReason : result.handoffReason,
+          arrivalKind: arrival?.kind ?? null,
           reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
           offer: offerValue, offerSource: result.offer ? "ai" : offerValue ? "fallback" : null,
           flexCard: flexCard ? { altText: flexCard.altText, summary: flexCard.summary, quickReply: flexCard.quickReply ?? null, contents: flexCard.contents } : null,

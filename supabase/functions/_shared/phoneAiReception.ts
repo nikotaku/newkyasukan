@@ -3,6 +3,9 @@
 // 事実（料金・出勤・空き・ナレッジ）と、予約・依頼の確かめ方は LINE のAI受付（lineAiReception.ts）と同じものを使う。
 // 予約はAIが確定しない（仮予約にしてスタッフが確定する）。
 import {
+  applyArrivalNotice,
+  ARRIVAL_EARLY_REPLY,
+  ARRIVAL_LATE_REPLY,
   dayLabel,
   formatReceptionFacts,
   guardReply,
@@ -150,6 +153,9 @@ export function buildPhonePrompt(facts: ReceptionFacts, turns: PhoneTurn[], ctx:
     "・全部そろい、お客様が予約を希望していたら reservation_ready を true にする。返事の文はこちらで差し替えるので短い一言でよい",
     "・予約を確定したとは絶対に言わない（スタッフが確認して、確定のご連絡はSMSでお送りする）",
     "・日付は営業日（朝6時切り替え）で YYYY-MM-DD、時刻は HH:MM。深夜は 24:00〜29:59 で書く（例：その日の夜中1時 → 25:00）",
+    "【到着時間の連絡（遅れる・早く着く）には即答】",
+    `・「遅れます」「5分遅れそう」「渋滞で遅れる」など遅れる旨の連絡には、確認・折り返しにせず「${ARRIVAL_LATE_REPLY}」と即答する（handoff は false）`,
+    `・「早く着きます」「5分早く着きそう」「少し早めに着いてもいい？」など早く着く旨の連絡には、確認・折り返しにせず「${ARRIVAL_EARLY_REPLY}」と即答する（handoff は false）`,
     "【予約の変更・キャンセル（request の kind を change / cancel）】",
     "・AIは予約を変えたり取り消したりしない。聞き取って依頼として残し、スタッフが確認して連絡する",
     "・1回に1つずつ聞く：ご予約のときの携帯電話番号 → ご予約の日にち →（変更なら）ご希望の新しい日にちと時刻",
@@ -294,11 +300,12 @@ export interface PhoneDecision {
 }
 
 /** AIの返事から、電話で言うこと・残すものを決める（AIは予約を確定・変更しない。項目はサーバーで確かめる） */
-export function decidePhoneTurn(result: PhoneResult, today: string, callerPhone: string | null): PhoneDecision {
+export function decidePhoneTurn(result: PhoneResult, today: string, callerPhone: string | null, lastCallerText: string | null = null): PhoneDecision {
   let say = "";
   let end = result.endCall;
   let handoff = result.handoff;
   let reason = result.handoffReason;
+  let intent = result.intent;
   let reservation: ReservationCheckInput | null = null;
   let request: RequestCheckInput | null = null;
   let summary: string | null = null;
@@ -335,7 +342,17 @@ export function decidePhoneTurn(result: PhoneResult, today: string, callerPhone:
   }
   if (handoff && !say) say = PHONE_HANDOFF_REPLY;
   if (!say) say = end ? "お電話ありがとうございました。失礼いたします。" : "恐れ入ります、もう一度お聞かせいただけますか。";
-  return { say: toSpeech(say), end, intent: result.intent, handoff, reason, reservation, request, requestSummary: summary };
+  // 到着時間の連絡（遅れる・早く着く）は確認に回さず即答する（2026-12-19 農さん指定）
+  if (!reservation && !request) {
+    const arrival = applyArrivalNotice({ lastText: lastCallerText, reply: say, handoff, handoffReason: reason, intent });
+    if (arrival) {
+      say = arrival.reply;
+      handoff = arrival.handoff;
+      reason = arrival.handoffReason;
+      intent = arrival.intent;
+    }
+  }
+  return { say: toSpeech(say), end, intent, handoff, reason, reservation, request, requestSummary: summary };
 }
 
 /** 暦日・時刻（DB）を営業日・24時以降の書き方にする */
