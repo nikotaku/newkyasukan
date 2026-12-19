@@ -22,6 +22,9 @@ import {
   parseOwnerRegistration,
   parseReceptionResult,
   provisionalReply,
+  recentConversation,
+  resolveOfferSource,
+  stripStaleApology,
   SAFE_RESERVATION_REPLY,
   STORE_LOCATION_REPLY,
   storeLocationReceptionResult,
@@ -390,4 +393,124 @@ test("お支払い方法のタップボタン（Quick Reply）と即答文面", 
   assert.match(answer, /現金：手数料なし/);
   assert.match(answer, /例：80分 19,000円 → 手数料込み 20,900円/);
   assert.doesNotMatch(answer, /スタッフが確認/);
+});
+
+// ===== 2026-12-19：カードタイプメッセージが確実に出る・別日履歴の謝罪・最短枠 =====
+
+test("コース未定（course_minutes=null）でもおすすめ枠を通し、コース選択ボタン付きカードを出す", () => {
+  const undecided = normalizeOffer(
+    { date: "2026-12-19", time: "17:20", cast: "白石もえ", free: false, courseMinutes: null, course: null, name: null, phone: null, note: null },
+    offerFacts,
+  );
+  assert.equal(undecided.ok, true);
+  if (!undecided.ok) return;
+  assert.equal(undecided.value.courseMinutes, null);
+  assert.deepEqual(undecided.value.courseOptions, [60, 80]);
+  assert.equal(undecided.value.castName, "白石もえ");
+
+  const card = buildOfferFlexMessage(undecided.value, offerFacts);
+  const json = JSON.stringify(card.contents);
+  assert.match(json, /60分 \/ 80分から選択/);
+  assert.match(json, /"label":"60分で進める","text":"白石もえ 17:20〜 60分でお願いします"/);
+  assert.match(json, /"label":"80分で進める","text":"白石もえ 17:20〜 80分でお願いします"/);
+  // コース未定は「別の時間帯を見る」を Quick Reply に出す
+  assert.deepEqual(card.quickReply?.items.map((i) => i.action.label), ["別の時間帯を見る"]);
+  assert.equal(card.quickReply?.items[0].action.text, "別の時間帯を見る");
+  assert.match(offerCardNote(card), /60分 \/ 80分から選択/);
+  assert.match(offerCardNote(card), /Quick Reply「別の時間帯を見る」/);
+
+  // その時刻にどのコースも開始できないならカードにしない
+  assert.equal(normalizeOffer(
+    { date: "2026-12-19", time: "16:00", cast: "白石もえ", free: false, courseMinutes: null, course: null, name: null, phone: null, note: null },
+    offerFacts,
+  ).ok, false);
+  // その時刻に 80分しか空いていない人（早川みな 18:30〜 80分のみ）は 80分だけ出す
+  const only80 = normalizeOffer(
+    { date: "2026-12-19", time: "18:30", cast: "早川みな", free: false, courseMinutes: null, course: null, name: null, phone: null, note: null },
+    offerFacts,
+  );
+  assert.equal(only80.ok, true);
+  if (only80.ok) assert.deepEqual(only80.value.courseOptions, [80]);
+});
+
+test("別の営業日・12時間以上空いた古いやりとりはAIの履歴から外す", () => {
+  const convo = [
+    { direction: "in" as const, text: "接続テスト", created_at: "2026-12-18T21:31:00Z" }, // 12/19 6:31 JST
+    { direction: "ai" as const, text: "接続テスト承知いたしました。", created_at: "2026-12-18T21:32:00Z" },
+    { direction: "in" as const, text: "本日空いてますか？", created_at: "2026-12-08T09:10:00Z" },
+    { direction: "ai" as const, text: "本日は天音かれんさんが22:40〜", created_at: "2026-12-08T11:39:00Z" },
+    { direction: "in" as const, text: "このあと空きありますか？", created_at: "2026-12-19T08:30:00Z" }, // 12/19 17:30 JST
+  ];
+  // created_at は時系列に並べ替えて渡す（DBの会話と同じ）
+  const ordered = [...convo].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  const recent = recentConversation(ordered);
+  assert.equal(recent.some((m) => m.text?.includes("天音かれん")), false);
+  assert.equal(recent.some((m) => m.text?.includes("本日空いてますか")), false);
+  assert.equal(recent[recent.length - 1].text, "このあと空きありますか？");
+  assert.equal(recent.some((m) => m.text === "接続テスト"), true);
+  // 12/8 のやりとりはプロンプトにも入らない
+  const { user } = buildReceptionPrompt(offerFacts, ordered);
+  assert.doesNotMatch(user, /天音かれん/);
+  assert.match(user, /このあと空きありますか？/);
+});
+
+test("「先ほどのご案内に誤りがありました。申し訳ございません。」は返信から落とす", () => {
+  const raw = "お問い合わせありがとうございます。先ほどのご案内に誤りがありました。申し訳ございません。本日は白石もえさんが17:20〜ご案内できます。";
+  const cleaned = stripStaleApology(raw);
+  assert.doesNotMatch(cleaned, /誤りがありました/);
+  assert.doesNotMatch(cleaned, /申し訳ございません/);
+  assert.match(cleaned, /^お問い合わせありがとうございます。本日は白石もえさんが17:20〜ご案内できます。$/);
+  assert.equal(guardReply(raw, false), cleaned);
+  // 通常の謝罪（過去の案内への訂正でないもの）は残す
+  const normal = "ご不便をおかけして申し訳ございません。担当のスタッフより折り返しご連絡いたします。";
+  assert.equal(guardReply(normal, false), normal);
+});
+
+test("AIが offer を書き忘れても、空き確認・枠提案ならフォールバックで offer を組み立てる", () => {
+  const convo = [
+    { direction: "in" as const, text: "このあと空きありますか？", created_at: "2026-12-19T08:30:00Z" },
+  ];
+  const result = parseReceptionResult('{"reply":"本日は白石もえさんが17:20〜ご案内できます。","intent":"reservation","offer":null}')!;
+  const source = resolveOfferSource(result, offerFacts, convo);
+  assert.ok(source);
+  const checked = normalizeOffer(source!, offerFacts);
+  assert.equal(checked.ok, true);
+  if (checked.ok) {
+    assert.equal(checked.value.castName, "白石もえ");
+    assert.equal(checked.value.time, "17:20");
+    assert.equal(checked.value.courseMinutes, null);
+  }
+  // 本文にセラピストも時刻も無い「空きあります」でも、空き枠の先頭（最も早い枠）を選ぶ
+  const vague = parseReceptionResult('{"reply":"本日は空きがございます。","intent":"reservation"}')!;
+  const fallback = resolveOfferSource(vague, offerFacts, convo);
+  assert.ok(fallback);
+  const fallbackChecked = normalizeOffer(fallback!, offerFacts);
+  assert.equal(fallbackChecked.ok, true);
+  if (fallbackChecked.ok) {
+    assert.equal(fallbackChecked.value.castName, "白石もえ");
+    assert.equal(fallbackChecked.value.time, "17:10");
+  }
+  // 予約以外（変更・雑談）や、引き継ぎ時はカードを付けない
+  assert.equal(resolveOfferSource(parseReceptionResult('{"reply":"変更を承りました","intent":"change"}')!, offerFacts, convo), null);
+  assert.equal(resolveOfferSource(parseReceptionResult('{"reply":"ありがとうございます","intent":"other"}')!, offerFacts, [
+    { direction: "in", text: "ありがとう", created_at: "2026-12-19T08:30:00Z" },
+  ]), null);
+});
+
+test("参照データは本日の空きを開始が早い順に並べ、最短枠と過去日謝罪禁止をプロンプトに書く", () => {
+  const unsorted: ReceptionFacts = {
+    ...offerFacts,
+    availability: [offerFacts.availability[1], offerFacts.availability[0]], // 早川みな（18:30）が先に並んでいる
+  };
+  const text = formatReceptionFacts(unsorted);
+  assert.match(text, /本日の最短枠（現在 17:05 以降で最も早く開始できる枠）: 17:10〜 白石もえさん/);
+  assert.match(text, /本日の空き（開始が早い順）: 白石もえ 17:10〜 \/ 早川みな 18:30〜/);
+  assert.ok(text.indexOf("・本日 白石もえ") < text.indexOf("・本日 早川みな"));
+  const { system } = buildReceptionPrompt(unsorted, []);
+  assert.match(system, /最も早い枠を必ず1つ選んでおすすめする/);
+  assert.match(system, /本日の最短枠/);
+  assert.match(system, /先ほどのご案内に誤りがありました/);
+  assert.match(system, /過去の案内を訂正・謝罪する文は絶対に書かない/);
+  assert.match(system, /course_minutes を null にし/);
+  assert.match(system, /60分で進める/);
 });

@@ -28,6 +28,8 @@ import {
   normalizeRequest,
   normalizeReservation,
   offerCardNote,
+  recentConversation,
+  resolveOfferSource,
   ownerRequestText,
   paymentAnswerReply,
   paymentFeeRates,
@@ -139,7 +141,8 @@ async function runReception(threadId: string, storeId: string, channel: Channel)
   const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
   if (isStoreLocationQuestion(lastIn?.text)) {
     // 担当が会話に出ていればそのルームの目印（春日町のメディアテーク裏／二日町のパラディソの向かい）
-    const room = guessRoomFromConversation(facts, conversation);
+    // 過去の別日のやりとりは見ない（12/19：12/8の古い会話で場所がずれないように）
+    const room = guessRoomFromConversation(facts, recentConversation(conversation));
     return { facts, conversation, result: storeLocationReceptionResult(room), lastIn, ai: { provider: "rule-based" } as AiMeta };
   }
   const { system, user } = buildReceptionPrompt(facts, conversation);
@@ -197,7 +200,7 @@ async function autoReply(threadIds: string[]) {
     let channel: Channel | null = null;
     try {
       channel = await loadChannel(claim.channelId);
-      const { facts, result, lastIn } = await runReception(threadId, claim.storeId, channel);
+      const { facts, result, lastIn, conversation } = await runReception(threadId, claim.storeId, channel);
       const dedupeBase = lastIn?.line_message_id ?? lastIn?.id ?? new Date().toISOString();
       let text = "";
       let handoff = result.handoff;
@@ -281,13 +284,15 @@ async function autoReply(threadIds: string[]) {
       }
       if (handoff && !text) text = DEFAULT_HANDOFF_REPLY;
 
-      // おすすめ枠はカード（Flex Message）でも見せる（「この枠で進める」「別の時間帯を見る」で押すだけ）
-      const offerSource = result.offer ??
-        (!result.reservationReady && result.reservation && (result.reservation.free || result.reservation.cast) ? result.reservation : null);
+      // おすすめ枠はカード（Flex Message）でも見せる（「この枠で進める」「別の時間帯を見る」で押すだけ）。
+      // AIが offer を書き忘れても、空き案内・枠提案のときは resolveOfferSource がフォールバックで組み立てる。
       let offer: OfferCheckInput | null = null;
-      if (!reservationEvent && !handoff && offerSource) {
-        const checkedOffer = normalizeOffer(offerSource, facts);
-        if (checkedOffer.ok) offer = checkedOffer.value;
+      if (!reservationEvent && !handoff) {
+        const offerSource = resolveOfferSource(result, facts, conversation);
+        if (offerSource) {
+          const checkedOffer = normalizeOffer(offerSource, facts);
+          if (checkedOffer.ok) offer = checkedOffer.value;
+        }
       }
 
       const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
@@ -304,8 +309,10 @@ async function autoReply(threadIds: string[]) {
       if (offer) {
         const card = buildOfferFlexMessage(offer, facts);
         if (text) messages.push({ type: "text", text, ...(quickReply ? { quickReply } : {}) });
-        messages.push({ type: "flex", altText: card.altText, contents: card.contents, ...(!text && quickReply ? { quickReply } : {}) });
-        // 次のAIが「この枠で進める」を受け取ったとき、カードの枠を読めるよう履歴にも残す
+        // コース未定のカードは「別の時間帯を見る」を Quick Reply に付ける（フッターはコース選択ボタン）
+        const flexQuickReply = card.quickReply ?? (!text ? quickReply : undefined);
+        messages.push({ type: "flex", altText: card.altText, contents: card.contents, ...(flexQuickReply ? { quickReply: flexQuickReply } : {}) });
+        // 次のAIが「この枠で進める」「60分で進める」を受け取ったとき、カードの枠を読めるよう履歴にも残す
         storedText = [text, offerCardNote(card)].filter(Boolean).join("\n");
       } else if (text) {
         messages.push({ type: "text", text, ...(quickReply ? { quickReply } : {}) });
@@ -411,17 +418,27 @@ Deno.serve(async (req) => {
         if (!thread) return json({ error: "会話が見つかりません" }, 404);
         const channel = await loadChannel(thread.channel_id);
         const started = Date.now();
-        const { facts, result, ai, lastIn } = await runReception(thread.id, thread.store_id, channel);
+        const { facts, result, ai, lastIn, conversation } = await runReception(thread.id, thread.store_id, channel);
         const checked = result.reservationReady ? normalizeReservation(result.reservation, facts.today) : null;
         const requestChecked = result.request ? normalizeRequest(result.request, facts.today) : null;
-        const offerChecked = result.offer ? normalizeOffer(result.offer, facts) : null;
+        // autoReply と同じ条件・同じ組み方でおすすめ枠とカードのプレビューを作る
+        const offerSource = (!result.handoff && !result.reservationReady && !(result.requestReady && result.request))
+          ? resolveOfferSource(result, facts, conversation)
+          : null;
+        const offerChecked = offerSource ? normalizeOffer(offerSource, facts) : null;
+        const offerValue = offerChecked?.ok ? offerChecked.value : null;
+        const flexCard = offerValue ? buildOfferFlexMessage(offerValue, facts) : null;
         return json({
           ms: Date.now() - started, ai, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason,
           reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
-          offer: offerChecked?.ok ? offerChecked.value : null, paymentQuestion: result.paymentQuestion, paymentAsked: isPaymentQuestion(lastIn?.text),
+          offer: offerValue, offerSource: result.offer ? "ai" : offerValue ? "fallback" : null,
+          flexCard: flexCard ? { altText: flexCard.altText, summary: flexCard.summary, quickReply: flexCard.quickReply ?? null, contents: flexCard.contents } : null,
+          offerCardNote: flexCard ? offerCardNote(flexCard) : null,
+          paymentQuestion: result.paymentQuestion, paymentAsked: isPaymentQuestion(lastIn?.text),
           requestKind: result.request?.kind ?? null, requestReady: result.requestReady,
           requestMissing: requestChecked && !requestChecked.ok ? requestChecked.missing : null,
-          reply: guardReservationAvailability(facts, result.reservation, guardReply(result.reply, result.handoff)),
+          reply: guardReservationAvailability(facts, result.reservation ?? result.offer, guardReply(result.reply, result.handoff)),
+          recentHistoryCount: recentConversation(conversation).length,
           facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit), knowledge: facts.knowledge?.length ?? 0, manual: facts.manual?.length ?? 0, paymentFees: facts.paymentFees?.length ?? 0 },
         });
       }

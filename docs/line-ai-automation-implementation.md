@@ -125,3 +125,13 @@ supabase functions deploy phone-ai --project-ref <project-ref>
 - **Webhookのpostback対応**: `line-customer-webhook` は `postback` イベントも `postbackToText` で会話に入れてAI自動返信・履歴につなぐ（現状のボタンはメッセージ送信アクションで、postbackでも動く）。
 - **配備**: `_shared` を共有する `line-customer-reply` と `phone-ai` の両方を再配備する。Obsidianマニュアルの取り込み上限は 8,000字に拡大（`storeManual.ts`）。
 - **おすすめ枠の確認方法**: `line-customer-reply` の `dry_run`（`x-line-customer-secret`）が `offer` / `paymentQuestion` / `paymentAsked` と参照データ件数（`paymentFees` 含む）を返す。
+
+### 2026-12-19（続き）：カードが出ない・別日履歴の謝罪・最短枠の修正
+
+実機テスト（「このあと空きありますか？」17:30）で、Flex カードが出ずテキストだけになり、「先ほどのご案内に誤りがありました」と謝罪する不具合を修正。
+
+- **コース未定でもカードを出す**: `normalizeOffer` は以前 `courseMinutes` を必須にしていたため、コース未定の `offer` が破棄されていた。`course_minutes: null`（コース未定）も通し、`OfferCheckInput.courseOptions` にその時刻で開始できるコース分数を入れる。`buildOfferFlexMessage` はコース欄を「60分 / 80分 / 100分から選択」にし、フッターに「60分で進める」「80分で進める」「100分で進める」のメッセージ送信ボタン（例：「白石もえ 17:30〜 60分でお願いします」）、「別の時間帯を見る」は Quick Reply に出す。コース確定時は従来どおり「この枠で進める」「別の時間帯を見る」。
+- **offer を書き忘れたときのフォールバック**: `resolveOfferSource` が、`intent === "reservation"` または空き確認のメッセージで、AI の `offer` が無い（null）ときも、返信本文・お客様のメッセージ・空き枠から日時・セラピスト・コースを特定して `offer` を組み立てる。空き確認・枠提案では確実に Flex カードが出る。
+- **別日の古い履歴で謝罪しない**: `recentConversation` が、最新メッセージと別の営業日・12時間以上空いた古いメッセージを AI の履歴から外す（12/8 の天音かれん案内が 12/19 に混ざった件）。プロンプトにも「過去の別日の案内には触れず、訂正・謝罪の文は絶対に書かない」を追加し、`guardReply` の `stripStaleApology` が「先ほどのご案内に誤りがありました。申し訳ございません。」のような文を落とす。
+- **最も早い枠を最優先**: `formatReceptionFacts` が本日の空きを開始時刻の早い順に並べ、「本日の最短枠（現在時刻以降で最も早く開始できる枠）」と「本日の空き（開始が早い順）」を明記。プロンプトでも「出勤開始が早い人・名前順・リストの先頭ではなく、実際に開始できる時刻が一番早い人を選ぶ」と指示。
+- **dry_run の確認項目**: `offer`・`offerSource`（ai / fallback）・`flexCard`（altText / summary / quickReply / contents プレビュー）・`offerCardNote`・`recentHistoryCount` を返す。
