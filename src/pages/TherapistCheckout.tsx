@@ -29,6 +29,13 @@ import { ja } from "date-fns/locale";
 import { calcPaymentFee, findPaymentSetting, PaymentSetting } from "@/lib/paymentFee";
 import { type SplitRow, balanceSplit, initialSplit, splitError, splitFee } from "@/lib/therapistSplitPayment";
 import { SplitPaymentFields } from "@/components/therapist/SplitPaymentFields";
+import {
+  isWCourseType,
+  optionNamesForCourse,
+  removedOptionsForCourse,
+  resolveDurationForCourse,
+  sanitizeOptionsForCourse,
+} from "@/lib/reservationCourseOptions";
 
 interface Cast {
   id: string;
@@ -89,6 +96,8 @@ interface EditState {
   course_type: string;
   duration: number;
   selectedOptions: string[];
+  /** コースに合わないため選択から外したオプション（注意表示用） */
+  removed_options?: string[];
   discount_amount: number;
   payment_method: string;
   nomination_type: string;
@@ -243,7 +252,6 @@ export default function TherapistCheckout() {
   const courseTypes = useMemo(() => [...new Set(backRates.map(r => r.course_type))], [backRates]);
 
   const drOptions = useMemo(() => optionRates.filter(r => r.option_name.startsWith("DR")), [optionRates]);
-  const regularOptions = useMemo(() => optionRates.filter(r => !r.option_name.startsWith("DR")), [optionRates]);
 
   const cardFeePct = useMemo(() => findPaymentSetting(paymentSettings, "card")?.fee_percentage ?? 0, [paymentSettings]);
   const paypayFeePct = useMemo(() => findPaymentSetting(paymentSettings, "paypay")?.fee_percentage ?? 0, [paymentSettings]);
@@ -286,13 +294,15 @@ export default function TherapistCheckout() {
 
       // 保存済みの割引額をそのまま初期値にする（プルダウン選択肢に無い額でも保持）
       const discount_amount = r.discount ?? 0;
+      const rawOptions = r.options ?? [];
 
       setEditStates(prev => ({
         ...prev,
         [r.id]: {
           course_type: courseType,
           duration,
-          selectedOptions: r.options ?? [],
+          selectedOptions: sanitizeOptionsForCourse(rawOptions, optionRates, courseType),
+          removed_options: removedOptionsForCourse(rawOptions, optionRates, courseType),
           discount_amount,
           payment_method: normalizePaymentMethod(r.payment_method),
           nomination_type: r.nomination_type ?? "none",
@@ -312,7 +322,7 @@ export default function TherapistCheckout() {
   const calcPrice = useCallback((state: EditState): { subtotal: number; nominationFee: number; discount: number; fee: number; total: number; split: SplitRow[] | null } => {
     const backRate = backRates.find(r => r.course_type === state.course_type && r.duration === state.duration);
     let subtotal = backRate?.customer_price ?? 0;
-    state.selectedOptions.forEach(opt => {
+    sanitizeOptionsForCourse(state.selectedOptions, optionRates, state.course_type).forEach(opt => {
       const or = optionRates.find(r => r.option_name === opt);
       if (or) subtotal += or.customer_price;
     });
@@ -684,6 +694,12 @@ export default function TherapistCheckout() {
                           const isExpanded = expandedId === r.id;
                           const state = editStates[r.id];
                           const calc = state ? calcPrice(state) : null;
+                          const isWCourse = isWCourseType(state?.course_type ?? r.course_type);
+                          const allowedOptionNames = optionNamesForCourse(optionRates, state?.course_type ?? r.course_type);
+                          const visibleDrOptions = isWCourse ? [] : drOptions;
+                          const visibleRegularOptions = optionRates.filter(
+                            opt => !opt.option_name.startsWith("DR") && allowedOptionNames.includes(opt.option_name),
+                          );
                           const selectedDR = state?.selectedOptions.find(o => o.startsWith("DR")) ?? "none";
 
                           return (
@@ -767,8 +783,15 @@ export default function TherapistCheckout() {
                                       <Select
                                         value={state.course_type}
                                         onValueChange={(v) => {
-                                          const firstDur = backRates.find(b => b.course_type === v)?.duration ?? 60;
-                                          updateEdit(r.id, { course_type: v, duration: firstDur });
+                                          const nextDur = resolveDurationForCourse(backRates, v, state.duration)
+                                            ?? backRates.find(b => b.course_type === v)?.duration
+                                            ?? 60;
+                                          updateEdit(r.id, {
+                                            course_type: v,
+                                            duration: nextDur,
+                                            selectedOptions: sanitizeOptionsForCourse(state.selectedOptions, optionRates, v),
+                                            removed_options: removedOptionsForCourse(state.selectedOptions, optionRates, v),
+                                          });
                                         }}
                                       >
                                         <SelectTrigger className="h-8 text-xs mt-1">
@@ -804,7 +827,7 @@ export default function TherapistCheckout() {
                                   </div>
 
                                   {/* DR オプション */}
-                                  {drOptions.length > 0 && (
+                                  {visibleDrOptions.length > 0 && (
                                     <div>
                                       <Label className="text-xs">DR（ディープリンパ）</Label>
                                       <Select
@@ -819,7 +842,7 @@ export default function TherapistCheckout() {
                                         </SelectTrigger>
                                         <SelectContent>
                                           <SelectItem value="none" className="text-xs">なし</SelectItem>
-                                          {drOptions
+                                          {visibleDrOptions
                                             .sort((a, b) => (parseInt(a.option_name.replace(/\D/g, "")) || 0) - (parseInt(b.option_name.replace(/\D/g, "")) || 0))
                                             .map(opt => (
                                               <SelectItem key={opt.id} value={opt.option_name} className="text-xs">
@@ -832,11 +855,16 @@ export default function TherapistCheckout() {
                                   )}
 
                                   {/* その他オプション */}
-                                  {regularOptions.length > 0 && (
+                                  {visibleRegularOptions.length > 0 && (
                                     <div>
-                                      <Label className="text-xs">オプション</Label>
+                                      <Label className="text-xs">{isWCourse ? "オプション（Wセラピストコース専用）" : "オプション"}</Label>
+                                      {(state.removed_options ?? []).length > 0 && (
+                                        <p className="mt-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
+                                          「{(state.removed_options ?? []).join("」「")}」は{state.course_type}では選べないため、選択から外しました（保存すると外れます）。
+                                        </p>
+                                      )}
                                       <div className="grid grid-cols-2 gap-1.5 mt-1">
-                                        {regularOptions.map(opt => (
+                                        {visibleRegularOptions.map(opt => (
                                           <label key={opt.id} className="flex items-center gap-1.5 cursor-pointer">
                                             <Checkbox
                                               checked={state.selectedOptions.includes(opt.option_name)}

@@ -24,6 +24,13 @@ import {
 import { CONVERSATION_OPTIONS } from "@/lib/customerRank";
 import { castAdminLabel } from "@/lib/castProfileCompletion";
 import { canonicalRoomName } from "@/lib/storeRooms";
+import {
+  isWCourseType,
+  optionNamesForCourse,
+  removedOptionsForCourse,
+  resolveDurationForCourse,
+  sanitizeOptionsForCourse,
+} from "@/lib/reservationCourseOptions";
 
 const PREFERRED_TYPE_OPTIONS = ["20代前半", "30代", "ギャル系", "お姉さん系", "ベテラン", "未経験", "おっとり", "サバサバ"] as const;
 
@@ -178,6 +185,8 @@ export function ReservationForm({
   // 自由割引（マスタ割引に加えて任意金額を引ける）。保存は discount 合計額に含める
   const [customDiscount, setCustomDiscount] = useState(0);
   const customInitRef = useRef(false);
+  // コースに合わない（Wコースに通常オプションなど）選択を外したときの注意表示
+  const [removedOptions, setRemovedOptions] = useState<string[]>([]);
 
   const [startHour = 0, startMinute = 0] = formData.start_time.split(":").map(Number);
 
@@ -215,6 +224,25 @@ export function ReservationForm({
     return types;
   }, [backRates]);
 
+  const isWCourse = isWCourseType(formData.course_type);
+  // そのコースで選べるオプション（Wセラピストコースは双艶・艶結だけ、通常コースは桜・牡丹・極液・DR）
+  const allowedOptionNames = useMemo(
+    () => optionNamesForCourse(optionRates, formData.course_type),
+    [optionRates, formData.course_type],
+  );
+
+  // マスタが読めたとき・コースを切り替えたとき、コースに合わない選択（Wコースに牡丹・DRなど）を外す
+  useEffect(() => {
+    if (optionRates.length === 0) return;
+    const bad = removedOptionsForCourse(formData.selectedOptions, optionRates, formData.course_type);
+    if (bad.length === 0) return;
+    setRemovedOptions((prev) => Array.from(new Set([...prev, ...bad])));
+    setFormData({
+      ...formData,
+      selectedOptions: sanitizeOptionsForCourse(formData.selectedOptions, optionRates, formData.course_type),
+    });
+  }, [formData.course_type, formData.selectedOptions, optionRates]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // 合計はレンダリング中に即時計算（クリック→反映のラグをなくす）
   const liveTotals = useMemo(() => {
     let subtotal = 0;
@@ -229,7 +257,7 @@ export function ReservationForm({
       subtotal += backRate.customer_price;
     }
 
-    formData.selectedOptions.forEach((optionName) => {
+    sanitizeOptionsForCourse(formData.selectedOptions, optionRates, formData.course_type).forEach((optionName) => {
       const optionRate = optionRates.find((rate) => rate.option_name === optionName);
       if (optionRate) {
         subtotal += optionRate.customer_price;
@@ -583,14 +611,15 @@ export function ReservationForm({
     setFormData({ ...formData, selectedOptions: newOptions });
   }, [formData, setFormData]);
 
+  // WセラピストコースではDRは扱わない（正本仕様）
   const drOptions = useMemo(() =>
-    optionRates.filter(r => r.option_name.startsWith("DR")),
-    [optionRates]
+    isWCourse ? [] : optionRates.filter(r => r.option_name.startsWith("DR")),
+    [optionRates, isWCourse]
   );
 
   const regularOptions = useMemo(() =>
-    optionRates.filter(r => !r.option_name.startsWith("DR")),
-    [optionRates]
+    optionRates.filter(r => !r.option_name.startsWith("DR") && allowedOptionNames.includes(r.option_name)),
+    [optionRates, allowedOptionNames]
   );
 
   const selectedDR = useMemo(() =>
@@ -960,7 +989,17 @@ export function ReservationForm({
               <button
                 key={type}
                 type="button"
-                onClick={() => setFormData({ ...formData, course_type: type })}
+                onClick={() => {
+                  const nextDuration = resolveDurationForCourse(backRates, type, formData.duration) ?? formData.duration;
+                  setRemovedOptions([]);
+                  setFormData({
+                    ...formData,
+                    course_type: type,
+                    duration: nextDuration,
+                    course_name: `${type} ${nextDuration}分`,
+                    selectedOptions: sanitizeOptionsForCourse(formData.selectedOptions, optionRates, type),
+                  });
+                }}
                 className={`px-4 py-2.5 rounded-lg text-sm font-semibold border-2 transition-colors ${
                   on ? "bg-primary text-primary-foreground border-primary" : "bg-background border-border hover:bg-muted"
                 }`}
@@ -1048,11 +1087,19 @@ export function ReservationForm({
       <div>
         <div className="flex items-center gap-2">
           <Label>オプション</Label>
-          <span className="text-[10px] text-muted-foreground">複数選択可</span>
+          <span className="text-[10px] text-muted-foreground">{isWCourse ? "Wセラピストコース専用" : "複数選択可"}</span>
         </div>
+        {removedOptions.length > 0 && (
+          <p className="mt-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs text-amber-900">
+            「{removedOptions.join("」「")}」は{formData.course_type}では選べないため、選択から外しました（保存すると外れます）。
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-2 mt-1.5">
-          {availableOptions.map((optionName) => {
-            const rate = optionRates.find((r) => r.option_name === optionName);
+          {availableOptions
+            .map((optionName) => optionRates.find((r) => r.option_name === optionName))
+            .filter((rate): rate is OptionRate => Boolean(rate))
+            .map((rate) => {
+            const optionName = rate.option_name;
             const on = formData.selectedOptions.includes(optionName);
             return (
               <button
