@@ -1457,6 +1457,78 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
     return { ok: true, date_from: from, date_to: to, count: (data || []).length, shifts: data || [] };
   },
 
+  // セラピストのマイページからの「プロフィール提出」と「写真アップロード」を一覧で返す。
+  // プロフィール: cast_profile_submissions（status = pending）。写真: casts の photos / management_photos のうち
+  // Edge Function therapist-photos が Storage に置く therapist-uploads/ のURL（photos にあれば shown: true）。
+  async list_therapist_updates({ caller, params }) {
+    const store = await resolveStore(caller, params);
+    const client = admin();
+    const [submissionsResult, castsResult] = await Promise.all([
+      client
+        .from("cast_profile_submissions")
+        .select("id, cast_id, fields, status, submitted_at, casts(name)")
+        .eq("store_id", store.id)
+        .eq("status", "pending")
+        .order("submitted_at", { ascending: false }),
+      client
+        .from("casts")
+        .select("id, name, photos, management_photos, display_order")
+        .eq("store_id", store.id)
+        .eq("is_active", true),
+    ]);
+    if (submissionsResult.error) throw new ApiError(500, submissionsResult.error.message, "profile_submissions_lookup_failed");
+    if (castsResult.error) throw new ApiError(500, castsResult.error.message, "casts_lookup_failed");
+
+    const castRows = (castsResult.data || []) as Row[];
+    const castNames = new Map(castRows.map((row) => [String(row.id), String(row.name || "")]));
+    const profile_submissions = ((submissionsResult.data || []) as Row[]).map((row) => {
+      const rawFields = row.fields;
+      const fields: Record<string, unknown> =
+        rawFields && typeof rawFields === "object" && !Array.isArray(rawFields) ? (rawFields as Record<string, unknown>) : {};
+      const fieldKeys = Object.keys(fields).filter((key) => fields[key] !== null && fields[key] !== undefined);
+      const joined = Array.isArray(row.casts) ? row.casts[0] : row.casts;
+      return {
+        id: row.id,
+        cast_id: row.cast_id,
+        cast_name: joined?.name || castNames.get(String(row.cast_id)) || "",
+        status: row.status,
+        submitted_at: row.submitted_at,
+        field_count: fieldKeys.length,
+        field_keys: fieldKeys,
+        fields,
+      };
+    });
+
+    const sortedCasts = [...castRows].sort(
+      (a, b) => Number(a.display_order ?? 0) - Number(b.display_order ?? 0) || String(a.name || "").localeCompare(String(b.name || ""), "ja"),
+    );
+    const photo_uploads: Array<{ cast_id: string; cast_name: string; url: string; shown: boolean }> = [];
+    for (const cast of sortedCasts) {
+      const toUrls = (value: unknown) =>
+        Array.isArray(value) ? value.filter((url): url is string => typeof url === "string" && url.includes("therapist-uploads/")) : [];
+      const shown = toUrls(cast.photos);
+      const stock = toUrls(cast.management_photos);
+      const seen = new Set<string>();
+      for (const url of shown) {
+        if (seen.has(url)) continue;
+        seen.add(url);
+        photo_uploads.push({ cast_id: cast.id, cast_name: cast.name || "", url, shown: true });
+      }
+      for (const url of stock) {
+        if (seen.has(url)) continue;
+        seen.add(url);
+        photo_uploads.push({ cast_id: cast.id, cast_name: cast.name || "", url, shown: false });
+      }
+    }
+
+    return {
+      ok: true,
+      store_id: store.id,
+      profile_submissions,
+      photo_uploads,
+    };
+  },
+
   async upsert_shift({ caller, params }) {
     const store = await resolveStore(caller, params);
     const castId = stringValue(params.cast_id) || stringValue(params.castId);
