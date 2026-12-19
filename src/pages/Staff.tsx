@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { addMonths, format } from "date-fns";
 import { monthActual, type GoalReservation } from "@/lib/castGoals";
 import { castSalaryForMonth, unclearedCompletedCount, type CastClearanceRow } from "@/lib/castSalary";
@@ -39,6 +40,8 @@ import { estamaFingerprint, estamaProfileCompletion, type EstamaConfirmation, ty
 import { ENKA_ROOMS } from "@/lib/storeRooms";
 import { CastMissingFields } from "@/components/staff/CastMissingFields";
 import { CastProfileSubmissions } from "@/components/staff/CastProfileSubmissions";
+import { CastPhotoSubmissions } from "@/components/staff/CastPhotoSubmissions";
+import { PHOTO_SUBMISSIONS_QUERY_KEY, usePendingPhotoSubmissions } from "@/hooks/usePendingPhotoSubmissions";
 import { CastTitlePicker } from "@/components/staff/CastTitlePicker";
 import { CAST_TITLE_PICKS_KEY, readTitlePicks, withTitlePicks } from "@/lib/castTitleIdeas";
 import { AI_GENERATION_ENABLED } from "@/lib/aiFeatures";
@@ -321,6 +324,10 @@ export default function Staff() {
   const { user, loading: authLoading, isAdmin } = useAuth();
   const { storeId, loading: storeLoading } = useAdminStore();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  // マイページから届いた写真（ベル・お知らせと同じ）。編集ダイアログの写真タブでも確認済みにできる
+  const { data: pendingPhotoSubmissions = [] } = usePendingPhotoSubmissions(storeId ?? undefined);
+  const [reviewingCastPhotos, setReviewingCastPhotos] = useState(false);
 
   // 認証チェック
   useEffect(() => {
@@ -751,6 +758,51 @@ export default function Staff() {
   };
 
   const addMgmtProp = () => setMgmtProps((p) => [...p, { key: "", value: "" }]);
+
+  // ヘッダーのお知らせ（ベル）の「セラピストから届いた写真」から来たとき（?photos=1&cast=<id>）
+  // そのキャストの編集ダイアログを写真タブで開く
+  const photoDeepLinkRef = useRef(false);
+  useEffect(() => {
+    if (photoDeepLinkRef.current || loading || casts.length === 0) return;
+    if (searchParams.get("photos") !== "1") return;
+    const castId = searchParams.get("cast");
+    photoDeepLinkRef.current = true;
+    if (castId) {
+      const target = casts.find((cast) => cast.id === castId);
+      if (target) void handleEditCast(target, "photos");
+    }
+    const next = new URLSearchParams(searchParams);
+    next.delete("photos");
+    next.delete("cast");
+    setSearchParams(next, { replace: true });
+  }, [loading, casts, searchParams, setSearchParams]);
+
+  const openCastPhotos = (castId: string) => {
+    const target = casts.find((cast) => cast.id === castId);
+    if (target) void handleEditCast(target, "photos");
+  };
+
+  const pendingPhotosForEditingCast = editingCast
+    ? pendingPhotoSubmissions.filter((item) => item.castId === editingCast.id)
+    : [];
+
+  const markEditingCastPhotosReviewed = async () => {
+    if (!storeId || !editingCast || pendingPhotosForEditingCast.length === 0) return;
+    setReviewingCastPhotos(true);
+    const { error } = await supabase
+      .from("cast_photo_submissions" as never)
+      .update({ status: "reviewed", reviewed_at: new Date().toISOString() } as never)
+      .eq("store_id", storeId)
+      .in("id", pendingPhotosForEditingCast.map((item) => item.id))
+      .eq("status", "pending");
+    setReviewingCastPhotos(false);
+    if (error) {
+      toast({ title: "確認済みにできませんでした", description: "もう一度お試しください", variant: "destructive" });
+      return;
+    }
+    toast({ title: "届いた写真を確認済みにしました" });
+    await queryClient.invalidateQueries({ queryKey: [PHOTO_SUBMISSIONS_QUERY_KEY] });
+  };
   const updateMgmtProp = (i: number, field: "key" | "value", val: string) =>
     setMgmtProps((p) => p.map((x, idx) => (idx === i ? { ...x, [field]: val } : x)));
   const removeMgmtProp = (i: number) => setMgmtProps((p) => p.filter((_, idx) => idx !== i));
@@ -2058,6 +2110,25 @@ export default function Staff() {
                         </div>
                       )}
 
+                      {/* マイページから届いた写真の未確認分（この子の編集を開いて確認するときの案内） */}
+                      {pendingPhotosForEditingCast.length > 0 && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-sky-300 bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                          <span>
+                            📷 マイページから届いた写真が{pendingPhotosForEditingCast.length}枚あります（下の一覧の「HP表示」で選んで保存してください）
+                          </span>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2 text-xs"
+                            disabled={reviewingCastPhotos}
+                            onClick={() => void markEditingCastPhotosReviewed()}
+                          >
+                            {reviewingCastPhotos ? "確認済みにしています…" : "確認済みにする"}
+                          </Button>
+                        </div>
+                      )}
+
                       {/* 写真（アップロードは1か所。HP表示のオン・オフで、HPに出す写真を選ぶ） */}
                       <div className="space-y-2">
                         {(() => {
@@ -2435,6 +2506,9 @@ export default function Staff() {
               casts={casts as unknown as { id: string; name: string; real_name?: string | null }[]}
               onApplied={() => void fetchCasts()}
             />
+
+            {/* セラピストがマイページから送った写真（確認待ち） */}
+            <CastPhotoSubmissions storeId={storeId} onOpenCast={openCastPhotos} />
 
             {missingSbCasts.length > 0 && (
               <div className="flex items-start gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-rose-800" role="alert">
