@@ -4,7 +4,7 @@
 // お客様（1対1のトーク）から届いたメッセージを記録して返事待ちにし、スマホ通知はDBトリガー（push-notify の line_inbox）が送る。
 // 返事はしない（LINE公式アカウントの管理画面のチャット・自動応答はそのまま使える）。5分たっても返事が無ければ line-customer-reply が一次対応する。
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { messageToText, verifyLineSignature } from "../_shared/lineCustomerReply.ts";
+import { messageToText, postbackToText, verifyLineSignature } from "../_shared/lineCustomerReply.ts";
 import { getLineProfile, issueLineToken, isHarnessRelay, replyLineMessage } from "../_shared/lineCustomerApi.ts";
 import { parseOwnerRegistration } from "../_shared/lineAiReception.ts";
 
@@ -17,6 +17,7 @@ interface LineEvent {
   deliveryContext?: { isRedelivery?: boolean };
   source?: { type?: string; userId?: string };
   message?: { id?: string; type?: string; text?: string; fileName?: string };
+  postback?: { data?: string; params?: Record<string, string> };
 }
 
 import { fetchLineImage, LINE_MEDIA_BUCKET } from "../_shared/lineCustomerMedia.ts";
@@ -75,8 +76,10 @@ Deno.serve(async (req) => {
       }
       continue;
     }
-    if (ev.type !== "message" || ev.mode === "standby" || ev.source?.type !== "user" || !ev.source.userId) continue;
-    const text = messageToText(ev.message);
+    // ボタン（postback）も、お客様の返事として会話に入れてAI自動返信・履歴に繋げる
+    const isPostback = ev.type === "postback";
+    if ((!isPostback && ev.type !== "message") || ev.mode === "standby" || ev.source?.type !== "user" || !ev.source.userId) continue;
+    const text = isPostback ? postbackToText(ev.postback) : messageToText(ev.message);
     if (text === null) continue;
     // オーナーの通知先の登録（管理画面で出したコード）。合っていれば会話には残さない
     const code = ev.message?.type === "text" ? parseOwnerRegistration(ev.message.text) : null;

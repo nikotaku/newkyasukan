@@ -60,6 +60,8 @@ export interface AvailabilityShiftInput {
   endTime: string | null;
   breakStart?: string | null;
   breakEnd?: string | null;
+  /** その日の出勤のルーム（艶月・華月 など）。場所の目安の切り替えに使う */
+  room?: string | null;
 }
 
 export interface AvailabilityReservationInput {
@@ -203,6 +205,7 @@ export function buildAvailabilityFacts(
       start: formatBusinessMinutes(span.start),
       end: formatBusinessMinutes(span.end),
       earliest: base[0]?.from ?? null,
+      ...(shift.room ? { room: shift.room } : {}),
       courses,
     });
   }

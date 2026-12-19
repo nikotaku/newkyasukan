@@ -59,7 +59,14 @@ export async function getLineWebhookEndpoint(token: string) {
 export type LineQuickReply = {
   items: Array<{ type: "action"; action: { type: "message"; label: string; text: string } }>;
 };
-export type LineOutgoingMessage = { type: "text"; text: string; quickReply?: LineQuickReply } | { type: "image"; originalContentUrl: string; previewImageUrl: string };
+// Flex Message（カード）。altText は通知一覧に出る要約（400字まで）
+export type LineFlexMessage = { type: "flex"; altText: string; contents: Record<string, unknown>; quickReply?: LineQuickReply };
+export type LineOutgoingMessage =
+  | { type: "text"; text: string; quickReply?: LineQuickReply }
+  | LineFlexMessage
+  | { type: "image"; originalContentUrl: string; previewImageUrl: string };
+// 1回のpushで送れるのは5通まで（テキスト＋カードで2通）
+export const LINE_PUSH_MAX_MESSAGES = 5;
 
 export async function pushLineMessages(token: string, to: string, messages: LineOutgoingMessage[], retryKey: string) {
   const r = await fetch("https://api.line.me/v2/bot/message/push", {

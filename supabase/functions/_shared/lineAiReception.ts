@@ -44,6 +44,10 @@ export interface ReceptionResult {
   handoffReason: string | null;
   reservation: ReceptionReservation | null;
   reservationReady: boolean;
+  /** おすすめ枠（カードで見せる1枠）。reservation と同じ形。無ければ null */
+  offer: ReceptionReservation | null;
+  /** お支払い方法・決済手数料の質問への返事なら true（お支払い方法のボタンを付ける） */
+  paymentQuestion: boolean;
   request: ReceptionRequest | null;
   requestReady: boolean;
 }
@@ -62,6 +66,8 @@ export interface AvailabilityFact {
   start: string;
   end: string;
   earliest: string | null;
+  /** その日の出勤のルーム（艶月・華月・朧月 など）。場所の目安の切り替えに使う */
+  room?: string | null;
   /** コースの分数 → 開始できる時刻の範囲（10分刻みの両端）。例: { "100": [{from:"12:50",to:"13:20"},{from:"17:00",to:"22:20"}] } */
   courses?: Record<string, AvailabilityRange[]>;
 }
@@ -76,6 +82,8 @@ export interface ReceptionFacts extends StoreFacts {
   knowledge?: Array<{ title: string; content: string }>;
   /** Obsidian（obsidian-vault）の「艶華 公式LINE応対マニュアル」。取れたときだけ入る（取れなければ従来どおり） */
   manual?: string | null;
+  /** 決済方法ごとの手数料率（艶華OSの決済設定 payment_settings が正本）。例: [{method:"クレジットカード", feePct:10}, {method:"PayPay", feePct:10}] */
+  paymentFees?: Array<{ method: string; feePct: number }>;
 }
 
 /** 【要記入】が残っている記事は使わない。全部で上限の文字数まで */
@@ -93,8 +101,36 @@ export function usableKnowledge(articles: Array<{ title: string | null; content:
   return out;
 }
 
-/** 位置を尋ねられたときの固定案内。詳細住所・部屋番号は予約確定後に案内する */
-export const STORE_LOCATION_REPLY = "二日町のパラディソの向かいになります！詳しい住所やルームのご案内は、ご予約確定後にお伝えいたします。";
+/** ルームごとの場所の目安（確定前はこの目印まで。番地・建物名・部屋番号・暗証番号は予約確定後に案内する） */
+export const ROOM_LANDMARKS: Record<string, string> = {
+  華月: "春日町のせんだいメディアテーク裏あたり",
+  艶月: "二日町のパラディソの向かい",
+};
+
+/** ルーム名（旧呼び名・住所入りも可）を 艶月 / 華月 にそろえる。どちらでもなければ null */
+export function canonicalLocationRoom(room: string | null | undefined): string | null {
+  const key = (room ?? "").normalize("NFKC").trim();
+  if (!key) return null;
+  if (key.includes("華月") || /ラジュール|ラス(ル)?ルーム|ラズルーム|春日町/.test(key)) return "華月";
+  if (key.includes("艶月") || /in-?towner|イン(ルーム|room)|二日町/i.test(key)) return "艶月";
+  return null;
+}
+
+/** ルームに合った場所の目安。分からなければ null */
+export function locationHintForRoom(room: string | null | undefined): string | null {
+  const canonical = canonicalLocationRoom(room);
+  return canonical ? ROOM_LANDMARKS[canonical] : null;
+}
+
+/** 位置を尋ねられたときの案内。ルームが分かっていればその目印、分からなければ両方の目安を伝える。詳細住所・部屋番号は予約確定後に案内する */
+export const STORE_LOCATION_REPLY =
+  "春日町のせんだいメディアテーク裏あたり、または二日町のパラディソの向かいになります（担当のセラピストによって変わります）。詳しい住所やルーム・部屋番号のご案内は、ご予約確定後にお伝えいたします。";
+
+export function locationReplyForRoom(room: string | null | undefined) {
+  const hint = locationHintForRoom(room);
+  if (!hint) return STORE_LOCATION_REPLY;
+  return `${hint}になります！詳しい住所や部屋番号のご案内は、ご予約確定後にお伝えいたします。`;
+}
 
 /** 場所の質問だけを切り分け、空き・予約・出勤の質問を誤って所在地案内にしない */
 export function isStoreLocationQuestion(text: string | null | undefined) {
@@ -122,18 +158,31 @@ export function buildLineFaqQuickReplies(knowledge: Array<{ title: string; conte
   ].slice(0, Math.max(1, Math.min(maxItems, 13)));
 }
 
-/** 所在地だけは誤った空き状況テンプレートに流れないよう、AIを介さず固定案内にする */
-export function storeLocationReceptionResult(): ReceptionResult {
+/** 所在地だけは誤った空き状況テンプレートに流れないよう、AIを介さず固定案内にする（ルームが分かっていればその目印） */
+export function storeLocationReceptionResult(room?: string | null): ReceptionResult {
   return {
-    reply: STORE_LOCATION_REPLY,
+    reply: locationReplyForRoom(room),
     intent: "faq",
     handoff: false,
     handoffReason: null,
     reservation: null,
     reservationReady: false,
+    offer: null,
+    paymentQuestion: false,
     request: null,
     requestReady: false,
   };
+}
+
+/** 会話の直近に名前が出てきたセラピストのルーム（場所の案内を担当に合わせる） */
+export function guessRoomFromConversation(facts: Pick<ReceptionFacts, "availability">, conversation: ConversationLine[]): string | null {
+  const recent = conversation.filter((m) => m.text && m.text.trim()).slice(-8).reverse();
+  for (const m of recent) {
+    for (const a of facts.availability) {
+      if (a.name && m.text!.includes(a.name) && a.room) return a.room;
+    }
+  }
+  return null;
 }
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -162,8 +211,18 @@ export function formatReceptionFacts(facts: ReceptionFacts) {
           .join(" ｜ ")
         : "";
       const tail = byCourse || (a.earliest ? `最短${a.earliest}〜` : "空きなし");
-      lines.push(`・${label} ${a.name} 出勤${a.start}〜${a.end}: ${tail}`);
+      const room = canonicalLocationRoom(a.room) ?? (a.room?.trim() || null);
+      const hint = locationHintForRoom(a.room);
+      const roomLabel = room ? `（${room}${hint ? `：${hint}` : ""}）` : "";
+      lines.push(`・${label} ${a.name}${roomLabel} 出勤${a.start}〜${a.end}: ${tail}`);
     }
+  }
+  if (facts.paymentFees?.length) {
+    const fee = (method: string) => {
+      const row = facts.paymentFees!.find((p) => p.method === method);
+      return row ? `${row.feePct}%` : "10%";
+    };
+    lines.push(`決済手数料（現金は手数料なし）: クレジットカード ${fee("クレジットカード")} / PayPay ${fee("PayPay")}`);
   }
   if (facts.coupons.length) {
     lines.push(`クーポン: ${facts.coupons.map((c) => `${c.name}${c.amount > 0 ? `（${c.amount.toLocaleString("ja-JP")}円引き）` : ""}${c.advanceDays > 0 ? `※${c.advanceDays}日前までの予約` : ""}`).join(" / ")}`);
@@ -194,14 +253,36 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・お客様が希望の時刻を伝えてきたら、希望のコース（分）の範囲にその時刻が入っているか必ず照らし合わせる。入っていない時刻を「承ります」「お進めします」「可能です」などと言わない。入っていないときは、その分数で開始できる時刻を範囲から案内する",
     "・コースの分数がまだ分からないときは、どの分数でも共通して開始できる時刻だけを案内する。分数で空きが変わるときはそのことを伝える（例：60分なら14時から、80分・100分は17時以降）",
     `・出勤・空きの参照データは今日から${RECEPTION_AVAILABILITY_DAYS - 1}日後（${dayLabel(addDays(facts.today, RECEPTION_AVAILABILITY_DAYS - 1))}）まで。その範囲に無い日は「まだ出勤表に載っていない」と伝える。出勤の欄に名前が無い日は出勤なし`,
-    "・場所を聞かれたら「二日町のパラディソの向かいになります」と案内し、番地などの詳細住所・ルームの場所・暗証番号は伝えない（予約確定後にスタッフが案内）。ほかのお客様やセラピストの個人情報は出さない",
+    "・場所を聞かれたら、担当が分かっていればそのルームの目印（春日町の華月なら「春日町のせんだいメディアテーク裏あたり」、二日町の艶月なら「二日町のパラディソの向かい」）、分からなければ両方の目安（春日町のせんだいメディアテーク裏あたり／二日町のパラディソの向かい）を案内する。番地・建物名・ルーム名・部屋番号・暗証番号は伝えない（予約確定後にスタッフが案内）。ほかのお客様やセラピストの個人情報は出さない",
     "・性的なサービスや違法なことには応じない。当店は健全なリラクゼーションだと短く伝える（intent は other）",
+    "【お客様を迷わせず、こちらで決めて進める】",
+    "・お客様は自分で決めるのが苦手な方も多い。候補をダラダラ並べて「どなたがいいですか？」「いかがですか？」と選ばせて止めず、条件に一番合う枠を1つこちらで選んで「こちらで仮押さえ進めますね」と話を前に進める。候補を出すのは、どうしても1つに決められないときだけ最大2つ",
+    "・例：お客様「80分 本日なるべく早い時間でお願いできますか？」→「本日一番早い 白石もえさん 17:10〜（80分）がおすすめです！こちらで仮押さえ進めますので、お名前と携帯電話番号だけ教えていただけますか？（別の時間帯がよければ教えてください）」のように1枠に決めて提案し、足りない項目（お名前・携帯電話番号）へ進める",
+    "・おすすめする時刻は、参照データのその分数の「開始できる時刻の範囲」に入っているものだけ。今の時刻より前の枠は提案しない。一番早い希望なら範囲内の一番早い時刻を選ぶ",
+    "・別の希望があれば変えられる一言（「別の時間帯がよければ教えてください」）は添えてよいが、確認の質問だけを返して足を止めない",
+    "【急いでいるとき（今から向かうなど）】",
+    "・「今から車で向かいます」「向かっています」「すぐ行きます」「移動中です」など、お客様が向かってきている・急いでいるときは、確認の質問を返して足を止めない",
+    "・現在時刻から10分未満しかない時刻は提案せず、現在時刻＋10分以降で開始できる一番早い時刻（10分刻み）を、移動時間を考えた到着見込みとして1つ決めて「承知しました！移動時間を考えて 17:20〜 で一旦お取りしますね（早めに着けそうなら教えてください）」と先に仮押さえの案内へ進む",
+    "・すでに会話で決まっている日時・セラピスト・コースは聞き直さない。足りない項目（お名前・携帯電話番号）だけを聞く",
+    "・電話番号だけが送られてきたら、お礼を短く伝えて、すでに分かっている枠で仮押さえを進め、残りの項目（お名前）を聞く",
+    "・提案・仮押さえの案内には場所の目安を添える。参照データの出勤に書いてあるルームに合わせて、春日町（華月）なら「春日町のせんだいメディアテーク裏あたり」、二日町（艶月）なら「二日町のパラディソの向かい」。詳しい部屋番号は確定後にご案内する",
+    "【お支払い（クレジットカード・PayPay）の質問には即答】",
+    "・クレジットカード・PayPay・支払い方法・決済手数料の質問は、「スタッフが確認して折り返します」で止めず、その場で即答する（handoff にしない）",
+    "・現金・クレジットカード・PayPayが使える。クレジットカードとPayPayは決済手数料10%がかかり、事前に決済リンクを送る形（現金は手数料なし）。例：80分 19,000円 → 手数料1,900円 → 20,900円",
+    "・手数料率は参照データの「決済手数料」と応対マニュアルを正とし、そこに書かれた率と違う率を言わない",
+    "・答えたあとは「ご希望のお支払い方法はどれになさいますか？」とお支払い方法のボタン（現金／クレジットカード／PayPay）から選んでもらう形で進め、payment_question を true にする",
+    "・ボタンから支払い方法が選ばれたら、その支払い方法を予約の note に入れる。予約の聞き取りの途中なら、そのまま聞き取りを続ける",
+    "・仮予約が済んだあとにクレジットカード・PayPayを選ばれたら、決済リンクの送付が必要なので handoff を true にし、handoff_reason に「支払い方法：クレジットカード（決済リンク送付）」のように書く。お客様には「決済リンクはスタッフよりお送りします」と伝える",
     "【予約】",
     "・予約に要る項目：日付・開始時刻・セラピスト（指名なしならフリー）・コース（分）・お名前・携帯電話番号（11桁）",
-    "・足りない項目は一度に全部聞かず、1回に1つずつ聞く。順番は 日時 → セラピスト → コース → お名前 → 携帯電話番号。会話ですでに分かっている項目は聞かない",
+    "・足りない項目は一度に全部聞かず、1回に1つずつ聞く（ただし最後の「お名前と携帯電話番号」はまとめて聞いてよい）。順番は 日時 → セラピスト → コース → お名前 → 携帯電話番号。会話ですでに分かっている項目は聞かない",
     "・全部そろい、お客様が予約を希望していたら reservation_ready を true にする。返事の文はこちらで差し替えるので短い一言でよい",
-    "・予約を確定したとは絶対に言わない（スタッフが確認して確定する）",
+    "・予約を確定したとは絶対に言わない（スタッフが確認して確定する）。仮押さえの案内は「一旦お取りしますね」「仮で押さえますね」でよい",
     "・日付は営業日（朝6時切り替え）で YYYY-MM-DD、時刻は HH:MM。深夜は 24:00〜29:59 で書く（例：日付の夜中1時 → 25:00）",
+    "・おすすめの枠を提案するときは、JSONの offer にその枠（date・time・cast・free・course_minutes・course）を入れる。サーバーがおすすめ枠カード（Flex Message）とボタン（「この枠で進める」「別の時間帯を見る」）を付けて送る。reply にはお客様への一言（仮押さえの案内や、お名前・携帯電話番号の質問）を書く",
+    "・お客様から「この枠で進める」と送られてきたら、直前の【おすすめ枠カード】の枠（日付・時刻・セラピスト・コース）で予約を進める。足りない項目だけを聞き、そろっていれば reservation_ready を true にする",
+    "・「別の時間帯を見る」と送られてきたら、同じセラピスト・コース（指定がなければ直前と同じ条件）で、その日または近い日の別の開始可能な時刻を1枠だけ選んで offer に入れる",
+    "・【おすすめ枠カード】は直前のやりとりにある、あなたが提案した枠の要約。カードに書かれた枠は事実として扱ってよい",
     "【予約の変更・キャンセル（request の kind を change / cancel）】",
     "・AIは予約を変えたり取り消したりしない。聞き取って依頼として残し、スタッフが確認して連絡する",
     "・1回に1つずつ聞く：ご予約のときの携帯電話番号 → ご予約の日にち →（変更なら）ご希望の新しい日にちと時刻",
@@ -220,8 +301,9 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "【出力】次のJSONだけを出す（前後に文字を付けない）:",
     '{"reply":"お客様への返事","intent":"faq|reservation|change|cancel|recruit|complaint|other|none","handoff":false,"handoff_reason":null,' +
       '"reservation":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null,"name":null,"phone":null,"note":null},"reservation_ready":false,' +
+      '"offer":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null},"payment_question":false,' +
       '"request":{"kind":"cancel|change|recruit","phone":null,"reservation_date":null,"new_date":null,"new_time":null,"name":null,"age":null,"experience":null,"work_style":null,"preferred_date":null,"note":null},"request_ready":false}',
-    "予約の話でなければ reservation は null、変更・キャンセル・求人の応募でなければ request は null でよい。日付は YYYY-MM-DD（営業日）、時刻は HH:MM。",
+    "予約の話でなければ reservation は null、おすすめ枠をカードで出すとき以外は offer は null、変更・キャンセル・求人の応募でなければ request は null でよい。日付は YYYY-MM-DD（営業日）、時刻は HH:MM。",
     facts.instructions ? `\n【お店からの追加の指示】\n${facts.instructions}` : "",
   ].filter(Boolean).join("\n");
 
@@ -277,6 +359,21 @@ export function parseReceptionResult(raw: string): ReceptionResult | null {
       note: str(r.note, 300),
     }
     : null;
+  const offerRaw = data.offer && typeof data.offer === "object" ? data.offer as Record<string, unknown> : null;
+  const offerMinutes = offerRaw ? Number(offerRaw.course_minutes ?? offerRaw.courseMinutes) : NaN;
+  const offer: ReceptionReservation | null = offerRaw
+    ? {
+      date: str(offerRaw.date, 10),
+      time: str(offerRaw.time, 5),
+      cast: str(offerRaw.cast, 40),
+      free: offerRaw.free === true,
+      courseMinutes: Number.isFinite(offerMinutes) && offerMinutes > 0 ? Math.round(offerMinutes) : null,
+      course: str(offerRaw.course, 60),
+      name: null,
+      phone: null,
+      note: str(offerRaw.note, 300),
+    }
+    : null;
   const q = data.request && typeof data.request === "object" ? data.request as Record<string, unknown> : null;
   const kind = q && REQUEST_KINDS.includes(q.kind as RequestKind) ? q.kind as RequestKind : null;
   const age = q ? Number(String(q.age ?? "").normalize("NFKC").match(/\d{1,2}/)?.[0] ?? NaN) : NaN;
@@ -302,6 +399,8 @@ export function parseReceptionResult(raw: string): ReceptionResult | null {
     handoffReason: str(data.handoff_reason, 300),
     reservation,
     reservationReady: data.reservation_ready === true,
+    offer,
+    paymentQuestion: data.payment_question === true,
     request,
     requestReady: data.request_ready === true && request !== null,
   };
@@ -581,6 +680,214 @@ export function guardReply(reply: string, handoff: boolean) {
   if (CONFIRMED_PATTERN.test(text)) return SAFE_RESERVATION_REPLY;
   if (CHANGED_PATTERN.test(text)) return SAFE_REQUEST_REPLY;
   return text.length > 900 ? `${text.slice(0, 899)}…` : text;
+}
+
+// ===== おすすめ枠カード（Flex Message）とお支払い方法のボタン（Quick Reply） =====
+// 2026-12-19：お客様を迷わせずこちらで1枠に決めて進めるため、AIの offer を
+// 「この枠で進める」「別の時間帯を見る」のボタン付きカードで見せる。
+// 支払い方法（現金／クレジットカード／PayPay）はタップで送れるボタンにする。
+
+export type ReceptionQuickReply = {
+  items: Array<{ type: "action"; action: { type: "message"; label: string; text: string } }>;
+};
+
+export interface OfferCheckInput {
+  date: string; // 営業日 YYYY-MM-DD
+  time: string; // 営業日時刻 HH:MM（深夜は 24:00〜29:59）
+  castName: string | null; // フリーなら null
+  isFree: boolean;
+  courseMinutes: number;
+  courseLabel: string | null;
+  room: string | null;
+  landmark: string | null;
+}
+
+/** 表示用の時刻（先頭の0を省く。24:00 などはそのまま） */
+export function displayOfferTime(time: string) {
+  return time.replace(/^0(?=\d:)/, "");
+}
+
+/**
+ * AIが返したおすすめ枠（offer）を、参照データ（出勤・空き・コース）と照らして確かめる。
+ * 取れない枠・範囲外の日付・分数違いは null（カードを出さない）。
+ */
+export function normalizeOffer(
+  offer: ReceptionReservation | null | undefined,
+  facts: Pick<ReceptionFacts, "today" | "availability" | "courses">,
+): { ok: true; value: OfferCheckInput } | { ok: false } {
+  if (!offer) return { ok: false };
+  const date = offer.date && /^\d{4}-\d{2}-\d{2}$/.test(half(offer.date)) ? half(offer.date) : null;
+  if (!date || date < facts.today || date > addDays(facts.today, RECEPTION_AVAILABILITY_DAYS - 1)) return { ok: false };
+  const tm = offer.time ? half(offer.time).trim().match(/^(\d{1,2}):(\d{2})$/) : null;
+  if (!tm || Number(tm[1]) > 29 || Number(tm[2]) > 59) return { ok: false };
+  const time = `${tm[1].padStart(2, "0")}:${tm[2]}`;
+  const castRaw = offer.cast?.trim() ?? "";
+  const isFree = offer.free || /^(フリー|指名なし|おまかせ|お任せ|どなたでも)$/.test(castRaw);
+  if (!isFree && !castRaw) return { ok: false };
+  const minutesRaw = offer.courseMinutes ?? Number(half(offer.course ?? "").match(/(\d{2,3})\s*分/)?.[1] ?? NaN);
+  if (!Number.isFinite(minutesRaw) || minutesRaw <= 0) return { ok: false };
+  const minutes = Math.round(minutesRaw);
+  if (facts.courses.length && !facts.courses.some((c) => c.minutes === minutes)) return { ok: false };
+  if (!isFree) {
+    const fact = findAvailabilityFact(facts as Pick<ReceptionFacts, "availability">, date, castRaw);
+    if (!fact) return { ok: false };
+    const ranges = fact.courses?.[String(minutes)];
+    if (ranges && isBusinessTimeOpen(ranges, time) === false) return { ok: false };
+    const room = fact.room ?? null;
+    return {
+      ok: true,
+      value: {
+        date, time, castName: fact.name, isFree: false, courseMinutes: minutes,
+        courseLabel: offer.course?.trim() || null, room, landmark: locationHintForRoom(room),
+      },
+    };
+  }
+  const openSomewhere = facts.availability.filter((a) => a.date === date).some((a) => {
+    const ranges = a.courses?.[String(minutes)];
+    return !ranges || isBusinessTimeOpen(ranges, time) !== false;
+  });
+  if (facts.availability.length && !openSomewhere) return { ok: false };
+  return {
+    ok: true,
+    value: { date, time, castName: null, isFree: true, courseMinutes: minutes, courseLabel: offer.course?.trim() || null, room: null, landmark: null },
+  };
+}
+
+/** カードに出すコース表記（例：「艶華80分」「80分」） */
+export function offerCourseLabel(v: OfferCheckInput) {
+  const label = v.courseLabel?.trim() ?? "";
+  if (!label) return `${v.courseMinutes}分`;
+  return label.includes(`${v.courseMinutes}分`) ? label : `${label} ${v.courseMinutes}分`;
+}
+
+/** カードに出す日時（例：「本日 12/19(土) 17:20〜」） */
+export function offerDateLabel(v: OfferCheckInput, today: string) {
+  return `${v.date === today ? "本日 " : ""}${dayLabel(v.date)} ${displayOfferTime(v.time)}〜`;
+}
+
+/** カードに出す場所の目安 */
+export function offerPlaceLabel(v: OfferCheckInput) {
+  if (v.landmark) return `${v.landmark}（詳しい部屋番号は確定後にご案内）`;
+  if (v.isFree) return "春日町のせんだいメディアテーク裏あたり／二日町のパラディソの向かい（担当による）";
+  return "詳しい場所はご予約確定後にご案内します";
+}
+
+export interface OfferCardMessage {
+  altText: string;
+  summary: string;
+  contents: Record<string, unknown>;
+}
+
+const flexRow = (label: string, value: string) => ({
+  type: "box",
+  layout: "horizontal",
+  spacing: "sm",
+  contents: [
+    { type: "text", text: label, size: "sm", color: "#8a8a8a", flex: 3 },
+    { type: "text", text: value, size: "sm", weight: "bold", color: "#333333", flex: 7, wrap: true },
+  ],
+});
+
+/** おすすめ枠の Flex Message（LINE Messaging APIの bubble）。ボタンはメッセージ送信アクション */
+export function buildOfferFlexMessage(v: OfferCheckInput, facts: Pick<ReceptionFacts, "today">): OfferCardMessage {
+  const when = offerDateLabel(v, facts.today);
+  const cast = v.isFree ? "フリー（指名なし・おまかせ）" : `${v.castName}さん`;
+  const course = offerCourseLabel(v);
+  const place = offerPlaceLabel(v);
+  const summary = `${when}／${cast}／${course}／場所：${v.landmark ?? (v.isFree ? "担当による" : "確定後にご案内")}`;
+  const altText = `おすすめ枠：${summary}`.slice(0, 400);
+  const contents = {
+    type: "bubble",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: "#B4235A",
+      paddingAll: "16px",
+      contents: [
+        { type: "text", text: "おすすめ枠", color: "#FFFFFF", size: "sm", weight: "bold" },
+        { type: "text", text: when, color: "#FFFFFF", size: "xl", weight: "bold", margin: "sm", wrap: true },
+      ],
+    },
+    body: {
+      type: "box",
+      layout: "vertical",
+      spacing: "md",
+      paddingAll: "16px",
+      contents: [
+        flexRow("セラピスト", cast),
+        flexRow("コース", course),
+        flexRow("場所の目安", place),
+      ],
+    },
+    footer: {
+      type: "box",
+      layout: "vertical",
+      spacing: "sm",
+      paddingAll: "16px",
+      contents: [
+        { type: "button", style: "primary", color: "#B4235A", height: "sm", action: { type: "message", label: "この枠で進める", text: "この枠で進める" } },
+        { type: "button", style: "secondary", height: "sm", action: { type: "message", label: "別の時間帯を見る", text: "別の時間帯を見る" } },
+      ],
+    },
+  };
+  return { altText, summary, contents };
+}
+
+/** カードの内容を会話の履歴（DBのtext）に残す1行。次のAIが「この枠で進める」を受け取ったときに読む */
+export function offerCardNote(card: OfferCardMessage) {
+  return `【おすすめ枠カード】${card.summary}／ボタン「この枠で進める」「別の時間帯を見る」`;
+}
+
+/** 決済方法ごとの手数料率。参照データ（payment_settings）が無ければ手数料10% */
+export function paymentFeeRates(facts: Pick<ReceptionFacts, "paymentFees">): { card: number; paypay: number } {
+  const find = (re: RegExp, fallback: number) => {
+    const row = facts.paymentFees?.find((p) => re.test(p.method));
+    return row && Number.isFinite(row.feePct) ? row.feePct : fallback;
+  };
+  return { card: find(/クレジット|カード/, 10), paypay: find(/paypay|ペイペイ/i, 10) };
+}
+
+/** お支払い方法の3択ボタン（Quick Reply）。タップするとメッセージとして送られる */
+export function buildPaymentQuickReply(facts: Pick<ReceptionFacts, "paymentFees">): ReceptionQuickReply {
+  const { card, paypay } = paymentFeeRates(facts);
+  const feeLabel = (pct: number) => (pct > 0 ? `手数料${pct}%` : "手数料なし");
+  const item = (label: string) => ({
+    type: "action" as const,
+    action: { type: "message" as const, label, text: `${label}でお願いします` },
+  });
+  return {
+    items: [
+      item("現金（手数料なし）"),
+      item(`クレジットカード（${feeLabel(card)}）`),
+      item(`PayPay（${feeLabel(paypay)}）`),
+    ],
+  };
+}
+
+/** お支払い方法・決済手数料の質問か（クレジットでお支払いはどしたらいいですか？ など） */
+export function isPaymentQuestion(text: string | null | undefined) {
+  const t = half(text ?? "").replace(/\s+/g, "").toLowerCase();
+  if (!t) return false;
+  if (!/(クレジット|クレカ|カード|paypay|ペイペイ|支払|決済|手数料|現金)/.test(t)) return false;
+  // すでに支払い方法を選んで送ってきた文（「クレジットカード（手数料10%）でお願いします」など）は質問ではない
+  if (/^(現金|クレジットカード?|カード|paypay|ペイペイ)(\([^)]*\))?でお願いします/.test(t)) return false;
+  return /[?？]|どう|どしたら|どー|でき|使え|つかえ|可能|方法|教えて|ますか|いい|大丈夫|お願いします|どちら|どっち/.test(t);
+}
+
+/** お支払いの質問への即答（決済手数料つき）。AIが引き継ぎに流れたときの保険にも使う */
+export function paymentAnswerReply(facts: Pick<ReceptionFacts, "paymentFees" | "courses">) {
+  const { card, paypay } = paymentFeeRates(facts);
+  const feeText = (pct: number) => (pct > 0 ? `決済手数料${pct}%` : "手数料なし");
+  const course = facts.courses.find((c) => c.minutes === 80) ?? facts.courses[0];
+  const example = course && card > 0
+    ? `\n（例：${course.minutes}分 ${course.price.toLocaleString("ja-JP")}円 → 手数料込み ${(course.price + Math.round(course.price * card / 100)).toLocaleString("ja-JP")}円）`
+    : "";
+  return [
+    "お支払いは現金のほか、クレジットカード・PayPayもご利用いただけます。",
+    "・現金：手数料なし",
+    `・クレジットカード：${feeText(card)}（事前に決済リンクをお送りします）`,
+    `・PayPay：${feeText(paypay)}（事前に決済リンクをお送りします）`,
+  ].join("\n") + example;
 }
 
 /** 仮予約を受け付けたときのお客様への返事（決まった文面） */

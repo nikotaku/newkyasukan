@@ -13,18 +13,27 @@ import { type ConversationLine } from "../_shared/lineCustomerReply.ts";
 import {
   buildReceptionPrompt,
   buildLineFaqQuickReplies,
+  buildOfferFlexMessage,
+  buildPaymentQuickReply,
   DEFAULT_HANDOFF_REPLY,
+  guessRoomFromConversation,
   guardReply,
   guardReservationAvailability,
+  isPaymentQuestion,
   isStoreLocationQuestion,
   NEEDS_CHECK_REPLY,
   nextRequestQuestion,
   nextReservationQuestion,
+  normalizeOffer,
   normalizeRequest,
   normalizeReservation,
+  offerCardNote,
   ownerRequestText,
+  paymentAnswerReply,
+  paymentFeeRates,
   requestAcceptedReply,
   requestSummary,
+  SAFE_RESERVATION_REPLY,
   UNDERAGE_REPLY,
   OK_CHECKS,
   ownerFailedText,
@@ -33,10 +42,11 @@ import {
   parseReceptionResult,
   provisionalReply,
   storeLocationReceptionResult,
+  type OfferCheckInput,
 } from "../_shared/lineAiReception.ts";
 import { loadReceptionFacts } from "../_shared/receptionFacts.ts";
 import { type AiMeta, AiUnavailableError, generateJson } from "../_shared/aiJson.ts";
-import { getLineBotInfo, getLineWebhookEndpoint, setLineWebhookEndpoint, isHarnessRelay, issueLineToken, pushLineMessage, pushLineMessages, type LineOutgoingMessage } from "../_shared/lineCustomerApi.ts";
+import { getLineBotInfo, getLineWebhookEndpoint, setLineWebhookEndpoint, isHarnessRelay, issueLineToken, pushLineMessage, pushLineMessages, type LineOutgoingMessage, type LineQuickReply } from "../_shared/lineCustomerApi.ts";
 
 import { decodeLineImage, fetchLineImage, LINE_MEDIA_BUCKET } from "../_shared/lineCustomerMedia.ts";
 
@@ -128,7 +138,9 @@ async function runReception(threadId: string, storeId: string, channel: Channel)
   const [facts, conversation] = await Promise.all([loadFacts(storeId, channel.instructions, channel.label), conversationOf(threadId)]);
   const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
   if (isStoreLocationQuestion(lastIn?.text)) {
-    return { facts, conversation, result: storeLocationReceptionResult(), lastIn, ai: { provider: "rule-based" } as AiMeta };
+    // 担当が会話に出ていればそのルームの目印（春日町のメディアテーク裏／二日町のパラディソの向かい）
+    const room = guessRoomFromConversation(facts, conversation);
+    return { facts, conversation, result: storeLocationReceptionResult(room), lastIn, ai: { provider: "rule-based" } as AiMeta };
   }
   const { system, user } = buildReceptionPrompt(facts, conversation);
   const ai: AiMeta = {};
@@ -245,11 +257,60 @@ async function autoReply(threadIds: string[]) {
       } else {
         text = guardReply(result.reply, handoff);
         // 取れない時刻・コースを「承ります」と答えていないか、参照データの空きと照らして確かめる
-        if (text) text = guardReservationAvailability(facts, result.reservation, text);
+        if (text) text = guardReservationAvailability(facts, result.reservation ?? result.offer, text);
+      }
+
+      // お支払い方法・決済手数料の質問には即答（AIが「確認して折り返します」に流れたときの保険）
+      const requestBranch = result.requestReady && Boolean(result.request);
+      const paymentAsked = isPaymentQuestion(lastIn?.text) || result.paymentQuestion === true;
+      if (paymentAsked && !reservationEvent && !requestBranch) {
+        const generic = !text || text === DEFAULT_HANDOFF_REPLY || text === SAFE_RESERVATION_REPLY || text === NEEDS_CHECK_REPLY ||
+          (/スタッフ.{0,8}(確認|折り返)/.test(text) && !/(手数料|%|％|決済リンク)/.test(text));
+        if (generic) {
+          text = paymentAnswerReply(facts);
+          // 苦情・トラブル・キャンセル料などが混ざっていなければ、支払いの質問だけで引き継ぎにしない
+          if (!/困|クレーム|トラブル|返金|キャンセル料|体調/.test(lastIn?.text ?? "")) {
+            handoff = false;
+            reason = null;
+            handoffOwnerText = null;
+          }
+        } else if (!/(手数料|決済リンク|10\s*%|10％)/.test(text)) {
+          const { card, paypay } = paymentFeeRates(facts);
+          text = `${text}\nクレジットカードは決済手数料${card}%、PayPayは決済手数料${paypay}%で、事前に決済リンクをお送りします（現金は手数料なし）。`;
+        }
       }
       if (handoff && !text) text = DEFAULT_HANDOFF_REPLY;
 
-      if (!text) {
+      // おすすめ枠はカード（Flex Message）でも見せる（「この枠で進める」「別の時間帯を見る」で押すだけ）
+      const offerSource = result.offer ??
+        (!result.reservationReady && result.reservation && (result.reservation.free || result.reservation.cast) ? result.reservation : null);
+      let offer: OfferCheckInput | null = null;
+      if (!reservationEvent && !handoff && offerSource) {
+        const checkedOffer = normalizeOffer(offerSource, facts);
+        if (checkedOffer.ok) offer = checkedOffer.value;
+      }
+
+      const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
+      const paymentQR: LineQuickReply | undefined = (!requestBranch && (paymentAsked || result.paymentQuestion || Boolean(reservationEvent))) ? buildPaymentQuickReply(facts) : undefined;
+      const faqQR: LineQuickReply | undefined = result.intent === "faq" && !paymentQR
+        ? { items: buildLineFaqQuickReplies(facts.knowledge).map(({ label, text: question }) => ({
+          type: "action" as const,
+          action: { type: "message" as const, label, text: question },
+        })) }
+        : undefined;
+      const quickReply: LineQuickReply | undefined = paymentQR ?? faqQR;
+      const messages: LineOutgoingMessage[] = [];
+      let storedText = text;
+      if (offer) {
+        const card = buildOfferFlexMessage(offer, facts);
+        if (text) messages.push({ type: "text", text, ...(quickReply ? { quickReply } : {}) });
+        messages.push({ type: "flex", altText: card.altText, contents: card.contents, ...(!text && quickReply ? { quickReply } : {}) });
+        // 次のAIが「この枠で進める」を受け取ったとき、カードの枠を読めるよう履歴にも残す
+        storedText = [text, offerCardNote(card)].filter(Boolean).join("\n");
+      } else if (text) {
+        messages.push({ type: "text", text, ...(quickReply ? { quickReply } : {}) });
+      }
+      if (!messages.length) {
         // スタンプ・お礼だけなど、返事が要らないと判断したもの
         await sb.from("line_customer_threads")
           .update({ status: "auto_replied", auto_replied_at: new Date().toISOString(), error: null, ai_intent: result.intent, ai_retry_count: 0, ai_retry_at: null })
@@ -257,16 +318,9 @@ async function autoReply(threadIds: string[]) {
         results.push({ threadId, result: "no_reply_needed" });
         continue;
       }
-      const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
-      const quickReply = result.intent === "faq"
-        ? { items: buildLineFaqQuickReplies(facts.knowledge).map(({ label, text: question }) => ({
-          type: "action" as const,
-          action: { type: "message" as const, label, text: question },
-        })) }
-        : undefined;
-      const sent = await pushLineMessage(token, claim.lineUserId, text, crypto.randomUUID(), quickReply);
+      const sent = await pushLineMessages(token, claim.lineUserId, messages, crypto.randomUUID());
       await sb.rpc("finish_line_customer_reply", {
-        p_thread_id: threadId, p_direction: "ai", p_ok: sent.ok, p_text: text, p_error: sent.ok ? null : sent.error, p_user_id: null,
+        p_thread_id: threadId, p_direction: "ai", p_ok: sent.ok, p_text: storedText, p_error: sent.ok ? null : sent.error, p_user_id: null,
       });
       await sb.rpc("set_line_thread_ai_result", { p_thread_id: threadId, p_intent: result.intent, p_handoff: handoff, p_reason: reason ?? null });
       if (reservationEvent) await recordEvent({ ...reservationEvent, storeId: claim.storeId, channel, threadId });
@@ -357,16 +411,18 @@ Deno.serve(async (req) => {
         if (!thread) return json({ error: "会話が見つかりません" }, 404);
         const channel = await loadChannel(thread.channel_id);
         const started = Date.now();
-        const { facts, result, ai } = await runReception(thread.id, thread.store_id, channel);
+        const { facts, result, ai, lastIn } = await runReception(thread.id, thread.store_id, channel);
         const checked = result.reservationReady ? normalizeReservation(result.reservation, facts.today) : null;
         const requestChecked = result.request ? normalizeRequest(result.request, facts.today) : null;
+        const offerChecked = result.offer ? normalizeOffer(result.offer, facts) : null;
         return json({
           ms: Date.now() - started, ai, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason,
           reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
+          offer: offerChecked?.ok ? offerChecked.value : null, paymentQuestion: result.paymentQuestion, paymentAsked: isPaymentQuestion(lastIn?.text),
           requestKind: result.request?.kind ?? null, requestReady: result.requestReady,
           requestMissing: requestChecked && !requestChecked.ok ? requestChecked.missing : null,
           reply: guardReservationAvailability(facts, result.reservation, guardReply(result.reply, result.handoff)),
-          facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit), knowledge: facts.knowledge?.length ?? 0, manual: facts.manual?.length ?? 0 },
+          facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit), knowledge: facts.knowledge?.length ?? 0, manual: facts.manual?.length ?? 0, paymentFees: facts.paymentFees?.length ?? 0 },
         });
       }
       const channel = await loadChannel(await channelRowId(storeId, body.accountKey));

@@ -8,6 +8,7 @@ import {
   messageToText,
   SKIP_TOKEN,
   tokyoClock,
+  postbackToText,
   verifyLineSignature,
   type StoreFacts,
 } from "../supabase/functions/_shared/lineCustomerReply.ts";
@@ -83,4 +84,11 @@ test("Webhookの署名を確かめる", async () => {
   assert.equal(await verifyLineSignature(body, signature, secret), true);
   assert.equal(await verifyLineSignature(body + " ", signature, secret), false);
   assert.equal(await verifyLineSignature(body, null, secret), false);
+});
+
+test("ボタン（postback）の data を会話に入れる文字にする", () => {
+  assert.equal(postbackToText({ data: "この枠で進める" }), "この枠で進める");
+  assert.equal(postbackToText({ data: "  " }), null);
+  assert.equal(postbackToText(undefined), null);
+  assert.equal(postbackToText({ data: "x".repeat(2000) })?.length, 1000);
 });

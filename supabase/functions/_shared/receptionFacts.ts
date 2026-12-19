@@ -26,7 +26,7 @@ export async function loadReceptionFacts(sb: any, storeId: string, instructions:
   const dates = availabilityDateKeys(clock.businessDate, RECEPTION_AVAILABILITY_DAYS);
   const reservationEnd = addDaysDate(clock.businessDate, RECEPTION_AVAILABILITY_DAYS);
   const [{ data: info }, { data: store }, { data: courses }, { data: options }, { data: nominations }, { data: shifts },
-    { data: reservations }, { data: shopSettings }, { data: discounts }, { data: campaigns }, { data: pr }, { data: knowledge }, manual] = await Promise.all([
+    { data: reservations }, { data: shopSettings }, { data: discounts }, { data: campaigns }, { data: pr }, { data: knowledge }, { data: paymentSettings }, manual] = await Promise.all([
     sb.from("store_info").select("name,hours,holiday,address,phone").eq("store_id", storeId).maybeSingle(),
     sb.from("stores").select("name,settings").eq("id", storeId).maybeSingle(),
     sb.rpc("get_public_back_rates", { p_store_id: storeId }),
@@ -34,7 +34,7 @@ export async function loadReceptionFacts(sb: any, storeId: string, instructions:
     sb.from("nomination_rates").select("nomination_type,customer_price").eq("store_id", storeId),
     // 今日から14日分の出勤（以前は今日・明日の2日分だけだった）
     sb.from("shifts")
-      .select("cast_id,shift_date,start_time,end_time,break_start,break_end,status,approval_status,casts(name,is_active,is_visible)")
+      .select("cast_id,shift_date,start_time,end_time,break_start,break_end,status,approval_status,room,casts(name,is_active,is_visible)")
       .eq("store_id", storeId)
       .in("shift_date", dates),
     // 空きの計算に使う予約（キャンセル・仮押さえは除外して使う）。深夜の予約は翌暦日に保存されるので1日多めに読む
@@ -49,12 +49,14 @@ export async function loadReceptionFacts(sb: any, storeId: string, instructions:
     sb.from("pr_desk_settings").select("job_text").eq("store_id", storeId).maybeSingle(),
     // ナレッジ「LINE受付Q&A」（管理画面のナレッジで直せる）。【要記入】の記事は usableKnowledge が除く
     sb.from("knowledge_articles").select("title,content").eq("store_id", storeId).eq("category", "LINE受付Q&A").order("created_at"),
+    // 決済手数料の正本（設定ダッシュボードの決済設定）。クレジット決済の質問に即答するときとボタンの表記に使う
+    sb.from("payment_settings").select("payment_method,fee_percentage,is_active").eq("store_id", storeId),
     // 正式な応対ルールはObsidian（obsidian-vault）の「艶華 公式LINE応対マニュアル」。
     // 取得できない（Secrets未設定・通信失敗）ときは null で、従来どおりナレッジだけで返す。
     loadStoreManual(),
   ]);
   const settings = (store?.settings ?? {}) as { public_url?: string };
-  type ShiftRow = { cast_id: string; shift_date: string; start_time: string | null; end_time: string | null; break_start: string | null; break_end: string | null; status: string | null; approval_status: string | null; casts: { name: string; is_active: boolean; is_visible: boolean } | null };
+  type ShiftRow = { cast_id: string; shift_date: string; start_time: string | null; end_time: string | null; break_start: string | null; break_end: string | null; status: string | null; approval_status: string | null; room: string | null; casts: { name: string; is_active: boolean; is_visible: boolean } | null };
   const today = clock.date;
   const courseList = ((courses ?? []) as Array<{ course_type: string; duration: number; customer_price: number; description?: string | null }>)
     .filter((c) => c.course_type !== "DR" && c.customer_price > 0)
@@ -62,7 +64,7 @@ export async function loadReceptionFacts(sb: any, storeId: string, instructions:
   const shiftRows = ((shifts ?? []) as unknown as ShiftRow[])
     .filter((s) => s.casts?.is_active && s.casts.is_visible && s.approval_status !== "rejected" && !["cancelled", "canceled", "absent"].includes(s.status ?? ""));
   const shiftInputs: AvailabilityShiftInput[] = shiftRows
-    .map((s) => ({ castId: s.cast_id, castName: s.casts!.name, date: s.shift_date, startTime: s.start_time, endTime: s.end_time, breakStart: s.break_start ?? null, breakEnd: s.break_end ?? null }));
+    .map((s) => ({ castId: s.cast_id, castName: s.casts!.name, date: s.shift_date, startTime: s.start_time, endTime: s.end_time, breakStart: s.break_start ?? null, breakEnd: s.break_end ?? null, room: s.room ?? null }));
   const castIdsWithShift = new Set(shiftInputs.map((s) => s.castId));
   type ReservationRow = { cast_id: string; reservation_date: string; start_time: string | null; duration: number | null; free_service_minutes: number | null; status: string | null };
   const reservationInputs: AvailabilityReservationInput[] = [];
@@ -109,6 +111,9 @@ export async function loadReceptionFacts(sb: any, storeId: string, instructions:
     recruit: (pr?.job_text as string | null | undefined)?.trim() || null,
     accountLabel,
     knowledge: usableKnowledge((knowledge ?? []) as Array<{ title: string | null; content: string | null }>),
+    paymentFees: ((paymentSettings ?? []) as Array<{ payment_method: string; fee_percentage: number | string | null; is_active: boolean | null }>)
+      .filter((p) => p.is_active !== false)
+      .map((p) => ({ method: p.payment_method, feePct: Number(p.fee_percentage ?? 0) })),
     manual,
   };
 }

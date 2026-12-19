@@ -14,7 +14,7 @@ export const DEFAULT_MANUAL_PATH = "業務コンテキスト/艶華_公式LINE�
 const DEFAULT_TTL_MS = 10 * 60_000;
 const DEFAULT_FAILURE_TTL_MS = 60_000;
 const DEFAULT_TIMEOUT_MS = 4_000;
-const DEFAULT_MAX_CHARS = 6_000;
+const DEFAULT_MAX_CHARS = 8_000;
 
 export function manualContentsUrl(repo = DEFAULT_MANUAL_REPO, path = DEFAULT_MANUAL_PATH, ref = "main") {
   const encoded = path.split("/").map((part) => encodeURIComponent(part)).join("/");
