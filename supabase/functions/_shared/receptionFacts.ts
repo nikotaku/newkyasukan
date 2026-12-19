@@ -15,7 +15,7 @@ import {
   availabilityDateKeys,
   buildAvailabilityFacts,
   businessMinutes,
-  DEFAULT_RESERVATION_INTERVAL_MINUTES,
+  guideIntervalMinutes,
   nowBusinessMinutes,
   type AvailabilityReservationInput,
   type AvailabilityShiftInput,
@@ -43,7 +43,7 @@ export async function loadReceptionFacts(sb: any, storeId: string, instructions:
       .eq("store_id", storeId)
       .gte("reservation_date", clock.businessDate)
       .lte("reservation_date", reservationEnd),
-    sb.from("shop_settings").select("reservation_interval_minutes").eq("store_id", storeId).limit(1).maybeSingle(),
+    sb.from("shop_settings").select("guide_interval_minutes").eq("store_id", storeId).limit(1).maybeSingle(),
     sb.from("discounts").select("name,discount_value,min_advance_days").eq("store_id", storeId).eq("is_active", true).eq("public_booking_enabled", true).order("display_order"),
     sb.from("campaigns").select("name,details,start_date,end_date,archived_at").eq("store_id", storeId).is("archived_at", null),
     sb.from("pr_desk_settings").select("job_text").eq("store_id", storeId).maybeSingle(),
@@ -78,7 +78,8 @@ export async function loadReceptionFacts(sb: any, storeId: string, instructions:
       duration: Number(r.duration ?? 0), freeServiceMinutes: Number(r.free_service_minutes ?? 0),
     });
   }
-  const intervalMinutes = Number((shopSettings as { reservation_interval_minutes?: number } | null)?.reservation_interval_minutes) || DEFAULT_RESERVATION_INTERVAL_MINUTES;
+  // 案内の空き枠は正本の案内表示用インターバル（guide_interval_minutes）で計算する
+  const intervalMinutes = guideIntervalMinutes((shopSettings as { guide_interval_minutes?: number } | null)?.guide_interval_minutes);
   const availability = buildAvailabilityFacts(shiftInputs, reservationInputs, {
     today: clock.businessDate,
     nowMinutes: nowBusinessMinutes(clock),

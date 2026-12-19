@@ -27,7 +27,7 @@ import { z } from "zod";
 import { PublicNavigation } from "@/components/public/PublicNavigation";
 import { useStore } from "@/hooks/useStore";
 import { useStoreContact } from "@/hooks/useStoreContact";
-import { DEFAULT_RESERVATION_INTERVAL_MINUTES } from "@/lib/availability";
+import { DEFAULT_GUIDE_INTERVAL_MINUTES, guideIntervalMinutes } from "@/lib/availability";
 import { isOnBreak, overlapsBreaks, shiftBreaks } from "@/lib/shiftBreak";
 import { roomFromShifts } from "@/lib/reservationRoom";
 import {
@@ -204,7 +204,7 @@ const BookingReservation = () => {
   const [referralSource, setReferralSource] = useState<string>("");
   const [referralOther, setReferralOther] = useState<string>("");
   const [paymentSettings, setPaymentSettings] = useState<PaymentSetting[]>([]);
-  const [intervalMinutes, setIntervalMinutes] = useState(DEFAULT_RESERVATION_INTERVAL_MINUTES);
+  const [guideInterval, setGuideInterval] = useState(DEFAULT_GUIDE_INTERVAL_MINUTES);
   const [currentTime, setCurrentTime] = useState(() => new Date());
 
   useEffect(() => {
@@ -243,13 +243,13 @@ const BookingReservation = () => {
     fetchBanners();
     supabase
       .from("shop_settings")
-      .select("reservation_interval_minutes")
+      .select("guide_interval_minutes")
       .eq("store_id", storeId)
       .limit(1)
       .maybeSingle()
       .then(({ data }) => {
-        setIntervalMinutes(
-          data?.reservation_interval_minutes ?? DEFAULT_RESERVATION_INTERVAL_MINUTES,
+        setGuideInterval(
+          guideIntervalMinutes(data?.guide_interval_minutes),
         );
       });
   }, [storeId]);
@@ -362,7 +362,7 @@ const BookingReservation = () => {
     if (selectedDate && selectedCastId && shifts.length > 0) {
       calculateAvailableTimeSlots();
     }
-  }, [shifts, reservations, duration, selectedDate, selectedCastId, intervalMinutes, currentTime]);
+  }, [shifts, reservations, duration, selectedDate, selectedCastId, guideInterval, currentTime]);
 
   // 指名タイプごとの料金を算出（指名なし=none / ネット指名 / 本指名）
   const computePrice = (nomType: string) => {
@@ -552,7 +552,7 @@ const BookingReservation = () => {
     let shiftEnd = shiftEndHour * 60 + shiftEndMinute;
     // 深夜またぎ（終了時刻が開始より前 = 翌日）
     if (shiftEnd <= shiftStart) shiftEnd += 24 * 60;
-    // intervalMinutes は店舗設定から取得済み
+    // guideInterval は店舗設定（正本）の案内表示用インターバルから取得済み
     const checkDuration = 60; // Use 60min as default check duration for overview
     const breaks = shiftBreaks(shift, shiftStart);
 
@@ -569,7 +569,7 @@ const BookingReservation = () => {
 
       const isBooked = castReservations.some(reservation => {
         const resStart = businessMinutes(reservation.start_time);
-        const resEnd = resStart + reservation.duration + intervalMinutes;
+        const resEnd = resStart + reservation.duration + guideInterval;
         const newEnd = time + checkDuration;
         return (time < resEnd && newEnd > resStart);
       });
@@ -692,8 +692,8 @@ const BookingReservation = () => {
     // 深夜またぎ（終了時刻が開始より前 = 翌日）
     if (shiftEnd <= shiftStart) shiftEnd += 24 * 60;
 
-    // インターバル時間（分）- 予約と予約の間に必要な準備時間
-    // intervalMinutes は店舗設定から取得済み
+    // 案内表示用インターバル（分）- 予約と予約の間に空ける準備時間
+    // guideInterval は店舗設定（正本）の guide_interval_minutes から取得済み
 
     // 中休み（休憩）にかかる時間は出さない
     const breaks = shiftBreaks(shift, shiftStart);
@@ -712,7 +712,7 @@ const BookingReservation = () => {
       // この時間帯が予約可能かチェック（インターバルを考慮）
       const isBooked = reservations.some(reservation => {
         const resStart = businessMinutes(reservation.start_time);
-        const resEnd = resStart + reservation.duration + intervalMinutes; // 予約終了後にインターバルを追加
+        const resEnd = resStart + reservation.duration + guideInterval; // 予約終了後に案内用インターバルを追加
         
         // 新しい予約の終了時刻
         const newEnd = time + duration;

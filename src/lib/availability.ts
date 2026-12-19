@@ -1,12 +1,12 @@
 export const DEFAULT_RESERVATION_INTERVAL_MINUTES = 20;
+/**
+ * 案内表示用インターバル（店舗設定 shop_settings.guide_interval_minutes）の既定値（分）。
+ * 登録できる間隔（reservation_interval_minutes）とは別に、最短ご案内時間・HP・X告知・
+ * LINE/電話AI受付などの案内表示は正本の guide_interval_minutes を読む。
+ */
+export const DEFAULT_GUIDE_INTERVAL_MINUTES = 20;
 export const AVAILABILITY_STEP_MINUTES = 10;
 export const MINIMUM_BOOKABLE_DURATION_MINUTES = 60;
-/**
- * 「⚡ 最短ご案内時間」の表示に使う、予約後に最低でも空けるインターバル（分）。
- * 店舗設定の予約間隔（10分など）は登録できる間隔としてそのまま使い、
- * 案内の表示は最低20分空けて出す（店舗設定が10分なら20分で計算する）。
- */
-export const MIN_GUIDE_INTERVAL_MINUTES = 20;
 
 export interface AvailabilityReservation {
   start: number;
@@ -97,10 +97,15 @@ export function findNextAvailableStart({
   return null;
 }
 
-/** 最短ご案内時間の計算に使うインターバル。店舗設定が20分未満でも20分にする */
-export function guideIntervalMinutes(intervalMinutes: number): number {
-  const base = Number.isFinite(intervalMinutes) ? intervalMinutes : MIN_GUIDE_INTERVAL_MINUTES;
-  return Math.max(base, MIN_GUIDE_INTERVAL_MINUTES);
+/**
+ * 店舗設定の案内表示用インターバル（guide_interval_minutes）を分数に整える。
+ * 正本の値が変わると案内表示もそのまま追従する。未設定・不正値は既定の20分。
+ */
+export function guideIntervalMinutes(configured?: number | null): number {
+  if (configured === null || configured === undefined) return DEFAULT_GUIDE_INTERVAL_MINUTES;
+  const value = Number(configured);
+  if (!Number.isFinite(value) || value < 0) return DEFAULT_GUIDE_INTERVAL_MINUTES;
+  return Math.trunc(value);
 }
 
 export interface GuideShift {
@@ -120,26 +125,27 @@ interface FindEarliestGuideStartInput {
   /** 今日の現在時刻（分）。isToday のときだけ使う */
   nowMinutes: number;
   isToday: boolean;
-  /** 店舗設定の予約後インターバル（登録できる間隔）。案内の計算では最低20分に引き上げる */
-  intervalMinutes: number;
+  /** 店舗設定の案内表示用インターバル（guide_interval_minutes）。未設定は20分 */
+  guideIntervalMinutes?: number | null;
   minimumDuration?: number;
   stepMinutes?: number;
 }
 
 /**
  * 「⚡ 最短ご案内時間」用：その日の出勤のうち、目安コース（既定60分）が入る最初の開始時刻を返す。
- * 予約後のインターバルは店舗設定（10分など）ではなく最低20分空けて探す。
+ * 予約後のインターバルは登録用の reservation_interval_minutes ではなく、
+ * 正本の案内表示用 guide_interval_minutes を読む。
  */
 export function findEarliestGuideStart({
   shifts,
   reservations,
   nowMinutes,
   isToday,
-  intervalMinutes,
+  guideIntervalMinutes: configuredGuideIntervalMinutes,
   minimumDuration = MINIMUM_BOOKABLE_DURATION_MINUTES,
   stepMinutes = AVAILABILITY_STEP_MINUTES,
 }: FindEarliestGuideStartInput): number | null {
-  const interval = guideIntervalMinutes(intervalMinutes);
+  const interval = guideIntervalMinutes(configuredGuideIntervalMinutes);
   const sortedShifts = [...shifts].sort((a, b) => a.start - b.start);
   const sortedReservations = [...reservations].sort((a, b) => a.start - b.start);
   for (const shift of sortedShifts) {

@@ -44,9 +44,10 @@ import { isNewReservationUrl, newReservationFromSearch } from "@/lib/newReservat
 import { catalogPrefill, prefillFromRequest, requestIdFromSearch, type EstamaReservationRequest, ESTAMA_REQUEST_COLUMNS } from "@/lib/estamaReservationRequests";
 import { guideConfirmation, missingRoomFills, roomFromShifts, roomIssue, roomMismatches } from "@/lib/reservationRoom";
 import {
-  DEFAULT_RESERVATION_INTERVAL_MINUTES,
+  DEFAULT_GUIDE_INTERVAL_MINUTES,
   findEarliestGuideStart,
   formatAvailabilityTime,
+  guideIntervalMinutes,
 } from "@/lib/availability";
 import {
   getSubmittedCastIds,
@@ -428,7 +429,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
 
   const { user, loading: authLoading, isAdmin } = useAuth();
-  const [intervalMinutes, setIntervalMinutes] = useState(DEFAULT_RESERVATION_INTERVAL_MINUTES);
+  const [guideInterval, setGuideInterval] = useState(DEFAULT_GUIDE_INTERVAL_MINUTES);
   const [dayStartTime, setDayStartTime] = useState(RESERVATION_DAY_START);
   const [storeDayStartLoaded, setStoreDayStartLoaded] = useState(false);
   const navigate = useNavigate();
@@ -522,7 +523,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
     setStoreDayStartLoaded(false);
     supabase
       .from("shop_settings")
-      .select("business_day_start, reservation_interval_minutes")
+      .select("business_day_start, reservation_interval_minutes, guide_interval_minutes")
       .eq("store_id", adminStore.id)
       .limit(1)
       .maybeSingle()
@@ -534,8 +535,10 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
         // 店舗の開店時刻（00:00設定を含む）とは分離する。
         const normalizedStart = RESERVATION_DAY_START;
         setDayStartTime(normalizedStart);
-        setIntervalMinutes(
-          data?.reservation_interval_minutes ?? DEFAULT_RESERVATION_INTERVAL_MINUTES,
+        setGuideInterval(
+          guideIntervalMinutes(
+            data?.guide_interval_minutes ?? data?.reservation_interval_minutes,
+          ),
         );
 
         const [startHour, startMinute] = normalizedStart.split(":").map(Number);
@@ -849,7 +852,8 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
   }, [shifts, reservations, casts]);
 
   // セラピスト別の最短ご案内時間（60分枠が入る最初の時刻を探索）
-  // 店舗設定の予約間隔（10分など）は登録時のルールとして残し、案内の表示は最低20分空けて出す
+  // 店舗設定の予約間隔（reservation_interval_minutes：登録できる10分間隔）はそのままに、
+  // 案内の表示は正本の案内表示用インターバル（guide_interval_minutes：20分）を読む
   const earliestSlots = useMemo(() => {
     const DUR = 60;           // 最短案内の目安コース時間
     const nowD = new Date();
@@ -883,7 +887,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
         reservations: resv,
         nowMinutes: nowExt,
         isToday: todaySel,
-        intervalMinutes,
+        guideIntervalMinutes: guideInterval,
         minimumDuration: DUR,
       });
       if (cand !== null) {
@@ -897,7 +901,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
       }
       return { castId: cast.id, name: cast.name, label: "受付終了", now: false };
     });
-  }, [castRows, shifts, reservations, selectedDate, intervalMinutes, optionRates]);
+  }, [castRows, shifts, reservations, selectedDate, guideInterval, optionRates]);
 
   const hours = Array.from({ length: TIME_END - TIME_START }, (_, i) => TIME_START + i);
 

@@ -9,7 +9,16 @@ import { RECEPTION_AVAILABILITY_DAYS, type AvailabilityFact, type AvailabilityRa
 
 export const AVAILABILITY_STEP_MINUTES = 10;
 export const DEFAULT_RESERVATION_INTERVAL_MINUTES = 20;
+export const DEFAULT_GUIDE_INTERVAL_MINUTES = 20;
 const BUSINESS_DAY_START_MINUTES = 6 * 60;
+
+/** 店舗設定の案内表示用インターバル（guide_interval_minutes）。未設定・不正値は既定20分 */
+export function guideIntervalMinutes(configured?: number | null): number {
+  if (configured === null || configured === undefined) return DEFAULT_GUIDE_INTERVAL_MINUTES;
+  const value = Number(configured);
+  if (!Number.isFinite(value) || value < 0) return DEFAULT_GUIDE_INTERVAL_MINUTES;
+  return Math.trunc(value);
+}
 
 /** 営業日（朝6時切り替え）の時刻を、その日の0時からの分にする。0:00〜5:59 は +24時間（24:00〜29:59） */
 export function businessMinutes(time: string | null | undefined): number | null {

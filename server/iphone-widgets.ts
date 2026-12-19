@@ -3,6 +3,7 @@ import { handlePromotionWidget } from "./promotion-widget.js";
 import {
   findNextAvailableStart,
   formatAvailabilityTime,
+  guideIntervalMinutes,
 } from "../src/lib/availability.js";
 import { shiftBreaks, shiftRange } from "../src/lib/shiftBreak.js";
 import { extendedClock, newReservationUrl } from "../src/lib/newReservationLink.js";
@@ -82,7 +83,7 @@ export async function widgetData(
         { p_date: today, p_cast_id: null, p_store_id: store },
       ),
       read("shop_settings", {
-        select: "reservation_interval_minutes",
+        select: "guide_interval_minutes",
         store_id: "eq." + store,
         limit: "1",
       }),
@@ -106,7 +107,7 @@ export async function widgetData(
         currentTime: jp.getUTCHours() * 60 + jp.getUTCMinutes(),
         breaks: shiftBreaks(s),
         reservations,
-        intervalMinutes: settings[0]?.reservation_interval_minutes ?? undefined,
+        intervalMinutes: guideIntervalMinutes(settings[0]?.guide_interval_minutes),
       });
       // 行を押すと、そのセラピスト・その時刻で予約表の新規予約を開く
       return next === null

@@ -3,7 +3,7 @@
  * 管理画面（XTodayPosts）と、決まった形の投稿を自動で出す Edge Function（x-auto-post）の両方で使うので、
  * ブラウザ・Deno どちらでも動くよう supabase クライアントは引数でもらい、画面の API は使わない。
  */
-import { DEFAULT_RESERVATION_INTERVAL_MINUTES } from "./availability.ts";
+import { guideIntervalMinutes } from "./availability.ts";
 import { getCastBookingUrl, getCustomDomainBaseUrl } from "./bookingUrl.ts";
 import { businessDate, nextAvailableFor, shiftDate, type XCast, type XPostContext } from "./xDailyPosts.ts";
 
@@ -58,7 +58,7 @@ export async function loadXPostContext(client: XContextClient, input: XContextIn
       .eq("store_id", storeId)
       .eq("reservation_date", date)
       .neq("status", "cancelled"),
-    client.from("shop_settings").select("reservation_interval_minutes").eq("store_id", storeId).limit(1).maybeSingle(),
+    client.from("shop_settings").select("guide_interval_minutes").eq("store_id", storeId).limit(1).maybeSingle(),
     client.from("discounts").select("name,discount_type,discount_value").eq("store_id", storeId).eq("is_active", true).order("discount_value", { ascending: false }),
     client
       .from("customer_reviews")
@@ -74,7 +74,7 @@ export async function loadXPostContext(client: XContextClient, input: XContextIn
   if (shiftsRes.error) errors.push(`出勤を読み込めませんでした: ${shiftsRes.error.message}`);
   if (reservationsRes.error) errors.push(`予約を読み込めませんでした: ${reservationsRes.error.message}`);
 
-  const interval = (settingsRes.data as { reservation_interval_minutes?: number } | null)?.reservation_interval_minutes ?? DEFAULT_RESERVATION_INTERVAL_MINUTES;
+  const interval = guideIntervalMinutes((settingsRes.data as { guide_interval_minutes?: number } | null)?.guide_interval_minutes);
   const reservations = (reservationsRes.data ?? []) as Array<{ cast_id: string; start_time: string; duration: number }>;
   const clock = tokyoClock(now);
   const isToday = date === businessDate(now);
