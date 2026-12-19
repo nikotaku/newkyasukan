@@ -3,6 +3,13 @@ import { Check, CheckCircle2, ChevronDown, ChevronUp, Loader2, RefreshCw } from 
 import { supabase } from "@/integrations/supabase/client";
 import { toExtTime } from "@/lib/timeFormat";
 import { calcPaymentFee, findPaymentSetting, PaymentSetting } from "@/lib/paymentFee";
+import {
+  isWCourseType,
+  optionNamesForCourse,
+  removedOptionsForCourse,
+  resolveDurationForCourse,
+  sanitizeOptionsForCourse,
+} from "@/lib/reservationCourseOptions";
 import { type SplitRow, balanceSplit, initialSplit, splitError, splitFee } from "@/lib/therapistSplitPayment";
 import { SplitPaymentFields } from "@/components/therapist/SplitPaymentFields";
 import { Button } from "@/components/ui/button";
@@ -60,6 +67,8 @@ interface EditState {
   course_type: string;
   duration: number;
   selectedOptions: string[];
+  /** コースに合わないため選択から外したオプション（注意表示用） */
+  removed_options?: string[];
   discount_amount: number;
   payment_method: string;
   nomination_type: string;
@@ -144,17 +153,18 @@ export function TherapistSalesPanel({
 
   const courseTypes = useMemo(() => [...new Set(backRates.map((rate) => rate.course_type))], [backRates]);
   const drOptions = useMemo(() => optionRates.filter((rate) => rate.option_name.startsWith("DR")), [optionRates]);
-  const regularOptions = useMemo(() => optionRates.filter((rate) => !rate.option_name.startsWith("DR")), [optionRates]);
   const cardFeePct = useMemo(() => findPaymentSetting(paymentSettings, "card")?.fee_percentage ?? 0, [paymentSettings]);
   const paypayFeePct = useMemo(() => findPaymentSetting(paymentSettings, "paypay")?.fee_percentage ?? 0, [paymentSettings]);
 
-  const makeEditState = useCallback((reservation: Reservation, rates: BackRate[]): EditState => {
+  const makeEditState = useCallback((reservation: Reservation, rates: BackRate[], options: OptionRate[]): EditState => {
     const courseType = reservation.course_type || rates[0]?.course_type || "";
     const duration = reservation.duration || rates.find((rate) => rate.course_type === courseType)?.duration || 60;
+    const rawOptions = reservation.options || [];
     return {
       course_type: courseType,
       duration,
-      selectedOptions: reservation.options || [],
+      selectedOptions: sanitizeOptionsForCourse(rawOptions, options, courseType),
+      removed_options: removedOptionsForCourse(rawOptions, options, courseType),
       discount_amount: reservation.discount || 0,
       payment_method: normalizePaymentMethod(reservation.payment_method, reservation.payment_details),
       nomination_type: reservation.nomination_type || "none",
@@ -181,11 +191,12 @@ export function TherapistSalesPanel({
       const rows = (reservationsResult.data || []) as unknown as Reservation[];
 
       setBackRates(rates);
-      setOptionRates(masters?.option_rates || []);
+      const options = masters?.option_rates || [];
+      setOptionRates(options);
       setPaymentSettings(masters?.payment_settings || []);
       setNominationRates(masters?.nomination_rates || []);
       setReservations(rows);
-      setEditStates(Object.fromEntries(rows.map((reservation) => [reservation.id, makeEditState(reservation, rates)])));
+      setEditStates(Object.fromEntries(rows.map((reservation) => [reservation.id, makeEditState(reservation, rates, options)])));
       setDirtyIds(new Set());
 
       const submittedRows = (submissionResult.data || []) as Submission[];
@@ -209,7 +220,7 @@ export function TherapistSalesPanel({
   const calcPrice = useCallback((state: EditState) => {
     const backRate = backRates.find((rate) => rate.course_type === state.course_type && rate.duration === state.duration);
     let subtotal = backRate?.customer_price || 0;
-    state.selectedOptions.forEach((optionName) => {
+    sanitizeOptionsForCourse(state.selectedOptions, optionRates, state.course_type).forEach((optionName) => {
       subtotal += optionRates.find((rate) => rate.option_name === optionName)?.customer_price || 0;
     });
 
@@ -418,6 +429,12 @@ export function TherapistSalesPanel({
           if (!state) return null;
           const isExpanded = !salesLocked && (mode === "edit" || expandedId === reservation.id);
           const calculation = calcPrice(state);
+          const isWCourse = isWCourseType(state.course_type);
+          const allowedOptionNames = optionNamesForCourse(optionRates, state.course_type);
+          const visibleDrOptions = isWCourse ? [] : drOptions;
+          const visibleRegularOptions = optionRates.filter(
+            (option) => !option.option_name.startsWith("DR") && allowedOptionNames.includes(option.option_name),
+          );
           const selectedDr = state.selectedOptions.find((option) => option.startsWith("DR")) || "none";
           const hasSplitPayment = Boolean(reservation.payment_details?.length);
 
@@ -452,8 +469,15 @@ export function TherapistSalesPanel({
                     <div>
                       <Label className="text-xs">コース</Label>
                       <Select value={state.course_type} onValueChange={(value) => {
-                        const firstDuration = backRates.find((rate) => rate.course_type === value)?.duration || 60;
-                        updateEdit(reservation.id, { course_type: value, duration: firstDuration });
+                        const nextDuration = resolveDurationForCourse(backRates, value, state.duration)
+                          ?? backRates.find((rate) => rate.course_type === value)?.duration
+                          ?? 60;
+                        updateEdit(reservation.id, {
+                          course_type: value,
+                          duration: nextDuration,
+                          selectedOptions: sanitizeOptionsForCourse(state.selectedOptions, optionRates, value),
+                          removed_options: removedOptionsForCourse(state.selectedOptions, optionRates, value),
+                        });
                       }}>
                         <SelectTrigger className="h-9 mt-1 text-xs"><SelectValue /></SelectTrigger>
                         <SelectContent>{courseTypes.map((type) => <SelectItem key={type} value={type}>{type}</SelectItem>)}</SelectContent>
@@ -472,7 +496,7 @@ export function TherapistSalesPanel({
                     </div>
                   </div>
 
-                  {drOptions.length > 0 && (
+                  {visibleDrOptions.length > 0 && (
                     <div>
                       <Label className="text-xs">DR（ディープリンパ）</Label>
                       <Select value={selectedDr} onValueChange={(value) => {
@@ -482,17 +506,22 @@ export function TherapistSalesPanel({
                         <SelectTrigger className="h-9 mt-1 text-xs"><SelectValue placeholder="なし" /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="none">なし</SelectItem>
-                          {drOptions.map((option) => <SelectItem key={option.id} value={option.option_name}>{option.option_name}（+¥{option.customer_price.toLocaleString()}）</SelectItem>)}
+                          {visibleDrOptions.map((option) => <SelectItem key={option.id} value={option.option_name}>{option.option_name}（+¥{option.customer_price.toLocaleString()}）</SelectItem>)}
                         </SelectContent>
                       </Select>
                     </div>
                   )}
 
-                  {regularOptions.length > 0 && (
+                  {visibleRegularOptions.length > 0 && (
                     <div>
-                      <Label className="text-xs">追加オプション</Label>
+                      <Label className="text-xs">{isWCourse ? "追加オプション（Wセラピストコース専用）" : "追加オプション"}</Label>
+                      {(state.removed_options ?? []).length > 0 && (
+                        <p className="mt-1.5 rounded-md border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900">
+                          「{(state.removed_options ?? []).join("」「")}」は{state.course_type}では選べないため、選択から外しました（保存すると外れます）。
+                        </p>
+                      )}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
-                        {regularOptions.map((option) => {
+                        {visibleRegularOptions.map((option) => {
                           const checked = state.selectedOptions.includes(option.option_name);
                           return (
                             <label key={option.id} className={`flex items-center gap-2 rounded-lg border p-2 cursor-pointer ${checked ? "border-primary bg-primary/5" : ""}`}>
