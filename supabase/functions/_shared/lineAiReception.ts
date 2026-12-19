@@ -343,6 +343,10 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・すでに会話で決まっている日時・セラピスト・コースは聞き直さない。足りない項目（携帯電話番号・お名前）だけを聞く",
     "・電話番号だけが送られてきたら、すでに分かっている枠で仮押さえを進め、残りの項目（お名前）を聞く",
     "・提案・仮押さえの案内には場所の目安を添える。参照データの出勤に書いてあるルームに合わせて、春日町（華月）なら「場所は春日町のメディアテーク裏あたりです。」、二日町（艶月）なら「場所は二日町のパラディソの向かいです。」。詳しい部屋番号は確定後にご案内する",
+    "【到着時間の連絡（遅れる・早く着く）には即答】",
+    "・「遅れます」「5分遅れそう」「渋滞で遅れる」など遅れる旨の連絡には、確認・折り返しにせず「承知しました。お気をつけてお越しください」とそのまま即答する（handoff は false、handoff_reason は null）",
+    `・「早く着きます」「5分早く着きそう」「少し早めに着いてもいい？」など早く着く旨の連絡には、確認・折り返しにせず「${ARRIVAL_EARLY_REPLY}」とそのまま即答する（handoff は false、handoff_reason は null）`,
+    "・到着時間の連絡だけのときは intent を other、offer を null にし、カードは出さない。場所などほかの質問が一緒にあるときだけ、その質問にも短く答える",
     "【オプション案内】",
     `・お客様にオプションを聞かれたら（「オプションある？」「おすすめは？」など）、次の形でそのまま案内する（■・見出し・改行をそのまま使う。単体の「極液」は聞かれたとき以外は並べない）:\n${optionMenuBlock(facts)}\n${optionTeppanLine(facts)}`,
     "・そのあと「ご希望のオプションはございますか？」とは聞かず、締めは「番号だけ貰えればすぐにお取りいたします！」と言い切る（お名前をまだ聞いていなくても、まず電話番号だけ聞く）",
@@ -831,6 +835,109 @@ export function stripTherapistHonorific(text: string, facts: Pick<ReceptionFacts
   let out = text;
   for (const name of names) out = out.split(`${name}さん`).join(name);
   return out;
+}
+
+// ===== 到着時間の連絡（遅れる・早く着く）は確認に回さず即答（2026-12-19 農さん指定） =====
+// 「予定より5分くらい早く着きそうなのですが、差し支えないですか？」にAIが「確認して折り返します」と返した件。
+// 予約済みのお客様からの到着時間の連絡は、スタッフに確認せず決まった文面で即答する（handoff にしない）。
+export type ArrivalNoticeKind = "early" | "late";
+export const ARRIVAL_EARLY_REPLY = "準備があるためお時間ちょうどの入室でお願いいたします。";
+export const ARRIVAL_LATE_REPLY = "承知しました。お気をつけてお越しください";
+export const arrivalNoticeReply = (kind: ArrivalNoticeKind) => kind === "early" ? ARRIVAL_EARLY_REPLY : ARRIVAL_LATE_REPLY;
+
+const ARRIVAL_EARLY_WORD = "(?:早|はや)(?:く|め|目|まる|まって|まり|かった|くて)";
+const ARRIVAL_VERB = "(?:着(?:く|き|い|け|こ|か|っ)|到着|つ(?:く|き|い|け|こ))";
+const EARLY_ARRIVAL_PATTERN = new RegExp(
+  `(?:${ARRIVAL_EARLY_WORD}[^。！？!?、,]{0,12}${ARRIVAL_VERB})|(?:${ARRIVAL_VERB}[^。！？!?、,]{0,8}(?:${ARRIVAL_EARLY_WORD}|早そう|早い|早め|早そう))`,
+);
+const LATE_ARRIVAL_PATTERN = /(?:遅れ|遅刻|遅くな|遅く(?:着|な|行|来|到着)|おそ(?:れ|く)|間に合わ(?:なそう|なさそう|ない|ないかも|なそう))/;
+/** 「遅れたくない」「早く着きたい」「何時に出れば」など、到着時間の連絡ではない言い方を判定から外す */
+const ARRIVAL_EXCLUDE_PATTERN = /(?:遅れ(?:たく|ません|ないように|ないで|ず)|(?:着|つ)(?:き|く)(?:たい|たく|たかっ|には|方法|ため)|(?:出れば|出発))/g;
+
+/** お客様のメッセージが「遅れる」「早く着く」の連絡なら、その種類を返す（両方あれば後ろに書かれた方を優先） */
+export function detectArrivalNotice(text: string | null | undefined): ArrivalNoticeKind | null {
+  const cleaned = (text ?? "").normalize("NFKC").replace(/\s+/g, "").replace(ARRIVAL_EXCLUDE_PATTERN, "");
+  if (!cleaned) return null;
+  const early = EARLY_ARRIVAL_PATTERN.exec(cleaned);
+  const late = LATE_ARRIVAL_PATTERN.exec(cleaned);
+  if (!early && !late) return null;
+  if (early && late) return late.index > early.index ? "late" : "early";
+  return early ? "early" : "late";
+}
+
+/** 到着時間の連絡に、ほかの用件（場所・料金・変更など）が一緒にあるか。「予約した伊東です」の「予約」は含めない */
+const ARRIVAL_OTHER_TOPIC = /(場所|どこ|住所|アクセス|どの辺|どのへん|行き方|最寄り|駐車|料金|いくら|値段|コース|オプション|パック|牡丹|桜|指名|支払|カード|クレジット|paypay|現金|手数料|決済|空き|空いて|出勤|変更|キャンセル|振替|日付|日にち|何時|何分|クーポン|キャンペーン|口コミ|求人|面接|採用|応募|領収|延長)/i;
+export function hasArrivalOtherQuestion(text: string | null | undefined) {
+  return ARRIVAL_OTHER_TOPIC.test((text ?? "").normalize("NFKC"));
+}
+
+/** 規則ベースの即答（AIを呼ばない）。到着時間の連絡だけのメッセージに使う */
+export function arrivalNoticeReceptionResult(kind: ArrivalNoticeKind): ReceptionResult {
+  return {
+    reply: arrivalNoticeReply(kind),
+    intent: "other",
+    handoff: false,
+    handoffReason: null,
+    reservation: null,
+    reservationReady: false,
+    offer: null,
+    paymentQuestion: false,
+    optionQuestion: false,
+    request: null,
+    requestReady: false,
+  };
+}
+
+const ARRIVAL_HANDOFF_PATTERN = /(折り返し(ご)?連絡|確認して.{0,16}(ご)?連絡|確認のうえ.{0,16}(ご)?連絡|(担当|スタッフ).{0,16}(確認|折り返)|確認いたします|確認します)/;
+const ARRIVAL_ANSWERED_PATTERN = /(お時間ちょうど|時間ちょうど|時間丁度|お時間丁度|ちょうどの入室|準備があるため|お気をつけて(お)?越し|気をつけて(お)?越し|遅刻|遅れ.{0,10}(承知|かしこまり|大丈夫|了解))/;
+
+export interface ArrivalNoticeOverlay {
+  kind: ArrivalNoticeKind;
+  reply: string;
+  handoff: boolean;
+  handoffReason: string | null;
+  intent: ReceptionIntent;
+  arrivalOnly: boolean;
+  suppressOffer: boolean;
+}
+
+/**
+ * 到着時間の連絡（遅れる・早く着く）に返す文をそろえる。
+ * ・連絡だけなら、AIが「確認して折り返します」「handoff: true」としていても、決まった文面で即答し handoff にしない
+ * ・場所などほかの質問が一緒なら、即答文に続けてその質問への返事を残す
+ */
+export function applyArrivalNotice(input: {
+  lastText: string | null | undefined;
+  reply: string;
+  handoff: boolean;
+  handoffReason: string | null;
+  intent: ReceptionIntent;
+}): ArrivalNoticeOverlay | null {
+  const kind = detectArrivalNotice(input.lastText);
+  if (!kind) return null;
+  const base = arrivalNoticeReply(kind);
+  if (!hasArrivalOtherQuestion(input.lastText)) {
+    return { kind, reply: base, handoff: false, handoffReason: null, intent: "other", arrivalOnly: true, suppressOffer: true };
+  }
+  const raw = (input.reply ?? "").trim();
+  const boiler = !raw || raw === DEFAULT_HANDOFF_REPLY || raw === NEEDS_CHECK_REPLY || raw === SAFE_RESERVATION_REPLY ||
+    raw === SAFE_REQUEST_REPLY || ARRIVAL_HANDOFF_PATTERN.test(raw);
+  let rest = "";
+  if (!boiler) {
+    const parts = raw.replace(/\r/g, "").split(/(?<=[。！!\n])/).map((p) => p.trim()).filter(Boolean);
+    rest = parts.filter((p) => !ARRIVAL_ANSWERED_PATTERN.test(p) && !ARRIVAL_HANDOFF_PATTERN.test(p) && !CUSHION_PATTERNS.some((re) => re.test(p))).join("").trim();
+  }
+  let handoff = input.handoff;
+  let handoffReason = input.handoffReason;
+  // 到着時間の連絡が理由の引き継ぎは解除する
+  if (handoff && (!handoffReason || /(到着|早着|早め|早く|遅れ|遅刻|来店|入室|着く)/.test(handoffReason))) {
+    handoff = false;
+    handoffReason = null;
+  }
+  let reply = base;
+  if (rest) reply += `\n${rest}`;
+  else if (handoff) reply += `\n${DEFAULT_HANDOFF_REPLY}`;
+  return { kind, reply, handoff, handoffReason, intent: rest ? input.intent : "other", arrivalOnly: false, suppressOffer: true };
 }
 
 // ===== おすすめ枠カード（Flex Message）とお支払い方法のボタン（Quick Reply） =====

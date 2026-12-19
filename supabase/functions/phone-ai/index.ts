@@ -152,7 +152,8 @@ async function runTurn(call: CallRow, settings: Settings, turnNo: number): Promi
     console.log(`phone-ai ${call.id} turn=${turnNo} ${ai.provider ?? "?"} ${Date.now() - started}ms in=${ai.inputTokens ?? "?"} cache=${ai.cacheReadTokens ?? 0} out=${ai.outputTokens ?? "?"}`);
     const result = parsePhoneResult(raw);
     if (!result) throw new Error("AIの返事を読み取れませんでした");
-    const decision = decidePhoneTurn(result, facts.today, call.caller_phone);
+    const lastCallerText = [...(call.turns ?? [])].reverse().find((t) => t.role === "caller")?.text ?? null;
+    const decision = decidePhoneTurn(result, facts.today, call.caller_phone, lastCallerText);
     let say = decision.say;
     let handoff = decision.handoff;
     let reason = decision.reason;
@@ -385,7 +386,7 @@ async function simulate(storeId: string, rawTurns: unknown, callerPhone: unknown
   const raw = await generateJson(sb, system, user, ai, { claudeTimeoutMs: 20_000, geminiTimeoutMs: 8_000, geminiModels: 1, cacheSystem: true, model: Deno.env.get("PHONE_AI_MODEL") || null });
   const result = parsePhoneResult(raw);
   if (!result) throw new Error("AIの返事を読み取れませんでした");
-  const decision = decidePhoneTurn(result, facts.today, phone);
+  const decision = decidePhoneTurn(result, facts.today, phone, turns[turns.length - 1]?.text ?? null);
   return {
     ms: Date.now() - started, ai, greeting, say: decision.say, end: decision.end, intent: decision.intent,
     handoff: decision.handoff, handoffReason: decision.reason,

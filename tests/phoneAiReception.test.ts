@@ -22,7 +22,7 @@ import {
   spokenTime,
   toSpeech,
 } from "../supabase/functions/_shared/phoneAiReception.ts";
-import type { ReceptionFacts } from "../supabase/functions/_shared/lineAiReception.ts";
+import { ARRIVAL_EARLY_REPLY, ARRIVAL_LATE_REPLY, type ReceptionFacts } from "../supabase/functions/_shared/lineAiReception.ts";
 
 const facts: ReceptionFacts = {
   storeName: "艶華",
@@ -210,4 +210,28 @@ test("画面：Twilio の番号の書き方（SUBLINEの転送先）・通話の
   assert.equal(durationLabel(40), "40秒");
   assert.equal(durationLabel(null), "");
   assert.equal(endReasonLabel("silent"), "無言だったので切りました");
+});
+
+test("電話の到着時間の連絡（遅れる・早く着く）も即答し、折り返しの引き継ぎにしない", () => {
+  const greeting = defaultGreeting("艶華");
+  const { system } = buildPhonePrompt(facts, [{ role: "caller", text: "5分早く着きそうです" }], { callerPhone: null, greeting });
+  assert.match(system, /【到着時間の連絡（遅れる・早く着く）には即答】/);
+  assert.match(system, /承知しました。お気をつけてお越しください/);
+  assert.match(system, /準備があるためお時間ちょうどの入室でお願いいたします。/);
+  const early = parsePhoneResult(json({ reply: "早めのご到着について担当より折り返しご連絡いたします。", intent: "faq", handoff: true, handoff_reason: "早めの到着の確認" }));
+  assert.ok(early);
+  const d = decidePhoneTurn(early, "2026-12-10", null, "りりかももか姉妹を予約した伊東です。予定より5分くらい早く着きそうなのですが、差し支えないですか？");
+  assert.equal(d.say, ARRIVAL_EARLY_REPLY);
+  assert.equal(d.handoff, false);
+  assert.equal(d.reason, null);
+  assert.equal(d.intent, "other");
+  const late = parsePhoneResult(json({ reply: "", intent: "other", handoff: true }));
+  assert.ok(late);
+  const l = decidePhoneTurn(late, "2026-12-10", null, "渋滞で5分ほど遅れそうです");
+  assert.equal(l.say, ARRIVAL_LATE_REPLY);
+  assert.equal(l.handoff, false);
+  // 到着時間の連絡ではない通常の質問は今までどおり
+  const normal = parsePhoneResult(json({ reply: "本日は16時30分からご案内できます。", intent: "reservation" }));
+  assert.ok(normal);
+  assert.equal(decidePhoneTurn(normal, "2026-12-10", null, "今日空いてますか").say, "本日は16時30分からご案内できます。");
 });
