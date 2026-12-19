@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/useAuth";
+import { useAdminStore } from "@/hooks/useAdminStore";
 import { supabase } from "@/integrations/supabase/client";
 import {
   CHANGE_TABLE_LABEL,
@@ -134,6 +135,10 @@ const SECTION_TITLE: Record<RateSection, string> = {
 
 export default function SystemRateMaster({ embedded = false, section = "all" }: { embedded?: boolean; section?: RateSection } = {}) {
   const { user, loading: authLoading } = useAuth();
+  // 料金マスタは店舗ごと。設定ダッシュボードはログイン中の店舗（艶華など）の行だけを読み書きする
+  // （過去データ店の古い行と混ざると、追加した行が過去データ店に入ったり、同名で追加できなくなったりするため）
+  const { storeId: adminStoreId, loading: adminStoreLoading } = useAdminStore();
+  const storeId = adminStoreId;
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const editing = searchParams.get("edit") === "1";
@@ -163,20 +168,22 @@ export default function SystemRateMaster({ embedded = false, section = "all" }: 
   }, [authLoading, user, navigate]);
 
   const load = useCallback(async () => {
+    if (!storeId) return;
     setLoading(true);
     const [courses, options, nominations, discountRes, paymentRes, changeRes] = await Promise.all([
       supabase.from("back_rates").select("id, course_type, duration, customer_price, therapist_back, is_visible, description")
-        .order("display_order").order("duration"),
+        .eq("store_id", storeId).order("display_order").order("duration"),
       supabase.from("option_rates").select("id, option_name, customer_price, therapist_back, extension_minutes, is_visible")
-        .order("display_order").order("option_name"),
+        .eq("store_id", storeId).order("display_order").order("option_name"),
       supabase.from("nomination_rates").select("id, nomination_type, customer_price, therapist_back")
-        .order("customer_price").order("nomination_type"),
+        .eq("store_id", storeId).order("customer_price").order("nomination_type"),
       supabase.from("discounts").select("id, name, discount_type, discount_value, is_active, display_order")
-        .order("display_order").order("name"),
+        .eq("store_id", storeId).order("display_order").order("name"),
       supabase.from("payment_settings").select("id, payment_method, fee_percentage, payment_link, customer_guide, is_active")
-        .order("payment_method"),
+        .eq("store_id", storeId).order("payment_method"),
       (supabase.from as unknown as (table: string) => ReturnType<typeof supabase.from>)("rate_master_changes")
         .select("id, changed_at, changed_by_email, table_name, action, item_label, changes")
+        .eq("store_id", storeId)
         .order("changed_at", { ascending: false }).limit(100),
     ]);
     const [deductionRes, allowanceRes, referralRes] = await Promise.all([
@@ -205,11 +212,11 @@ export default function SystemRateMaster({ embedded = false, section = "all" }: 
     setPayments(loadedPayments);
     setChanges(((changeRes.data ?? []) as unknown as RateChangeRecord[]));
     setLoading(false);
-  }, []);
+  }, [storeId]);
 
   useEffect(() => {
-    if (user) void load();
-  }, [user, load]);
+    if (user && !adminStoreLoading) void load();
+  }, [user, adminStoreLoading, load]);
 
   const ratePlans = useMemo(() => planRateSave(savedRates, rates), [savedRates, rates]);
   const discountPlan = useMemo(() => planDiscountSave(savedDiscounts, discounts), [savedDiscounts, discounts]);
@@ -312,7 +319,10 @@ export default function SystemRateMaster({ embedded = false, section = "all" }: 
           if (error) throw new Error(`${RATE_KIND_LABEL[plan.kind]}を直せませんでした：${error.message}`);
         }
         if (plan.inserts.length > 0) {
-          const { error } = await supabase.from(table).insert(plan.inserts as never);
+          // 店舗はログイン中の店舗で明示する（set_store_id は所属2店舗だと過去データ店のまま残るため）
+          const { error } = await supabase.from(table).insert(
+            plan.inserts.map((payload) => ({ ...payload, store_id: storeId })) as never,
+          );
           if (error) throw new Error(`${RATE_KIND_LABEL[plan.kind]}を足せませんでした：${error.message}`);
         }
       }
@@ -325,7 +335,9 @@ export default function SystemRateMaster({ embedded = false, section = "all" }: 
         if (error) throw new Error(`割引を直せませんでした：${error.message}`);
       }
       if (discountPlan.inserts.length > 0) {
-        const { error } = await supabase.from("discounts").insert(discountPlan.inserts as never);
+        const { error } = await supabase.from("discounts").insert(
+          discountPlan.inserts.map((payload) => ({ ...payload, store_id: storeId })) as never,
+        );
         if (error) throw new Error(`割引を足せませんでした：${error.message}`);
       }
       for (const { id, payload } of paymentPlan.updates) {
