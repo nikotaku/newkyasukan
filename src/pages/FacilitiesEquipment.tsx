@@ -416,20 +416,18 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
   }, [items]);
 
   // フォームの描画（クイック＆詳細折りたたみ）
+  // どのスクロール位置の編集ボタンからでも画面内に開くよう、タブ内の先頭ではなくモーダル（Dialog）で表示する
   const renderForm = (itemType: string) => {
     const presets = QUICK_PRESETS[itemType] || [];
     return (
-      <Card className="mb-4 border-2 border-primary/20 bg-card shadow-sm">
-        <CardContent className="pt-4 space-y-4">
-          <div className="flex items-center justify-between border-b pb-2">
-            <h3 className="font-bold text-sm flex items-center gap-1.5">
-              <Sparkles size={16} className="text-primary" />
-              {editingId ? "備品を編集" : "備品・消耗品を追加"}
-            </h3>
-            <Button size="sm" variant="ghost" className="h-7 w-7 p-0" onClick={closeForm}>
-              <X size={16} />
-            </Button>
-          </div>
+      <>
+        <DialogHeader className="border-b pb-3 pr-8 text-left">
+          <DialogTitle className="font-bold text-base flex items-center gap-1.5">
+            <Sparkles size={16} className="text-primary" />
+            {editingId ? "備品を編集" : "備品・消耗品を追加"}
+          </DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4">
 
           {/* クイックプリセット候補（新規登録時のみ） */}
           {!editingId && presets.length > 0 && (
@@ -694,8 +692,8 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
               キャンセル
             </Button>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </>
     );
   };
 
@@ -891,8 +889,6 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                     ? !equipmentRoomId(i)
                     : equipmentRoomId(i) === roomFilter || sharedRooms(i).includes(roomFilter)))
             );
-            const formOpen = formType === key;
-
             return (
               <TabsContent key={key} value={key} className="space-y-3">
                 {/* 追加ボタン */}
@@ -905,15 +901,12 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                     size="sm"
                     className="h-8 text-xs font-semibold"
                     disabled={loading || loadError || saving}
-                    onClick={() => (formOpen && !editingId ? closeForm() : openAdd(key))}
+                    onClick={() => openAdd(key)}
                   >
                     <Plus size={14} className="mr-1" />
                     {label}を追加
                   </Button>
                 </div>
-
-                {/* フォーム展開 */}
-                {formOpen && renderForm(key)}
 
                 {/* アイテム一覧 */}
                 {loading ? (
@@ -1115,6 +1108,13 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
             );
           })}
         </Tabs>
+
+        {/* 備品・消耗品の追加／編集ダイアログ（画面中央に開くので、どのスクロール位置からでも目の前に表示される） */}
+        <Dialog open={formType !== null} onOpenChange={(open) => !open && closeForm()}>
+          <DialogContent className="max-h-[85vh] w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] overflow-y-auto p-4 sm:max-w-lg sm:p-6">
+            {formType !== null && renderForm(formType)}
+          </DialogContent>
+        </Dialog>
 
         {/* 数値直接入力ダイアログ */}
         <Dialog open={!!directEditItem} onOpenChange={(open) => !open && setDirectEditItem(null)}>
