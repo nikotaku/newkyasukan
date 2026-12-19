@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -58,4 +59,12 @@ test("WEB予約通知の予備分を残せるときだけ予約通知用アカ�
 test("有料プランや残数を確認できないときは送る", () => {
   assert.equal(canSendSmsReplyNotice({ limit: null, used: 9_999, members: 3 }), true);
   assert.equal(canSendSmsReplyNotice(null), true);
+});
+
+test("SMS返信の受信はsms_logsに保存するだけでLINEへは通知しない", () => {
+  const source = readFileSync(new URL("../supabase/functions/sms-webhook/index.ts", import.meta.url), "utf8");
+  assert.ok(source.includes('direction: "inbound"'));
+  assert.ok(!source.includes("notifySmsReplyToLine"));
+  assert.ok(!source.includes("pushLineText"));
+  assert.ok(!source.includes("buildSmsReplyLineMessage"));
 });

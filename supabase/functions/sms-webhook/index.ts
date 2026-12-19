@@ -1,19 +1,9 @@
 // Twilio SMS Webhook
 //  - 送信ステータス通知（StatusCallback）: MessageSid + MessageStatus → sms_logs を更新
-//  - 受信（お客様からの返信）: From + Body → sms_logs に direction=inbound で記録（未読）し、LINEにも知らせる
+//  - 受信（お客様からの返信）: From + Body → sms_logs に direction=inbound で記録（未読）
 //
-// LINE通知は予約通知専用アカウント（web_booking のグループ）を優先し、送れなければメインアカウント
-// （operations のグループ）に切り替える。専用アカウントはWEB予約通知の予備分を残して送る。
-// こちらから送ったことのある番号からの返信だけを通知する（店舗を特定でき、無関係な送信で通数を使わない）。
-
-import { loadLineBookingChannel } from "../_shared/lineBookingChannel.ts";
-import { pushLineText, readLineQuota } from "../_shared/linePush.ts";
-import {
-  buildSmsReplyLineMessage,
-  canSendSmsReplyNotice,
-  smsThreadUrl,
-  type SmsReplyReservation,
-} from "./smsLineNotification.ts";
+// 2026-12-19: お客様からのSMS返信をLINE（公式LINE）へ通知する処理はユーザー要望で停止した。
+// 受信内容の sms_logs への保存（管理画面のスレッド・未読表示）はこれまでどおり。
 
 const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SB_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -26,77 +16,8 @@ async function sb(path: string, init: RequestInit = {}) {
   return t ? JSON.parse(t) : null;
 }
 
-const rpcClient = {
-  rpc: async (fn: string) => {
-    try {
-      return { data: await sb(`rpc/${fn}`, { method: "POST", body: "{}" }), error: null };
-    } catch (error) {
-      return { data: null, error };
-    }
-  },
-};
-
 const emptyTwiml = () =>
   new Response('<?xml version="1.0" encoding="UTF-8"?><Response></Response>', { headers: { "Content-Type": "text/xml" } });
-
-async function notifySmsReplyToLine(input: {
-  logId: string;
-  storeId: string;
-  fromNumber: string;
-  body: string;
-  customerId: string | null;
-  reservationId: string | null;
-}) {
-  const [destinations, stores, customers, reservations] = await Promise.all([
-    sb(`line_notification_destinations?store_id=eq.${input.storeId}&destination_key=in.(web_booking,operations)&select=destination_key,line_group_id`),
-    sb(`stores?id=eq.${input.storeId}&select=name,custom_domain`),
-    input.customerId ? sb(`customers?id=eq.${input.customerId}&select=name`) : Promise.resolve([]),
-    input.reservationId
-      ? sb(`reservations?id=eq.${input.reservationId}&select=customer_name,reservation_date,start_time,cast_id`)
-      : Promise.resolve([]),
-  ]);
-  const groups = new Map<string, string>(
-    (destinations || []).map((row: { destination_key: string; line_group_id: string }) => [row.destination_key, row.line_group_id]),
-  );
-  const store = stores?.[0] || null;
-  const reservationRow = reservations?.[0] || null;
-  let reservation: SmsReplyReservation | null = null;
-  if (reservationRow) {
-    const [cast] = reservationRow.cast_id ? await sb(`casts?id=eq.${reservationRow.cast_id}&select=name`) : [null];
-    reservation = { date: reservationRow.reservation_date, time: reservationRow.start_time, castName: cast?.name || null };
-  }
-  const message = buildSmsReplyLineMessage({
-    storeName: store?.name || null,
-    customerName: customers?.[0]?.name || reservationRow?.customer_name || null,
-    phone: input.fromNumber,
-    body: input.body,
-    reservation,
-    threadUrl: smsThreadUrl(store?.custom_domain, input.fromNumber),
-  });
-
-  const bookingGroup = groups.get("web_booking") || Deno.env.get("LINE_BOOKING_GROUP_ID") || null;
-  if (bookingGroup) {
-    const { token } = await loadLineBookingChannel(rpcClient);
-    if (token) {
-      const quota = await readLineQuota(token, bookingGroup);
-      if (canSendSmsReplyNotice(quota)) {
-        const result = await pushLineText(token, bookingGroup, message, input.logId);
-        if (result.ok) return;
-        console.warn("SMS reply LINE notification failed", { account: "booking", status: result.status });
-      } else {
-        console.warn("SMS reply LINE notification skipped to keep web booking quota", quota);
-      }
-    }
-  }
-
-  const mainToken = Deno.env.get("LINE_CHANNEL_ACCESS_TOKEN");
-  const mainGroup = groups.get("operations") || Deno.env.get("LINE_GROUP_ID") || null;
-  if (mainToken && mainGroup) {
-    const result = await pushLineText(mainToken, mainGroup, message, input.logId);
-    if (result.ok) return;
-    console.warn("SMS reply LINE notification failed", { account: "main", status: result.status });
-  }
-}
 
 Deno.serve(async (req) => {
   try {
@@ -119,7 +40,7 @@ Deno.serve(async (req) => {
         customerId = c?.id || null;
       }
 
-      const [inserted] = await sb("sms_logs", {
+      await sb("sms_logs", {
         method: "POST",
         body: JSON.stringify({
           direction: "inbound", status: "received", twilio_sid: sid,
@@ -129,20 +50,7 @@ Deno.serve(async (req) => {
         }),
       });
 
-      if (inserted?.id && last?.store_id) {
-        const task = notifySmsReplyToLine({
-          logId: inserted.id,
-          storeId: last.store_id,
-          fromNumber: from,
-          body,
-          customerId,
-          reservationId: last.reservation_id || null,
-        }).catch((error) => console.error("SMS reply LINE notification error:", error));
-        // Twilioへの応答を待たせないよう、使える環境では応答後にLINEへ送る
-        const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void } }).EdgeRuntime;
-        if (runtime?.waitUntil) runtime.waitUntil(task);
-        else await task;
-      }
+      // SMS返信のLINE通知は停止中（sms_logsへの保存だけ行う）
       return emptyTwiml(); // 自動返信はしない
     }
 
