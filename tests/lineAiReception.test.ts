@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   buildLineFaqQuickReplies,
   buildOfferFlexMessage,
+  buildOptionAnswerReply,
+  buildOptionQuickReply,
   buildPaymentQuickReply,
   buildReceptionPrompt,
   DEFAULT_HANDOFF_REPLY,
@@ -10,6 +12,7 @@ import {
   guardReply,
   guessRoomFromConversation,
   isPaymentQuestion,
+  isOptionQuestion,
   isStoreLocationQuestion,
   locationHintForRoom,
   locationReplyForRoom,
@@ -24,7 +27,9 @@ import {
   provisionalReply,
   recentConversation,
   resolveOfferSource,
+  stripCushionPhrases,
   stripStaleApology,
+  stripTherapistHonorific,
   SAFE_RESERVATION_REPLY,
   STORE_LOCATION_REPLY,
   storeLocationReceptionResult,
@@ -159,7 +164,7 @@ test("個人LINEからの通知登録（全角数字も）", () => {
   assert.equal(parseOwnerRegistration("予約したいです"), null);
 });
 
-test("ナレッジ：【要記入】の記事は使わず、指示に入る。セラピストに「さん」", async () => {
+test("ナレッジ：【要記入】の記事は使わず、指示に入る。セラピストに「さん」を付けない", async () => {
   const { usableKnowledge } = await import("../supabase/functions/_shared/lineAiReception.ts");
   const knowledge = usableKnowledge([
     { title: "【支払い】現金以外で払えますか？", content: "現金・クレジットカード・PayPayが使えます" },
@@ -170,7 +175,7 @@ test("ナレッジ：【要記入】の記事は使わず、指示に入る。�
   const { system, user } = buildReceptionPrompt({ ...facts, knowledge }, [
     { direction: "in", text: "カード使えますか", created_at: "2026-12-07T06:00:00Z" },
   ]);
-  assert.match(system, /「さん」を付ける/);
+  assert.match(system, /「さん」を付けない/);
   assert.match(user, /よくある質問とお店の答え方（ナレッジ）/);
   assert.match(user, /PayPayが使えます/);
   assert.doesNotMatch(user, /キャンセル料の決まり/);
@@ -284,7 +289,7 @@ test("場所の目安はルームで切り替わる（華月＝メディアテ�
   // 会話に名前が出ていたセラピストのルームを拾う（カードの要約文だけでも拾える）
   const room = guessRoomFromConversation(offerFacts, [
     { direction: "in", text: "80分 本日なるべく早い時間でお願いできますか？", created_at: "2026-12-19T07:55:00Z" },
-    { direction: "ai", text: "【おすすめ枠カード】本日 12/19(土) 17:20〜／白石もえさん／艶華 80分", created_at: "2026-12-19T07:56:00Z" },
+    { direction: "ai", text: "【おすすめ枠カード】本日 12/19(土) 17:20〜／白石もえ／艶華 80分", created_at: "2026-12-19T07:56:00Z" },
   ]);
   assert.equal(room, "華月");
   assert.equal(guessRoomFromConversation(offerFacts, [{ direction: "in", text: "場所どこ？", created_at: "2026-12-19T07:55:00Z" }]), null);
@@ -301,7 +306,9 @@ test("指示に「迷わせず決める」「急ぎ」「即答」が入って�
   const { system } = buildReceptionPrompt(offerFacts, []);
   assert.match(system, /【お客様を迷わせず、こちらで決めて進める】/);
   assert.match(system, /どなたがいいですか？/);
-  assert.match(system, /本日一番早い 白石もえさん 17:10〜（80分）がおすすめです！/);
+  assert.match(system, /同じ60分で、次は白石もえ\(19:00〜\)がおすすめです。/);
+  assert.match(system, /お電話番号だけ貰えれば、最短でお取りします！/);
+  assert.doesNotMatch(system, /白石もえさん/);
   assert.match(system, /【急いでいるとき（今から向かうなど）】/);
   assert.match(system, /移動時間を考えて 17:20〜 で一旦お取りしますね/);
   assert.match(system, /【お支払い（クレジットカード・PayPay）の質問には即答】/);
@@ -347,7 +354,8 @@ test("おすすめ枠カード（Flex）は枠と場所を出し、「この枠�
   if (!offer.ok) return;
   const card = buildOfferFlexMessage(offer.value, offerFacts);
   assert.equal(card.altText.includes("本日 12/19(土) 17:20〜"), true);
-  assert.equal(card.altText.includes("白石もえさん"), true);
+  assert.equal(card.altText.includes("白石もえ"), true);
+  assert.equal(card.altText.includes("白石もえさん"), false);
   assert.equal(card.altText.includes("艶華 80分"), true);
   assert.equal(card.altText.includes("春日町のせんだいメディアテーク裏あたり"), true);
   assert.ok(card.altText.length <= 400);
@@ -355,13 +363,14 @@ test("おすすめ枠カード（Flex）は枠と場所を出し、「この枠�
   assert.match(json, /"type":"bubble"/);
   assert.match(json, /おすすめ枠/);
   assert.match(json, /本日 12\/19\(土\) 17:20〜/);
-  assert.match(json, /白石もえさん/);
+  assert.match(json, /白石もえ/);
+  assert.doesNotMatch(json, /白石もえさん/);
   assert.match(json, /艶華 80分/);
   assert.match(json, /春日町のせんだいメディアテーク裏あたり/);
   assert.match(json, /"type":"message","label":"この枠で進める","text":"この枠で進める"/);
   assert.match(json, /"type":"message","label":"別の時間帯を見る","text":"別の時間帯を見る"/);
   // 次のAIが「この枠で進める」を受け取ったときに読める履歴の要約
-  assert.match(offerCardNote(card), /^【おすすめ枠カード】本日 12\/19\(土\) 17:20〜／白石もえさん／艶華 80分／場所：春日町のせんだいメディアテーク裏あたり/);
+  assert.match(offerCardNote(card), /^【おすすめ枠カード】本日 12\/19\(土\) 17:20〜／白石もえ／艶華 80分／場所：春日町のせんだいメディアテーク裏あたり/);
   assert.match(offerCardNote(card), /この枠で進める/);
 });
 
@@ -460,7 +469,7 @@ test("「先ほどのご案内に誤りがありました。申し訳ござい�
   assert.doesNotMatch(cleaned, /誤りがありました/);
   assert.doesNotMatch(cleaned, /申し訳ございません/);
   assert.match(cleaned, /^お問い合わせありがとうございます。本日は白石もえさんが17:20〜ご案内できます。$/);
-  assert.equal(guardReply(raw, false), cleaned);
+  assert.equal(guardReply(raw, false), "本日は白石もえさんが17:20〜ご案内できます。");
   // 通常の謝罪（過去の案内への訂正でないもの）は残す
   const normal = "ご不便をおかけして申し訳ございません。担当のスタッフより折り返しご連絡いたします。";
   assert.equal(guardReply(normal, false), normal);
@@ -503,7 +512,8 @@ test("参照データは本日の空きを開始が早い順に並べ、最短�
     availability: [offerFacts.availability[1], offerFacts.availability[0]], // 早川みな（18:30）が先に並んでいる
   };
   const text = formatReceptionFacts(unsorted);
-  assert.match(text, /本日の最短枠（現在 17:05 以降で最も早く開始できる枠）: 17:10〜 白石もえさん/);
+  assert.match(text, /本日の最短枠（現在 17:05 以降で最も早く開始できる枠）: 17:10〜 白石もえ（/);
+  assert.doesNotMatch(text, /白石もえさん/);
   assert.match(text, /本日の空き（開始が早い順）: 白石もえ 17:10〜 \/ 早川みな 18:30〜/);
   assert.ok(text.indexOf("・本日 白石もえ") < text.indexOf("・本日 早川みな"));
   const { system } = buildReceptionPrompt(unsorted, []);
@@ -514,3 +524,63 @@ test("参照データは本日の空きを開始が早い順に並べ、最短�
   assert.match(system, /course_minutes を null にし/);
   assert.match(system, /60分で進める/);
 });
+
+// ===== 2026-12-19：オプション案内の文面・トーン（農さん指定）とセラピスト「さん」なし =====
+
+const optionFacts: ReceptionFacts = {
+  ...offerFacts,
+  options: [
+    { name: "オプションパック -桜-", price: 8000 },
+    { name: "オプションパック -牡丹-", price: 10000 },
+    { name: "極液", price: 2000 },
+  ],
+};
+
+test("オプション案内は■桜・■牡丹→鉄板→番号だけ貰えればの文面になる", () => {
+  const reply = buildOptionAnswerReply(optionFacts);
+  assert.equal(reply, [
+    "■オプションパック -桜-：8,000円",
+    "（マイクロビキニ＋ディープリンパ30分相当）",
+    "",
+    "■オプションパック -牡丹-：10,000円",
+    "（桜の内容＋極液）",
+    "",
+    "鉄板は艶華80分＋牡丹(29,000円)です！",
+    "",
+    "番号だけ貰えればすぐにお取りいたします！",
+  ].join("\n"));
+  assert.doesNotMatch(reply, /極液：2,000円|ご希望のオプションはございますか/);
+  assert.equal(isOptionQuestion("オプションはありますか？"), true);
+  assert.equal(isOptionQuestion("おすすめのオプション教えて"), true);
+  assert.equal(isOptionQuestion("牡丹って何が入ってる？"), true);
+  assert.equal(isOptionQuestion("牡丹（10,000円）でお願いします"), false);
+  assert.equal(isOptionQuestion("オプションなしでお願いします"), false);
+  assert.equal(isOptionQuestion("80分 本日なるべく早い時間でお願いできますか？"), false);
+  const qr = buildOptionQuickReply(optionFacts);
+  assert.deepEqual(qr.items.map((i) => i.action.label), ["牡丹（10,000円）", "桜（8,000円）", "オプションなし"]);
+  assert.ok(qr.items.every((i) => i.action.type === "message" && Array.from(i.action.label).length <= 20));
+});
+
+test("プロンプトにオプションの定型文面と簡潔な例文が入り、セラピスト名にさんを付けない", () => {
+  const { system } = buildReceptionPrompt(optionFacts, []);
+  assert.match(system, /■オプションパック -桜-：8,000円/);
+  assert.match(system, /（マイクロビキニ＋ディープリンパ30分相当）/);
+  assert.match(system, /■オプションパック -牡丹-：10,000円/);
+  assert.match(system, /（桜の内容＋極液）/);
+  assert.match(system, /鉄板は艶華80分＋牡丹\(29,000円\)です！/);
+  assert.match(system, /番号だけ貰えればすぐにお取りいたします！/);
+  assert.match(system, /同じ60分で、次は白石もえ\(19:00〜\)がおすすめです。/);
+  assert.match(system, /「承知しました！」「お問い合わせありがとうございます。」「こちらで仮押さえ進めますね。」/);
+  assert.doesNotMatch(system, /白石もえさん/);
+  assert.doesNotMatch(system, /本日一番早い 白石もえさん/);
+  assert.match(system, /"option_question":false/);
+});
+
+test("クッション言葉・別の時間帯の一言を落とし、セラピスト名のさんを外す", () => {
+  const raw = "承知しました！\nお問い合わせありがとうございます。\n同じ60分で、次は白石もえさん(19:00〜)がおすすめです。\n場所は春日町のメディアテーク裏あたりです。\nお電話番号だけ貰えれば、最短でお取りします！\n（別の時間帯がよければ教えてください）";
+  const text = stripTherapistHonorific(guardReply(raw, false), offerFacts);
+  assert.equal(text, "同じ60分で、次は白石もえ(19:00〜)がおすすめです。\n場所は春日町のメディアテーク裏あたりです。\nお電話番号だけ貰えれば、最短でお取りします！");
+  assert.doesNotMatch(text, /承知しました|お問い合わせありがとうございます|別の時間帯がよければ|仮押さえ進めますね/);
+  assert.equal(stripCushionPhrases("こちらで仮押さえ進めますね。場所は二日町のパラディソの向かいです。"), "場所は二日町のパラディソの向かいです。");
+});
+

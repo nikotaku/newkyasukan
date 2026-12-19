@@ -48,6 +48,8 @@ export interface ReceptionResult {
   offer: ReceptionReservation | null;
   /** お支払い方法・決済手数料の質問への返事なら true（お支払い方法のボタンを付ける） */
   paymentQuestion: boolean;
+  /** オプションの質問への返事なら true（オプションのボタンを付ける） */
+  optionQuestion: boolean;
   request: ReceptionRequest | null;
   requestReady: boolean;
 }
@@ -169,6 +171,7 @@ export function storeLocationReceptionResult(room?: string | null): ReceptionRes
     reservationReady: false,
     offer: null,
     paymentQuestion: false,
+    optionQuestion: false,
     request: null,
     requestReady: false,
   };
@@ -265,7 +268,7 @@ export function formatReceptionFacts(facts: ReceptionFacts) {
         .sort(([x], [y]) => Number(x) - Number(y))
         .map(([m, ranges]) => (ranges[0]?.from ? `${m}分 ${ranges[0].from}〜` : null))
         .filter(Boolean).join(" / ");
-      lines.push(`本日の最短枠（現在 ${facts.now} 以降で最も早く開始できる枠）: ${top.at}〜 ${top.a.name}さん${detail ? `（${detail}）` : ""}。本日の空き確認では、この枠を最優先でおすすめする`);
+      lines.push(`本日の最短枠（現在 ${facts.now} 以降で最も早く開始できる枠）: ${top.at}〜 ${top.a.name}${detail ? `（${detail}）` : ""}。本日の空き確認では、この枠を最優先でおすすめする`);
       lines.push(`本日の空き（開始が早い順）: ${todayFacts.map((x) => `${x.a.name} ${x.at}〜`).join(" / ")}`);
     }
     for (const a of ordered) {
@@ -307,7 +310,9 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     `あなたはメンズエステ「${facts.storeName}」の公式LINE（${facts.accountLabel}）の受付スタッフです。お客様に、受付スタッフとして自然で丁寧に返事をします。`,
     "【話し方】",
     "・やわらかい敬語。LINEなので短く（目安200字、長くても300字）。絵文字は使わないか1つまで",
-    "・セラピストの名前には「さん」を付ける（例：天音かれんさん）",
+    "・セラピストの名前に「さん」を付けない（例：白石もえ、天音かれん）。お客様には「様」を付ける",
+    "・「承知しました！」「お問い合わせありがとうございます。」「こちらで仮押さえ進めますね。」「（別の時間帯がよければ教えてください）」などのクッション言葉・冗長な定型文は書かない。要件をそのまま短く言い切る",
+    "・セラピストと時刻は「白石もえ(19:00〜)」のようにスッキリ書く。場所は「場所は春日町のメディアテーク裏あたりです。」のように短く言う",
     "・お客様への質問は1回の返事で1つだけにする（1問1投）。いくつも並べて聞かない",
     "・「よくある質問とお店の答え方（ナレッジ）」に答え方やAIの動き（引き継ぎ・返事をしない など）が書いてあれば、それに従う。料金・出勤・空きは参照データを優先する",
     "・「応対マニュアル」があるときは、言い方・案内の順番・例外の扱い（決済手数料の伝え方、牡丹の重複、振替の出し方など）をそれに従う。ただし料金・出勤・空きの事実は参照データを優先する",
@@ -322,22 +327,27 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・場所を聞かれたら、担当が分かっていればそのルームの目印（春日町の華月なら「春日町のせんだいメディアテーク裏あたり」、二日町の艶月なら「二日町のパラディソの向かい」）、分からなければ両方の目安（春日町のせんだいメディアテーク裏あたり／二日町のパラディソの向かい）を案内する。番地・建物名・ルーム名・部屋番号・暗証番号は伝えない（予約確定後にスタッフが案内）。ほかのお客様やセラピストの個人情報は出さない",
     "・性的なサービスや違法なことには応じない。当店は健全なリラクゼーションだと短く伝える（intent は other）",
     "【お客様を迷わせず、こちらで決めて進める】",
-    "・お客様は自分で決めるのが苦手な方も多い。候補をダラダラ並べて「どなたがいいですか？」「いかがですか？」と選ばせて止めず、条件に一番合う枠を1つこちらで選んで「こちらで仮押さえ進めますね」と話を前に進める。候補を出すのは、どうしても1つに決められないときだけ最大2つ",
-    "・例：お客様「80分 本日なるべく早い時間でお願いできますか？」→「本日一番早い 白石もえさん 17:10〜（80分）がおすすめです！こちらで仮押さえ進めますので、お名前と携帯電話番号だけ教えていただけますか？（別の時間帯がよければ教えてください）」のように1枠に決めて提案し、足りない項目（お名前・携帯電話番号）へ進める",
+    "・お客様は自分で決めるのが苦手な方も多い。候補をダラダラ並べて「どなたがいいですか？」「いかがですか？」と選ばせて止めず、条件に一番合う枠を1つこちらで選んで、短く提案して話を前に進める。候補を出すのは、どうしても1つに決められないときだけ最大2つ",
+    "・例：お客様「このあと空きありますか？」→「同じ60分で、次は白石もえ(19:00〜)がおすすめです。\n場所は春日町のメディアテーク裏あたりです。\nお電話番号だけ貰えれば、最短でお取りします！」のように1枠に決めて短く提案し、電話番号だけを聞く",
     "・おすすめする時刻は、参照データのその分数の「開始できる時刻の範囲」に入っているものだけ。今の時刻より前の枠は提案しない。一番早い希望なら範囲内の一番早い時刻を選ぶ",
-    "・「このあと空きありますか？」「今日空いてますか？」「一番早い時間で」など空き確認のときは、本日の全セラピストの空きを比べて、現在時刻から開始できる最も早い枠を必ず1つ選んでおすすめする。参照データの「本日の最短枠」を最優先する。出勤開始が早い人・名前順・リストの先頭ではなく、実際に開始できる時刻が一番早い人を選ぶ（例：17:30時点で白石もえさんが17:40〜なら、早川みなさん18:30〜ではなく白石もえさん17:40〜を出す。現在時刻以降で空いていれば17:30〜も提案してよい）",
+    "・「このあと空きありますか？」「今日空いてますか？」「一番早い時間で」など空き確認のときは、本日の全セラピストの空きを比べて、現在時刻から開始できる最も早い枠を必ず1つ選んでおすすめする。参照データの「本日の最短枠」を最優先する。出勤開始が早い人・名前順・リストの先頭ではなく、実際に開始できる時刻が一番早い人を選ぶ（例：17:30時点で白石もえが17:40〜なら、早川みな18:30〜ではなく白石もえ17:40〜を出す。現在時刻以降で空いていれば17:30〜も提案してよい）",
     "・おすすめ枠は、コースの分数が決まっていなくても（「このあと空きありますか？」のようにコース未定のとき）必ず offer を入れる。そのときは course_minutes を null にし、date・time・cast（フリーなら free: true）を入れる。サーバーがコース選択ボタン付きのカードを出す",
-    "・別の希望があれば変えられる一言（「別の時間帯がよければ教えてください」）は添えてよいが、確認の質問だけを返して足を止めない",
+    "・別の時間帯を聞く質問（「別の時間帯を見る」など）を除き、確認の質問だけを返して足を止めない。別の時間帯の案内はカードのボタン（別の時間帯を見る）があるので、文末に「別の時間帯がよければ教えてください」と書かない",
     "【過去の別日のやりとり】",
     "・会話履歴は今日（同じ営業日）の直近のやりとりだけ。別の日の古い案内（前日・先週など）は参照しない・触れない",
     "・「先ほどのご案内に誤りがありました」「前回の案内は間違いでした」など、過去の案内を訂正・謝罪する文は絶対に書かない。今のメッセージには参照データの今の情報だけを使って答える",
     "・以前の案内が古い内容だったとしても、謝罪や訂正には触れず、今の空き状況だけを自然に伝える", 
     "【急いでいるとき（今から向かうなど）】",
     "・「今から車で向かいます」「向かっています」「すぐ行きます」「移動中です」など、お客様が向かってきている・急いでいるときは、確認の質問を返して足を止めない",
-    "・現在時刻から10分未満しかない時刻は提案せず、現在時刻＋10分以降で開始できる一番早い時刻（10分刻み）を、移動時間を考えた到着見込みとして1つ決めて「承知しました！移動時間を考えて 17:20〜 で一旦お取りしますね（早めに着けそうなら教えてください）」と先に仮押さえの案内へ進む",
-    "・すでに会話で決まっている日時・セラピスト・コースは聞き直さない。足りない項目（お名前・携帯電話番号）だけを聞く",
-    "・電話番号だけが送られてきたら、お礼を短く伝えて、すでに分かっている枠で仮押さえを進め、残りの項目（お名前）を聞く",
-    "・提案・仮押さえの案内には場所の目安を添える。参照データの出勤に書いてあるルームに合わせて、春日町（華月）なら「春日町のせんだいメディアテーク裏あたり」、二日町（艶月）なら「二日町のパラディソの向かい」。詳しい部屋番号は確定後にご案内する",
+    "・現在時刻から10分未満しかない時刻は提案せず、現在時刻＋10分以降で開始できる一番早い時刻（10分刻み）を、移動時間を考えた到着見込みとして1つ決めて「移動時間を考えて 17:20〜 で一旦お取りしますね。お電話番号だけ貰えれば、最短でお取りします！」と先に仮押さえの案内へ進む",
+    "・すでに会話で決まっている日時・セラピスト・コースは聞き直さない。足りない項目（携帯電話番号・お名前）だけを聞く",
+    "・電話番号だけが送られてきたら、すでに分かっている枠で仮押さえを進め、残りの項目（お名前）を聞く",
+    "・提案・仮押さえの案内には場所の目安を添える。参照データの出勤に書いてあるルームに合わせて、春日町（華月）なら「場所は春日町のメディアテーク裏あたりです。」、二日町（艶月）なら「場所は二日町のパラディソの向かいです。」。詳しい部屋番号は確定後にご案内する",
+    "【オプション案内】",
+    `・お客様にオプションを聞かれたら（「オプションある？」「おすすめは？」など）、次の形でそのまま案内する（■・見出し・改行をそのまま使う。単体の「極液」は聞かれたとき以外は並べない）:\n${optionMenuBlock(facts)}\n${optionTeppanLine(facts)}`,
+    "・そのあと「ご希望のオプションはございますか？」とは聞かず、締めは「番号だけ貰えればすぐにお取りいたします！」と言い切る（お名前をまだ聞いていなくても、まず電話番号だけ聞く）",
+    "・オプションの質問に答えたら option_question を true にする",
+    "・Wコースの文脈（Wセラピストコース・W限定オプション）のときは、Wの料金に合わせて案内し、通常コースの「鉄板は艶華80分＋牡丹(29,000円)です！」をそのまま書かない",
     "【お支払い（クレジットカード・PayPay）の質問には即答】",
     "・クレジットカード・PayPay・支払い方法・決済手数料の質問は、「スタッフが確認して折り返します」で止めず、その場で即答する（handoff にしない）",
     "・現金・クレジットカード・PayPayが使える。クレジットカードとPayPayは決済手数料10%がかかり、事前に決済リンクを送る形（現金は手数料なし）。例：80分 19,000円 → 手数料1,900円 → 20,900円",
@@ -347,11 +357,11 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・仮予約が済んだあとにクレジットカード・PayPayを選ばれたら、決済リンクの送付が必要なので handoff を true にし、handoff_reason に「支払い方法：クレジットカード（決済リンク送付）」のように書く。お客様には「決済リンクはスタッフよりお送りします」と伝える",
     "【予約】",
     "・予約に要る項目：日付・開始時刻・セラピスト（指名なしならフリー）・コース（分）・お名前・携帯電話番号（11桁）",
-    "・足りない項目は一度に全部聞かず、1回に1つずつ聞く（ただし最後の「お名前と携帯電話番号」はまとめて聞いてよい）。順番は 日時 → セラピスト → コース → お名前 → 携帯電話番号。会話ですでに分かっている項目は聞かない",
+    "・足りない項目は一度に全部聞かず、1回に1つずつ聞く（ただし電話番号とお名前は「お電話番号だけ教えていただけますか」と電話番号を先に短く聞く）。順番は 日時 → セラピスト → コース → 携帯電話番号 → お名前。会話ですでに分かっている項目は聞かない",
     "・全部そろい、お客様が予約を希望していたら reservation_ready を true にする。返事の文はこちらで差し替えるので短い一言でよい",
     "・予約を確定したとは絶対に言わない（スタッフが確認して確定する）。仮押さえの案内は「一旦お取りしますね」「仮で押さえますね」でよい",
     "・日付は営業日（朝6時切り替え）で YYYY-MM-DD、時刻は HH:MM。深夜は 24:00〜29:59 で書く（例：日付の夜中1時 → 25:00）",
-    "・おすすめの枠を提案するときは、必ず JSONの offer にその枠（date・time・cast・free・course_minutes・course）を入れる（空き確認・予約案内の返信で offer を省略しない）。サーバーがおすすめ枠カード（Flex Message）とボタン（コース確定なら「この枠で進める」「別の時間帯を見る」、コース未定なら「60分で進める」「80分で進める」「100分で進める」と Quick Reply「別の時間帯を見る」）を付けて送る。reply にはお客様への一言（仮押さえの案内や、お名前・携帯電話番号の質問）を書く。コース未定のときは reply で「60分・80分・100分のどれになさいますか」と聞かずに、カードのボタンで選んでもらう形にしてよい（「下のボタンから選べます」）",
+    "・おすすめの枠を提案するときは、必ず JSONの offer にその枠（date・time・cast・free・course_minutes・course）を入れる（空き確認・予約案内の返信で offer を省略しない）。サーバーがおすすめ枠カード（Flex Message）とボタン（コース確定なら「この枠で進める」「別の時間帯を見る」、コース未定なら「60分で進める」「80分で進める」「100分で進める」と Quick Reply「別の時間帯を見る」）を付けて送る。reply にはお客様への一言（仮押えの案内や、お電話番号だけの質問）を書く。コース未定のときは reply で「60分・80分・100分のどれになさいますか」と聞かずに、カードのボタンで選んでもらう形にしてよい（「下のボタンから選べます」）",
     "・お客様から「この枠で進める」と送られてきたら、直前の【おすすめ枠カード】の枠（日付・時刻・セラピスト・コース）で予約を進める。足りない項目だけを聞き、そろっていれば reservation_ready を true にする",
     "・お客様から「白石もえ 17:30〜 60分でお願いします」のように、コース選択ボタンのメッセージが送られてきたら、カードの日付・セラピスト・時刻とそのコース（分）で枠を決めて予約を進める。足りない項目だけを聞き、そろっていれば reservation_ready を true にする", 
     "・「別の時間帯を見る」と送られてきたら、同じセラピスト・コース（指定がなければ直前と同じ条件）で、その日または近い日の別の開始可能な時刻を1枠だけ選んで offer に入れる",
@@ -374,7 +384,7 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "【出力】次のJSONだけを出す（前後に文字を付けない）:",
     '{"reply":"お客様への返事","intent":"faq|reservation|change|cancel|recruit|complaint|other|none","handoff":false,"handoff_reason":null,' +
       '"reservation":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null,"name":null,"phone":null,"note":null},"reservation_ready":false,' +
-      '"offer":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null},"payment_question":false,' +
+      '"offer":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null},"payment_question":false,"option_question":false,' +
       '"request":{"kind":"cancel|change|recruit","phone":null,"reservation_date":null,"new_date":null,"new_time":null,"name":null,"age":null,"experience":null,"work_style":null,"preferred_date":null,"note":null},"request_ready":false}',
     "予約の話でなければ reservation は null、おすすめ枠を提案しないときは offer は null、変更・キャンセル・求人の応募でなければ request は null でよい。日付は YYYY-MM-DD（営業日）、時刻は HH:MM。", 
     facts.instructions ? `\n【お店からの追加の指示】\n${facts.instructions}` : "",
@@ -473,6 +483,7 @@ export function parseReceptionResult(raw: string): ReceptionResult | null {
     reservationReady: data.reservation_ready === true,
     offer,
     paymentQuestion: data.payment_question === true,
+    optionQuestion: data.option_question === true,
     request,
     requestReady: data.request_ready === true && request !== null,
   };
@@ -722,10 +733,10 @@ export function isBusinessTimeOpen(ranges: AvailabilityRange[], time: string): b
 
 export function unavailableSlotReply(input: { date: string; time: string | null; castName: string; courseMinutes: number; ranges: AvailabilityRange[] }) {
   if (!input.ranges.length) {
-    return `恐れ入ります。${dayLabel(input.date)}の${input.castName}さんは${input.courseMinutes}分の空きがない状況です。別の日やコースはいかがでしょうか？`;
+    return `恐れ入ります。${dayLabel(input.date)}の${input.castName}は${input.courseMinutes}分の空きがない状況です。別の日やコースはいかがでしょうか？`;
   }
   const list = formatAvailabilityRanges(input.ranges);
-  return `恐れ入ります。${dayLabel(input.date)}の${input.castName}さんは${input.courseMinutes}分ですと、${input.time ? `${input.time}〜の` : ""}ご希望のお時間ではご案内が難しい状況です。${input.courseMinutes}分で開始できる時間は ${list}（10分刻み）です。いかがでしょうか？`;
+  return `恐れ入ります。${dayLabel(input.date)}の${input.castName}は${input.courseMinutes}分ですと、${input.time ? `${input.time}〜の` : ""}ご希望のお時間ではご案内が難しい状況です。${input.courseMinutes}分で開始できる時間は ${list}（10分刻み）です。いかがでしょうか？`;
 }
 
 export function guardReservationAvailability(facts: ReceptionFacts, reservation: ReceptionReservation | null | undefined, reply: string): string {
@@ -772,11 +783,54 @@ export function stripStaleApology(reply: string) {
 }
 
 export function guardReply(reply: string, handoff: boolean) {
-  const text = stripStaleApology(reply);
+  const text = stripCushionPhrases(stripStaleApology(reply));
   if (!text) return handoff ? DEFAULT_HANDOFF_REPLY : "";
   if (CONFIRMED_PATTERN.test(text)) return SAFE_RESERVATION_REPLY;
   if (CHANGED_PATTERN.test(text)) return SAFE_REQUEST_REPLY;
   return text.length > 900 ? `${text.slice(0, 899)}…` : text;
+}
+
+/** クッション言葉・冗長な定型文（2026-12-19 農さん指示：省く） */
+const CUSHION_PATTERNS: RegExp[] = [
+  /^(承知しました|承知いたしました|かしこまりました|了解しました|了解です)[！!。]*$/,
+  /^(お問い合わせ|お問合せ|ご連絡)(いただき)?ありがとう(ございます|ございました)[！!。]*$/,
+  /^ありがとうございます[！!。]*$/,
+  /^こちらで(仮押さえ?|お取り|おさえ|確保)(を)?(進めますね|進めます|進めさせていただきます|いたします|します)[！!。]*$/,
+  /^（?(別の時間帯がよければ|別の時間帯があれば)教えてください）?[！!。]*$/,
+];
+const INLINE_CUSHIONS: RegExp[] = [
+  /[（(]別の時間帯がよければ教えてください[）)]/g,
+  /承知しました[！!]\s*/g,
+  /お問い合わせありがとうございます[。！!]?\s*/g,
+  /こちらで仮押さえ進めますね[。！!]?\s*/g,
+];
+
+/** 文頭のクッション言葉や「（別の時間帯がよければ教えてください）」を落とす */
+export function stripCushionPhrases(input: string) {
+  let s = (input ?? "").replace(/\r/g, "").trim();
+  if (!s) return "";
+  for (const re of INLINE_CUSHIONS) s = s.replace(re, "");
+  const parts = s.split(/(?<=[。！!])/);
+  const kept: string[] = [];
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    if (CUSHION_PATTERNS.some((re) => re.test(trimmed))) continue;
+    kept.push(part);
+  }
+  return kept.join("").replace(/^[、。\s]+/, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** 返事に残ったセラピスト名の「さん」を外す（例：白石もえさん → 白石もえ） */
+export function stripTherapistHonorific(text: string, facts: Pick<ReceptionFacts, "availability" | "shifts">) {
+  if (!text) return text;
+  const names = [...new Set([
+    ...facts.availability.map((a) => a.name),
+    ...((facts.shifts ?? []).map((s) => s.name)),
+  ].filter((n): n is string => Boolean(n)))].sort((a, b) => b.length - a.length);
+  let out = text;
+  for (const name of names) out = out.split(`${name}さん`).join(name);
+  return out;
 }
 
 // ===== おすすめ枠カード（Flex Message）とお支払い方法のボタン（Quick Reply） =====
@@ -940,7 +994,7 @@ const flexRow = (label: string, value: string) => ({
 /** おすすめ枠の Flex Message（LINE Messaging APIの bubble）。ボタンはメッセージ送信アクション */
 export function buildOfferFlexMessage(v: OfferCheckInput, facts: Pick<ReceptionFacts, "today">): OfferCardMessage {
   const when = offerDateLabel(v, facts.today);
-  const cast = v.isFree ? "フリー（指名なし・おまかせ）" : `${v.castName}さん`;
+  const cast = v.isFree ? "フリー（指名なし・おまかせ）" : (v.castName ?? "");
   const course = offerCourseLabel(v);
   const place = offerPlaceLabel(v);
   const summary = `${when}／${cast}／${course}／場所：${v.landmark ?? (v.isFree ? "担当による" : "確定後にご案内")}`;
@@ -1215,6 +1269,80 @@ export function buildPaymentQuickReply(facts: Pick<ReceptionFacts, "paymentFees"
       item(`PayPay（${feeLabel(paypay)}）`),
     ],
   };
+}
+
+// ===== オプション案内（2026-12-19 農さん指定の文面・トーン） =====
+// ・桜と牡丹を■の見出しで改行して見せる（単体の極液は聞かれたときだけ）
+// ・「ご希望のオプションはございますか？」ではなく「鉄板は艶華80分＋牡丹(29,000円)です！」
+// ・締めは「番号だけ貰えればすぐにお取りいたします！」（まず電話番号だけ聞く）
+export const OPTION_SELECTION_PATTERN = /(でお願いします|お願いします|にします|で進める|で進めます|でいいです|で大丈夫|なしで|で希望)/;
+const OPTION_WORD_PATTERN = /(オプション|パック|牡丹|桜|極液|ディープリンパ|マイクロビキニ|リンパ)/;
+const OPTION_ASK_PATTERN = /(ありますか|あります|あるの|ある|ない|教えて|どんな|何があり|なにがあり|いくら|料金|見たい|知りたい|おすすめ|人気|どれ|違い|内容|含まれ|って何|とは|どういう|つけたい|付けたい|追加|できますか|できる|選べ|選び|\?|？)/;
+
+/** オプションの質問か（「オプションある？」「おすすめのオプションは？」「牡丹って何？」など） */
+export function isOptionQuestion(text: string | null | undefined) {
+  const raw = half(text ?? "").replace(/\s+/g, "");
+  if (!raw || !OPTION_WORD_PATTERN.test(raw)) return false;
+  if (OPTION_SELECTION_PATTERN.test(raw)) return false; // 「牡丹（10,000円）でお願いします」などの選択
+  if (OPTION_ASK_PATTERN.test(raw)) return true;
+  return /^(オプション|オプションパック)(は|って|も|について|の内容)?$/.test(raw);
+}
+
+const optionPrice = (facts: Pick<ReceptionFacts, "options">, key: string, fallback: number) => {
+  const hit = (facts.options ?? []).find((o) => o.name.includes(key));
+  return hit && Number(hit.price) > 0 ? Number(hit.price) : fallback;
+};
+const yenLabel = (n: number) => `${n.toLocaleString("ja-JP")}円`;
+
+/** オプションの案内ブロック（■桜・■牡丹の見出し） */
+export function optionMenuBlock(facts: Pick<ReceptionFacts, "options">) {
+  const sakura = optionPrice(facts, "桜", 8000);
+  const botan = optionPrice(facts, "牡丹", 10000);
+  return [
+    `■オプションパック -桜-：${yenLabel(sakura)}`,
+    "（マイクロビキニ＋ディープリンパ30分相当）",
+    "",
+    `■オプションパック -牡丹-：${yenLabel(botan)}`,
+    "（桜の内容＋極液）",
+  ].join("\n");
+}
+
+/** 鉄板の組み合わせ（艶華80分＋牡丹）。料金は参照データから計算（通常 19,000＋10,000＝29,000円） */
+export function optionTeppanLine(facts: Pick<ReceptionFacts, "options" | "courses">) {
+  const bot = optionPrice(facts, "牡丹", 10000);
+  const normal80 = (facts.courses ?? []).find((c) => Number(c.minutes) === 80 && !/W|ダブル|双艶|艶結/i.test(c.type ?? "")) ??
+    (facts.courses ?? []).find((c) => Number(c.minutes) === 80);
+  const total = normal80 && Number(normal80.price) > 0 ? Number(normal80.price) + bot : 29000;
+  return `鉄板は艶華80分＋牡丹(${total.toLocaleString("ja-JP")}円)です！`;
+}
+
+export const OPTION_CLOSING_LINE = "番号だけ貰えればすぐにお取りいたします！";
+
+/** オプションの質問への定型返答（農さん指定の文面） */
+export function buildOptionAnswerReply(facts: Pick<ReceptionFacts, "options" | "courses">) {
+  return [optionMenuBlock(facts), "", optionTeppanLine(facts), "", OPTION_CLOSING_LINE].join("\n");
+}
+
+/** オプションの3択ボタン（Quick Reply）。タップするとメッセージとして送られる */
+export function buildOptionQuickReply(facts: Pick<ReceptionFacts, "options">): ReceptionQuickReply {
+  const botan = yenLabel(optionPrice(facts, "牡丹", 10000));
+  const sakura = yenLabel(optionPrice(facts, "桜", 8000));
+  const item = (label: string, text: string) => ({ type: "action" as const, action: { type: "message" as const, label, text } });
+  return {
+    items: [
+      item(`牡丹（${botan}）`, `牡丹（${botan}）でお願いします`),
+      item(`桜（${sakura}）`, `桜（${sakura}）でお願いします`),
+      item("オプションなし", "オプションなしでお願いします"),
+    ],
+  };
+}
+
+/** Wコース（Wセラピストコース・W限定オプション）の文脈か。通常コースの鉄板（艶華80分＋牡丹 29,000円）を当てはめない */
+export function isWCourseContext(conversation: ConversationLine[], result?: ReceptionResult | null) {
+  const sticky = `${result?.reservation?.course ?? ""} ${result?.offer?.course ?? ""} ${result?.reservation?.note ?? ""}`;
+  if (/Wセラピスト|Wコース|ダブル|W限定|双艶|艶結/i.test(sticky)) return true;
+  const recent = recentConversation(conversation).slice(-6).map((m) => m.text ?? "").join("\n");
+  return /(Wセラピスト|Wコース|Wで|W希望|ダブル|W限定|双艶|艶結|2人で|二人で)/i.test(recent);
 }
 
 /** お支払い方法・決済手数料の質問か（クレジットでお支払いはどしたらいいですか？ など） */
