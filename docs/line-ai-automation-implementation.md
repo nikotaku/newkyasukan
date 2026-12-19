@@ -112,3 +112,16 @@ supabase functions deploy phone-ai --project-ref <project-ref>
 
 - トークンを入れない間は、この機能は何もしない（従来のプロンプトのまま）。
 - マニュアルを直してpushすれば、次のキャッシュ切れ（最大10分）でAIの案内が変わる。関数の再配備は不要。
+
+## 「迷わせず、こちらで決めて進める」応対とカード・ボタン（2026-12-19）
+
+お客さんに毎回質問を返して選ばせるのではなく、こちらでおすすめを1つに決めて話を前に進める振る舞いへ改修した（PR: feat/line-ai-decide-flex）。中村様の実例（「80分 本日なるべく早い時間で」→「今から車で向かいます」→「クレジットでお支払いはどしたらいいですか？」）での失敗（確認の質問で足を止めた・クレジットの質問を「スタッフが確認して折り返します」で止めた）をうけて。
+
+- **おすすめを1つに決める**（`_shared/lineAiReception.ts` の `buildReceptionPrompt`）: 候補を並べて「どなたがいいですか？」と聞かず、条件に一番合う1枠を選んで提案し、足りない項目（お名前・携帯電話番号）へ進む。「今から向かいます」など急ぎの文脈では、現在時刻＋10分以降で開始できる一番早い時刻を到着見込みとして「移動時間を考えて 17:20〜 で一旦お取りしますね」と先に仮押さえの案内へ進む（予約の確定・`reservations` insert は従来どおりしない。仮予約は `create_line_reservation_request`）。
+- **場所の目安**: 出勤（`shifts.room`）のルームに合わせて、華月＝「春日町のせんだいメディアテーク裏あたり」、艶月＝「二日町のパラディソの向かい」。番地・建物名・ルーム名・部屋番号・暗証番号は予約確定後に案内（`ROOM_LANDMARKS` / `locationHintForRoom` / `locationReplyForRoom`）。出勤ファクトに `room` を渡し、場所だけの質問は `guessRoomFromConversation` で担当のルームを拾って固定案内（`storeLocationReceptionResult(room)`）。
+- **決済の即答**: `payment_settings`（設定ダッシュボードの決済設定が正本）の手数料率を `ReceptionFacts.paymentFees` に読み、プロンプトの「【お支払い（クレジットカード・PayPay）の質問には即答】」で、クレジットカード・PayPayは決済手数料10%・事前に決済リンク、現金は手数料なし（80分 19,000円 → 20,900円）と即答する（handoff にしない）。AIが「スタッフが確認して折り返します」等に流れた場合の保険として、`isPaymentQuestion` のときは `paymentAnswerReply` に差し替える（`line-customer-reply`）。
+- **おすすめ枠カード（Flex Message）**: AIの出力JSONに `offer`（date / time / cast / free / course_minutes / course）と `payment_question` を追加。`normalizeOffer` が参照データ（出勤・空きの範囲・コース）と照らして確かめた枠だけを、`buildOfferFlexMessage` でカードにして送る（テキスト＋Flexの2通、`pushLineMessages`）。カードには「この枠で進める」「別の時間帯を見る」のメッセージ送信ボタンを付け、押すとお客様のメッセージとしてWebhook→AI自動返信に流れる。カードの要約（`offerCardNote`）は会話履歴（`line_customer_messages.text`）に残し、次のAIが枠を引き継げるようにした。
+- **お支払い方法のボタン（Quick Reply）**: `buildPaymentQuickReply` が「現金（手数料なし）」「クレジットカード（手数料10%）」「PayPay（手数料10%）」のタップボタンを付ける（支払いの質問、`payment_question`、仮予約の受付後に表示）。タップすると「クレジットカード（手数料10%）でお願いします」等のメッセージとして送られる。
+- **Webhookのpostback対応**: `line-customer-webhook` は `postback` イベントも `postbackToText` で会話に入れてAI自動返信・履歴につなぐ（現状のボタンはメッセージ送信アクションで、postbackでも動く）。
+- **配備**: `_shared` を共有する `line-customer-reply` と `phone-ai` の両方を再配備する。Obsidianマニュアルの取り込み上限は 8,000字に拡大（`storeManual.ts`）。
+- **おすすめ枠の確認方法**: `line-customer-reply` の `dry_run`（`x-line-customer-secret`）が `offer` / `paymentQuestion` / `paymentAsked` と参照データ件数（`paymentFees` 含む）を返す。

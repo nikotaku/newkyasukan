@@ -2,11 +2,21 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildLineFaqQuickReplies,
+  buildOfferFlexMessage,
+  buildPaymentQuickReply,
   buildReceptionPrompt,
   DEFAULT_HANDOFF_REPLY,
+  formatReceptionFacts,
   guardReply,
+  guessRoomFromConversation,
+  isPaymentQuestion,
   isStoreLocationQuestion,
+  locationHintForRoom,
+  locationReplyForRoom,
+  normalizeOffer,
   normalizeReservation,
+  offerCardNote,
+  paymentAnswerReply,
   ownerHandoffText,
   ownerReservationText,
   parseOwnerRegistration,
@@ -61,9 +71,17 @@ test("「場所どの辺でしょう？」は空き状況テンプレートで�
   const result = storeLocationReceptionResult();
   assert.equal(result.reply, STORE_LOCATION_REPLY);
   assert.match(result.reply, /二日町のパラディソの向かい/);
+  assert.match(result.reply, /春日町のせんだいメディアテーク裏あたり/);
   assert.equal(result.intent, "faq");
   assert.equal(result.reservationReady, false);
-  assert.match(buildReceptionPrompt(facts, []).system, /場所を聞かれたら「二日町のパラディソの向かい/);
+  assert.equal(result.offer, null);
+  const system = buildReceptionPrompt(facts, []).system;
+  assert.match(system, /春日町のせんだいメディアテーク裏あたり/);
+  assert.match(system, /二日町のパラディソの向かい/);
+  // 担当のルームが分かっていればその目印だけを案内する
+  assert.match(storeLocationReceptionResult("華月").reply, /^春日町のせんだいメディアテーク裏あたり/);
+  assert.match(storeLocationReceptionResult("艶月").reply, /^二日町のパラディソの向かい/);
+  assert.equal(storeLocationReceptionResult("朧月").reply, STORE_LOCATION_REPLY);
 });
 
 test("FAQは登録済みナレッジからLINEのタップ式質問候補になり、未登録時は基本項目を出す", () => {
@@ -225,4 +243,151 @@ test("AIが混んでいる・時間切れの失敗だけ呼び直しの対象に
   assert.equal(hasTransientAiFailure(["gemini-flash-latest: 403"]), false);
   assert.equal(hasTransientAiFailure(["gemini-flash-latest: 400"]), false);
   assert.equal(hasTransientAiFailure([]), false);
+});
+
+// ===== 2026-12-19：迷わせずこちらで決めて進める（おすすめ枠カード・支払いボタン・即答） =====
+
+const offerFacts: ReceptionFacts = {
+  ...facts,
+  courses: [
+    { type: "艶華", minutes: 60, price: 15000 },
+    { type: "艶華", minutes: 80, price: 19000 },
+  ],
+  today: "2026-12-19",
+  now: "17:05",
+  availability: [
+    {
+      date: "2026-12-19", name: "白石もえ", start: "13:30", end: "24:00", earliest: "17:10", room: "華月",
+      courses: { "60": [{ from: "17:10", to: "23:20" }], "80": [{ from: "17:10", to: "23:00" }] },
+    },
+    {
+      date: "2026-12-19", name: "早川みな", start: "18:30", end: "24:00", earliest: "18:30", room: "艶月",
+      courses: { "80": [{ from: "18:30", to: "23:00" }] },
+    },
+  ],
+  paymentFees: [{ method: "クレジットカード", feePct: 10 }, { method: "PayPay", feePct: 10 }],
+};
+
+test("場所の目安はルームで切り替わる（華月＝メディアテーク裏、艶月＝パラディソの向かい）", () => {
+  assert.equal(locationHintForRoom("華月"), "春日町のせんだいメディアテーク裏あたり");
+  assert.equal(locationHintForRoom("艶月"), "二日町のパラディソの向かい");
+  assert.equal(locationHintForRoom("春日町11-12 ラジュール仙台"), "春日町のせんだいメディアテーク裏あたり");
+  assert.equal(locationHintForRoom("二日町11-15 In-Towner"), "二日町のパラディソの向かい");
+  assert.equal(locationHintForRoom("朧月"), null);
+  assert.match(locationReplyForRoom("華月"), /春日町のせんだいメディアテーク裏あたり/);
+  assert.doesNotMatch(locationReplyForRoom("華月"), /パラディソ/);
+  assert.match(locationReplyForRoom("艶月"), /二日町のパラディソの向かい/);
+  assert.equal(locationReplyForRoom(null), STORE_LOCATION_REPLY);
+  // 会話に名前が出ていたセラピストのルームを拾う（カードの要約文だけでも拾える）
+  const room = guessRoomFromConversation(offerFacts, [
+    { direction: "in", text: "80分 本日なるべく早い時間でお願いできますか？", created_at: "2026-12-19T07:55:00Z" },
+    { direction: "ai", text: "【おすすめ枠カード】本日 12/19(土) 17:20〜／白石もえさん／艶華 80分", created_at: "2026-12-19T07:56:00Z" },
+  ]);
+  assert.equal(room, "華月");
+  assert.equal(guessRoomFromConversation(offerFacts, [{ direction: "in", text: "場所どこ？", created_at: "2026-12-19T07:55:00Z" }]), null);
+});
+
+test("参照データにルームと場所の目安・決済手数料が入る", () => {
+  const text = formatReceptionFacts(offerFacts);
+  assert.match(text, /本日 白石もえ（華月：春日町のせんだいメディアテーク裏あたり） 出勤13:30〜24:00/);
+  assert.match(text, /早川みな（艶月：二日町のパラディソの向かい）/);
+  assert.match(text, /決済手数料（現金は手数料なし）: クレジットカード 10% \/ PayPay 10%/);
+});
+
+test("指示に「迷わせず決める」「急ぎ」「即答」が入っている", () => {
+  const { system } = buildReceptionPrompt(offerFacts, []);
+  assert.match(system, /【お客様を迷わせず、こちらで決めて進める】/);
+  assert.match(system, /どなたがいいですか？/);
+  assert.match(system, /本日一番早い 白石もえさん 17:10〜（80分）がおすすめです！/);
+  assert.match(system, /【急いでいるとき（今から向かうなど）】/);
+  assert.match(system, /移動時間を考えて 17:20〜 で一旦お取りしますね/);
+  assert.match(system, /【お支払い（クレジットカード・PayPay）の質問には即答】/);
+  assert.match(system, /「スタッフが確認して折り返します」で止めず、その場で即答する/);
+  assert.match(system, /決済手数料10%/);
+  assert.match(system, /この枠で進める/);
+  assert.match(system, /別の時間帯を見る/);
+  assert.match(system, /"offer":/);
+  assert.match(system, /"payment_question":/);
+});
+
+test("AIのおすすめ枠（offer）を読み、参照データの空きと照らして確かめる", () => {
+  const parsed = parseReceptionResult('{"reply":"本日一番早い 白石もえさん 17:20〜（80分）がおすすめです！","intent":"reservation","handoff":false,' +
+    '"offer":{"date":"2026-12-19","time":"17:20","cast":"白石もえ","free":false,"course_minutes":80,"course":"艶華"},"payment_question":false}');
+  assert.ok(parsed);
+  assert.equal(parsed.offer?.cast, "白石もえ");
+  assert.equal(parsed.offer?.courseMinutes, 80);
+  assert.equal(parsed.paymentQuestion, false);
+  const ok = normalizeOffer(parsed.offer, offerFacts);
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.value.castName, "白石もえ");
+    assert.equal(ok.value.courseMinutes, 80);
+    assert.equal(ok.value.room, "華月");
+    assert.equal(ok.value.landmark, "春日町のせんだいメディアテーク裏あたり");
+  }
+  // 取れない時刻（80分は17:10〜23:00）はカードにしない
+  assert.equal(normalizeOffer({ ...parsed.offer!, time: "16:00" }, offerFacts).ok, false);
+  // 出勤のないセラピスト・範囲外の日付・コースにない分数・空のセラピストも不可
+  assert.equal(normalizeOffer({ ...parsed.offer!, cast: "存在しない子" }, offerFacts).ok, false);
+  assert.equal(normalizeOffer({ ...parsed.offer!, date: "2027-01-10" }, offerFacts).ok, false);
+  assert.equal(normalizeOffer({ ...parsed.offer!, courseMinutes: 100 }, offerFacts).ok, false);
+  assert.equal(normalizeOffer({ ...parsed.offer!, cast: null, free: false }, offerFacts).ok, false);
+  // フリーは同日・同分数に空きのある誰かがいれば可
+  assert.equal(normalizeOffer({ ...parsed.offer!, cast: null, free: true }, offerFacts).ok, true);
+  // payment_question も読む
+  assert.equal(parseReceptionResult('{"reply":"カード使えます","payment_question":true}')?.paymentQuestion, true);
+});
+
+test("おすすめ枠カード（Flex）は枠と場所を出し、「この枠で進める」「別の時間帯を見る」ボタンを付ける", () => {
+  const offer = normalizeOffer({ date: "2026-12-19", time: "17:20", cast: "白石もえ", free: false, courseMinutes: 80, course: "艶華", name: null, phone: null, note: null }, offerFacts);
+  assert.equal(offer.ok, true);
+  if (!offer.ok) return;
+  const card = buildOfferFlexMessage(offer.value, offerFacts);
+  assert.equal(card.altText.includes("本日 12/19(土) 17:20〜"), true);
+  assert.equal(card.altText.includes("白石もえさん"), true);
+  assert.equal(card.altText.includes("艶華 80分"), true);
+  assert.equal(card.altText.includes("春日町のせんだいメディアテーク裏あたり"), true);
+  assert.ok(card.altText.length <= 400);
+  const json = JSON.stringify(card.contents);
+  assert.match(json, /"type":"bubble"/);
+  assert.match(json, /おすすめ枠/);
+  assert.match(json, /本日 12\/19\(土\) 17:20〜/);
+  assert.match(json, /白石もえさん/);
+  assert.match(json, /艶華 80分/);
+  assert.match(json, /春日町のせんだいメディアテーク裏あたり/);
+  assert.match(json, /"type":"message","label":"この枠で進める","text":"この枠で進める"/);
+  assert.match(json, /"type":"message","label":"別の時間帯を見る","text":"別の時間帯を見る"/);
+  // 次のAIが「この枠で進める」を受け取ったときに読める履歴の要約
+  assert.match(offerCardNote(card), /^【おすすめ枠カード】本日 12\/19\(土\) 17:20〜／白石もえさん／艶華 80分／場所：春日町のせんだいメディアテーク裏あたり/);
+  assert.match(offerCardNote(card), /この枠で進める/);
+});
+
+test("お支払い方法のタップボタン（Quick Reply）と即答文面", () => {
+  const qr = buildPaymentQuickReply(offerFacts);
+  assert.deepEqual(qr.items.map((i) => i.action.label), ["現金（手数料なし）", "クレジットカード（手数料10%）", "PayPay（手数料10%）"]);
+  assert.ok(qr.items.every((i) => i.type === "action" && i.action.type === "message" && i.action.text.startsWith(i.action.label)));
+  assert.ok(qr.items.every((i) => Array.from(i.action.label).length <= 20));
+  // 決済設定の率が違えば表記も変わる
+  const custom = buildPaymentQuickReply({ paymentFees: [{ method: "クレジットカード", feePct: 8 }, { method: "PayPay", feePct: 5 }] });
+  assert.equal(custom.items[1].action.label, "クレジットカード（手数料8%）");
+  assert.equal(custom.items[2].action.label, "PayPay（手数料5%）");
+  // 手数料0なら「手数料なし」
+  const zero = buildPaymentQuickReply({ paymentFees: [{ method: "クレジットカード", feePct: 0 }] });
+  assert.equal(zero.items[1].action.label, "クレジットカード（手数料なし）");
+
+  assert.equal(isPaymentQuestion("クレジットでお支払いはどしたらいいですか？"), true);
+  assert.equal(isPaymentQuestion("カード使えますか"), true);
+  assert.equal(isPaymentQuestion("PayPayできます？"), true);
+  assert.equal(isPaymentQuestion("現金で払いたい"), false);
+  assert.equal(isPaymentQuestion("クレジットカード（手数料10%）でお願いします"), false);
+  assert.equal(isPaymentQuestion("80分 本日なるべく早い時間でお願いできますか？"), false);
+
+  const answer = paymentAnswerReply(offerFacts);
+  assert.match(answer, /クレジットカード/);
+  assert.match(answer, /PayPay/);
+  assert.match(answer, /決済手数料10%/);
+  assert.match(answer, /事前に決済リンクをお送りします/);
+  assert.match(answer, /現金：手数料なし/);
+  assert.match(answer, /例：80分 19,000円 → 手数料込み 20,900円/);
+  assert.doesNotMatch(answer, /スタッフが確認/);
 });

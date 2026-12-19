@@ -127,6 +127,16 @@ export function finalizeReply(raw: string) {
   return `${body}\n\n${AUTO_REPLY_FOOTER}`;
 }
 
+/**
+ * ボタン（postback）の data を、記録・AIに渡す文字にする。
+ * 「この枠で進める」のように、お客様の返事としてそのまま読める文字を data に入れて使う。
+ */
+export function postbackToText(postback: { data?: string; params?: Record<string, string> } | undefined) {
+  const data = (postback?.data ?? "").trim();
+  if (!data) return null;
+  return data.slice(0, 1000);
+}
+
 /** LINE のメッセージを、記録・AIに渡す文字にする */
 export function messageToText(message: { type?: string; text?: string; fileName?: string } | undefined) {
   if (!message?.type) return null;
