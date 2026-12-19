@@ -145,8 +145,12 @@ async function conversationOf(threadId: string) {
 }
 
 /** AI受付：事実と会話から、返事・意図・引き継ぎ・予約の項目を作る（送らない） */
-async function runReception(threadId: string, storeId: string, channel: Channel) {
-  const [facts, conversation] = await Promise.all([loadFacts(storeId, channel.instructions, channel.label), conversationOf(threadId)]);
+async function runReception(threadId: string, storeId: string, channel: Channel, simulatedText?: string | null) {
+  const [facts, realConversation] = await Promise.all([loadFacts(storeId, channel.instructions, channel.label), conversationOf(threadId)]);
+  // dry_run の試運転用：本文を渡されたら、まだ保存されていないお客様の発言として末尾に足して判定する（DBには保存しない）
+  const conversation: ConversationLine[] = simulatedText
+    ? [...realConversation, { direction: "in", text: simulatedText, created_at: new Date().toISOString() }]
+    : realConversation;
   const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
   if (isStoreLocationQuestion(lastIn?.text)) {
     // 担当が会話に出ていればそのルームの目印（春日町のメディアテーク裏／二日町のパラディソの向かい）
@@ -464,7 +468,9 @@ Deno.serve(async (req) => {
         if (!thread) return json({ error: "会話が見つかりません" }, 404);
         const channel = await loadChannel(thread.channel_id);
         const started = Date.now();
-        const { facts, result, ai, lastIn, conversation } = await runReception(thread.id, thread.store_id, channel);
+        // 任意の本文（body.text）を渡すと、その発言を最新のお客様メッセージとして試運転できる（DBには保存しない）
+        const simulatedText = typeof body.text === "string" && body.text.trim() ? body.text.trim().slice(0, 1000) : null;
+        const { facts, result, ai, lastIn, conversation } = await runReception(thread.id, thread.store_id, channel, simulatedText);
         const checked = result.reservationReady ? normalizeReservation(result.reservation, facts.today) : null;
         const requestChecked = result.request ? normalizeRequest(result.request, facts.today) : null;
         // autoReply と同じ条件・同じ組み方でおすすめ枠とカードのプレビューを作る
@@ -488,7 +494,7 @@ Deno.serve(async (req) => {
         const optionQuickReply = optionAsked && !arrival?.suppressOffer ? buildOptionQuickReply(facts) : null;
         return json({
           ms: Date.now() - started, ai, intent: dryIntent, handoff: dryHandoff, handoffReason: arrival ? arrival.handoffReason : result.handoffReason,
-          arrivalKind: arrival?.kind ?? null,
+          arrivalKind: arrival?.kind ?? null, simulatedText,
           reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
           offer: offerValue, offerSource: result.offer ? "ai" : offerValue ? "fallback" : null,
           flexCard: flexCard ? { altText: flexCard.altText, summary: flexCard.summary, quickReply: flexCard.quickReply ?? null, contents: flexCard.contents } : null,
