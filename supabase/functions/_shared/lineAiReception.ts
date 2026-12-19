@@ -185,6 +185,40 @@ export function guessRoomFromConversation(facts: Pick<ReceptionFacts, "availabil
   return null;
 }
 
+const jstBusinessDate = (iso: string) => {
+  const at = new Date(iso);
+  return Number.isFinite(at.getTime()) ? tokyoClock(at).businessDate : null;
+};
+
+/**
+ * AIに渡す会話履歴を、今のやりとり（同じ営業日の直近セッション）だけに絞る。
+ * 2026-12-19：12/8 の古いやりとりが 12/19 の「このあと空きありますか？」に混ざり、
+ * AIが「先ほどのご案内に誤りがありました」と余計な謝罪をしたため新設。
+ * 最新メッセージ（これから返事をするメッセージ）との間が12時間以上空いた古いメッセージと、
+ * 別の営業日のメッセージは履歴から外す。
+ */
+export function recentConversation(conversation: ConversationLine[], maxGapHours = 12): ConversationLine[] {
+  const list = conversation.filter((m) => m.text && m.text.trim());
+  if (list.length <= 1) return list;
+  const latest = list[list.length - 1];
+  const latestAt = Date.parse(latest.created_at);
+  const latestDay = jstBusinessDate(latest.created_at);
+  if (!Number.isFinite(latestAt) || !latestDay) return list.slice(-20);
+  const maxGapMs = maxGapHours * 3600_000;
+  const kept: ConversationLine[] = [];
+  let boundary = latestAt;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const m = list[i];
+    const at = Date.parse(m.created_at);
+    if (!Number.isFinite(at)) continue;
+    if (jstBusinessDate(m.created_at) !== latestDay) break;
+    if (boundary - at >= maxGapMs) break;
+    kept.unshift(m);
+    boundary = at;
+  }
+  return kept.length ? kept : [latest];
+}
+
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 export function dayLabel(date: string) {
   const [y, m, d] = date.split("-").map(Number);
@@ -196,13 +230,45 @@ export function formatAvailabilityRanges(ranges: AvailabilityRange[]) {
   return ranges.length ? ranges.map((r) => (r.from === r.to ? r.from : `${r.from}〜${r.to}`)).join(" / ") : "空きなし";
 }
 
+const clockMinutes = (time: string) => {
+  const [h, m] = time.split(":").map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+};
+
+/** その出勤で、全コースのうち最も早く開始できる時刻（courses が無ければ earliest） */
+export function earliestOpenTime(a: AvailabilityFact, minutes?: number): string | null {
+  if (minutes !== undefined && Number.isFinite(minutes)) {
+    return a.courses?.[String(minutes)]?.[0]?.from ?? null;
+  }
+  const froms = Object.values(a.courses ?? {}).map((ranges) => ranges[0]?.from).filter((t): t is string => Boolean(t));
+  if (froms.length) return froms.sort((x, y) => clockMinutes(x) - clockMinutes(y))[0];
+  return a.earliest ?? null;
+}
+
 /** 参照データ：今までの事実（店舗・料金・出勤）に、コース分数ごとの空き・クーポン・キャンペーン・求人を足す */
 export function formatReceptionFacts(facts: ReceptionFacts) {
   const lines = [formatFacts(facts)];
   if (facts.availability.length) {
     const last = addDays(facts.today, RECEPTION_AVAILABILITY_DAYS - 1);
     lines.push(`空き（${dayLabel(facts.today)}〜${dayLabel(last)}の出勤日。コースの分数ごとに開始できる時刻。「A〜B」はAからBまで10分刻みで開始できる目安。予約で埋まると変わる。約束はしない）:`);
-    for (const a of facts.availability) {
+    // 2026-12-19：開始できる時刻が早い順に並べる（出勤開始が早くても予約で埋まっていれば後ろになる）。
+    // 空き確認・「このあと」「一番早い」のときに先頭の枠を選べるように、本日いちばん早い枠も1行で示す。
+    const ordered = [...facts.availability].sort((a, b) =>
+      a.date.localeCompare(b.date) ||
+      clockMinutes(earliestOpenTime(a) ?? "99:99") - clockMinutes(earliestOpenTime(b) ?? "99:99") ||
+      a.name.localeCompare(b.name, "ja")
+    );
+    const todayFacts = ordered.filter((a) => a.date === facts.today).map((a) => ({ a, at: earliestOpenTime(a) })).filter((x): x is { a: AvailabilityFact; at: string } => Boolean(x.at));
+    if (todayFacts.length) {
+      const top = todayFacts[0];
+      const detail = Object.entries(top.a.courses ?? {})
+        .sort(([x], [y]) => Number(x) - Number(y))
+        .map(([m, ranges]) => (ranges[0]?.from ? `${m}分 ${ranges[0].from}〜` : null))
+        .filter(Boolean).join(" / ");
+      lines.push(`本日の最短枠（現在 ${facts.now} 以降で最も早く開始できる枠）: ${top.at}〜 ${top.a.name}さん${detail ? `（${detail}）` : ""}。本日の空き確認では、この枠を最優先でおすすめする`);
+      lines.push(`本日の空き（開始が早い順）: ${todayFacts.map((x) => `${x.a.name} ${x.at}〜`).join(" / ")}`);
+    }
+    for (const a of ordered) {
       const label = a.date === facts.today ? "本日" : dayLabel(a.date);
       const byCourse = a.courses
         ? Object.entries(a.courses)
@@ -259,7 +325,13 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・お客様は自分で決めるのが苦手な方も多い。候補をダラダラ並べて「どなたがいいですか？」「いかがですか？」と選ばせて止めず、条件に一番合う枠を1つこちらで選んで「こちらで仮押さえ進めますね」と話を前に進める。候補を出すのは、どうしても1つに決められないときだけ最大2つ",
     "・例：お客様「80分 本日なるべく早い時間でお願いできますか？」→「本日一番早い 白石もえさん 17:10〜（80分）がおすすめです！こちらで仮押さえ進めますので、お名前と携帯電話番号だけ教えていただけますか？（別の時間帯がよければ教えてください）」のように1枠に決めて提案し、足りない項目（お名前・携帯電話番号）へ進める",
     "・おすすめする時刻は、参照データのその分数の「開始できる時刻の範囲」に入っているものだけ。今の時刻より前の枠は提案しない。一番早い希望なら範囲内の一番早い時刻を選ぶ",
+    "・「このあと空きありますか？」「今日空いてますか？」「一番早い時間で」など空き確認のときは、本日の全セラピストの空きを比べて、現在時刻から開始できる最も早い枠を必ず1つ選んでおすすめする。参照データの「本日の最短枠」を最優先する。出勤開始が早い人・名前順・リストの先頭ではなく、実際に開始できる時刻が一番早い人を選ぶ（例：17:30時点で白石もえさんが17:40〜なら、早川みなさん18:30〜ではなく白石もえさん17:40〜を出す。現在時刻以降で空いていれば17:30〜も提案してよい）",
+    "・おすすめ枠は、コースの分数が決まっていなくても（「このあと空きありますか？」のようにコース未定のとき）必ず offer を入れる。そのときは course_minutes を null にし、date・time・cast（フリーなら free: true）を入れる。サーバーがコース選択ボタン付きのカードを出す",
     "・別の希望があれば変えられる一言（「別の時間帯がよければ教えてください」）は添えてよいが、確認の質問だけを返して足を止めない",
+    "【過去の別日のやりとり】",
+    "・会話履歴は今日（同じ営業日）の直近のやりとりだけ。別の日の古い案内（前日・先週など）は参照しない・触れない",
+    "・「先ほどのご案内に誤りがありました」「前回の案内は間違いでした」など、過去の案内を訂正・謝罪する文は絶対に書かない。今のメッセージには参照データの今の情報だけを使って答える",
+    "・以前の案内が古い内容だったとしても、謝罪や訂正には触れず、今の空き状況だけを自然に伝える", 
     "【急いでいるとき（今から向かうなど）】",
     "・「今から車で向かいます」「向かっています」「すぐ行きます」「移動中です」など、お客様が向かってきている・急いでいるときは、確認の質問を返して足を止めない",
     "・現在時刻から10分未満しかない時刻は提案せず、現在時刻＋10分以降で開始できる一番早い時刻（10分刻み）を、移動時間を考えた到着見込みとして1つ決めて「承知しました！移動時間を考えて 17:20〜 で一旦お取りしますね（早めに着けそうなら教えてください）」と先に仮押さえの案内へ進む",
@@ -279,8 +351,9 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
     "・全部そろい、お客様が予約を希望していたら reservation_ready を true にする。返事の文はこちらで差し替えるので短い一言でよい",
     "・予約を確定したとは絶対に言わない（スタッフが確認して確定する）。仮押さえの案内は「一旦お取りしますね」「仮で押さえますね」でよい",
     "・日付は営業日（朝6時切り替え）で YYYY-MM-DD、時刻は HH:MM。深夜は 24:00〜29:59 で書く（例：日付の夜中1時 → 25:00）",
-    "・おすすめの枠を提案するときは、JSONの offer にその枠（date・time・cast・free・course_minutes・course）を入れる。サーバーがおすすめ枠カード（Flex Message）とボタン（「この枠で進める」「別の時間帯を見る」）を付けて送る。reply にはお客様への一言（仮押さえの案内や、お名前・携帯電話番号の質問）を書く",
+    "・おすすめの枠を提案するときは、必ず JSONの offer にその枠（date・time・cast・free・course_minutes・course）を入れる（空き確認・予約案内の返信で offer を省略しない）。サーバーがおすすめ枠カード（Flex Message）とボタン（コース確定なら「この枠で進める」「別の時間帯を見る」、コース未定なら「60分で進める」「80分で進める」「100分で進める」と Quick Reply「別の時間帯を見る」）を付けて送る。reply にはお客様への一言（仮押さえの案内や、お名前・携帯電話番号の質問）を書く。コース未定のときは reply で「60分・80分・100分のどれになさいますか」と聞かずに、カードのボタンで選んでもらう形にしてよい（「下のボタンから選べます」）",
     "・お客様から「この枠で進める」と送られてきたら、直前の【おすすめ枠カード】の枠（日付・時刻・セラピスト・コース）で予約を進める。足りない項目だけを聞き、そろっていれば reservation_ready を true にする",
+    "・お客様から「白石もえ 17:30〜 60分でお願いします」のように、コース選択ボタンのメッセージが送られてきたら、カードの日付・セラピスト・時刻とそのコース（分）で枠を決めて予約を進める。足りない項目だけを聞き、そろっていれば reservation_ready を true にする", 
     "・「別の時間帯を見る」と送られてきたら、同じセラピスト・コース（指定がなければ直前と同じ条件）で、その日または近い日の別の開始可能な時刻を1枠だけ選んで offer に入れる",
     "・【おすすめ枠カード】は直前のやりとりにある、あなたが提案した枠の要約。カードに書かれた枠は事実として扱ってよい",
     "【予約の変更・キャンセル（request の kind を change / cancel）】",
@@ -303,12 +376,11 @@ export function buildReceptionPrompt(facts: ReceptionFacts, conversation: Conver
       '"reservation":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null,"name":null,"phone":null,"note":null},"reservation_ready":false,' +
       '"offer":{"date":null,"time":null,"cast":null,"free":false,"course_minutes":null,"course":null},"payment_question":false,' +
       '"request":{"kind":"cancel|change|recruit","phone":null,"reservation_date":null,"new_date":null,"new_time":null,"name":null,"age":null,"experience":null,"work_style":null,"preferred_date":null,"note":null},"request_ready":false}',
-    "予約の話でなければ reservation は null、おすすめ枠をカードで出すとき以外は offer は null、変更・キャンセル・求人の応募でなければ request は null でよい。日付は YYYY-MM-DD（営業日）、時刻は HH:MM。",
+    "予約の話でなければ reservation は null、おすすめ枠を提案しないときは offer は null、変更・キャンセル・求人の応募でなければ request は null でよい。日付は YYYY-MM-DD（営業日）、時刻は HH:MM。", 
     facts.instructions ? `\n【お店からの追加の指示】\n${facts.instructions}` : "",
   ].filter(Boolean).join("\n");
 
-  const history = conversation
-    .filter((m) => m.text && m.text.trim())
+  const history = recentConversation(conversation)
     .slice(-20)
     .map((m) => `${m.direction === "in" ? "お客様" : m.direction === "staff" ? "スタッフ" : "受付"}: ${m.text!.trim()}`)
     .join("\n");
@@ -674,8 +746,33 @@ export function guardReservationAvailability(facts: ReceptionFacts, reservation:
   return unavailableSlotReply({ date, time, castName, courseMinutes: Math.round(minutes), ranges });
 }
 
-export function guardReply(reply: string, handoff: boolean) {
+/** 過去の別日の案内を訂正・謝罪する文（「先ほどのご案内に誤りがありました。申し訳ございません。」） */
+const STALE_APOLOGY_SENTENCE =
+  /(先ほど|さきほど|前回|以前|昨日|きのう|先日|前の).{0,16}(ご案内|案内|回答|返信|お話|やりとり).{0,24}(誤り|間違い|誤っ|訂正|正しく|失礼)|(誤りがありました|間違いがありました|誤りがございました|誤ったご案内|間違ったご案内)|(先ほど|さきほど|前回|以前)の.{0,12}(ご案内|案内|回答).{0,12}(申し訳|すみません)/;
+const APOLOGY_ONLY_SENTENCE = /^(大変)?(申し訳|すみません|失礼)(ございません|ありません|いたしました|しました)?[。！!]?$/;
+
+/** 過去日への訂正・謝罪の文を落とす（2026-12-19：別日履歴による「先ほどのご案内に誤りが…」対策） */
+export function stripStaleApology(reply: string) {
   const text = reply.replace(/\r/g, "").trim();
+  if (!STALE_APOLOGY_SENTENCE.test(text)) return text;
+  const parts = text.split(/(?<=[。！!\n])/);
+  const kept: string[] = [];
+  let droppedPrev = false;
+  for (const part of parts) {
+    const s = part.trim();
+    if (!s) continue;
+    if (STALE_APOLOGY_SENTENCE.test(s) || (droppedPrev && APOLOGY_ONLY_SENTENCE.test(s))) {
+      droppedPrev = true;
+      continue;
+    }
+    droppedPrev = false;
+    kept.push(part);
+  }
+  return kept.join("").replace(/^[\s、。]+/, "").trim();
+}
+
+export function guardReply(reply: string, handoff: boolean) {
+  const text = stripStaleApology(reply);
   if (!text) return handoff ? DEFAULT_HANDOFF_REPLY : "";
   if (CONFIRMED_PATTERN.test(text)) return SAFE_RESERVATION_REPLY;
   if (CHANGED_PATTERN.test(text)) return SAFE_REQUEST_REPLY;
@@ -696,10 +793,20 @@ export interface OfferCheckInput {
   time: string; // 営業日時刻 HH:MM（深夜は 24:00〜29:59）
   castName: string | null; // フリーなら null
   isFree: boolean;
-  courseMinutes: number;
+  /** コース未定（「このあと空きありますか？」など）は null。カードで 60/80/100分 から選んでもらう */
+  courseMinutes: number | null;
   courseLabel: string | null;
   room: string | null;
   landmark: string | null;
+  /** コース未定のときに選べる分数（その時刻に開始できるコース。例 [60, 80, 100]） */
+  courseOptions?: number[];
+}
+
+/** 店舗のコース分数（重複を除いて昇順）。無ければ主要3コース */
+export function storeCourseMinutes(courses: Array<{ minutes: number }>): number[] {
+  const list = [...new Set(courses.map((c) => Math.round(Number(c.minutes))).filter((n) => Number.isFinite(n) && n >= 30 && n <= 300))]
+    .sort((a, b) => a - b);
+  return list.length ? list : [60, 80, 100];
 }
 
 /** 表示用の時刻（先頭の0を省く。24:00 などはそのまま） */
@@ -724,37 +831,77 @@ export function normalizeOffer(
   const castRaw = offer.cast?.trim() ?? "";
   const isFree = offer.free || /^(フリー|指名なし|おまかせ|お任せ|どなたでも)$/.test(castRaw);
   if (!isFree && !castRaw) return { ok: false };
+  // 2026-12-19：コース未定（course_minutes が null）でもカードを出す。
+  // 以前はここで courseMinutes を必須にしていたため、「このあと空きありますか？」のような
+  // コース未定の質問で normalizeOffer が ok:false になり、Flex カードが丸ごと破棄されていた。
   const minutesRaw = offer.courseMinutes ?? Number(half(offer.course ?? "").match(/(\d{2,3})\s*分/)?.[1] ?? NaN);
-  if (!Number.isFinite(minutesRaw) || minutesRaw <= 0) return { ok: false };
-  const minutes = Math.round(minutesRaw);
-  if (facts.courses.length && !facts.courses.some((c) => c.minutes === minutes)) return { ok: false };
+  const courseUndecided = !Number.isFinite(minutesRaw) || minutesRaw <= 0;
+  if (!courseUndecided) {
+    const minutes = Math.round(minutesRaw);
+    if (facts.courses.length && !facts.courses.some((c) => c.minutes === minutes)) return { ok: false };
+    if (!isFree) {
+      const fact = findAvailabilityFact(facts as Pick<ReceptionFacts, "availability">, date, castRaw);
+      if (!fact) return { ok: false };
+      const ranges = fact.courses?.[String(minutes)];
+      if (ranges && isBusinessTimeOpen(ranges, time) === false) return { ok: false };
+      const room = fact.room ?? null;
+      return {
+        ok: true,
+        value: {
+          date, time, castName: fact.name, isFree: false, courseMinutes: minutes,
+          courseLabel: offer.course?.trim() || null, room, landmark: locationHintForRoom(room),
+        },
+      };
+    }
+    const openSomewhere = facts.availability.filter((a) => a.date === date).some((a) => {
+      const ranges = a.courses?.[String(minutes)];
+      return !ranges || isBusinessTimeOpen(ranges, time) !== false;
+    });
+    if (facts.availability.length && !openSomewhere) return { ok: false };
+    return {
+      ok: true,
+      value: { date, time, castName: null, isFree: true, courseMinutes: minutes, courseLabel: offer.course?.trim() || null, room: null, landmark: null },
+    };
+  }
+  // コース未定：主要コースのどれかでその時刻に開始できれば可（全コース共通でなくても、空いているコースを選んで押せるようにする）
+  const allMinutes = storeCourseMinutes(facts.courses);
+  const openMinutes = (fact: AvailabilityFact) =>
+    allMinutes.filter((m) => {
+      const ranges = fact.courses?.[String(m)];
+      return ranges ? isBusinessTimeOpen(ranges, time) !== false : !fact.courses;
+    });
   if (!isFree) {
     const fact = findAvailabilityFact(facts as Pick<ReceptionFacts, "availability">, date, castRaw);
     if (!fact) return { ok: false };
-    const ranges = fact.courses?.[String(minutes)];
-    if (ranges && isBusinessTimeOpen(ranges, time) === false) return { ok: false };
+    const options = openMinutes(fact);
+    if (!options.length) return { ok: false };
     const room = fact.room ?? null;
     return {
       ok: true,
       value: {
-        date, time, castName: fact.name, isFree: false, courseMinutes: minutes,
-        courseLabel: offer.course?.trim() || null, room, landmark: locationHintForRoom(room),
+        date, time, castName: fact.name, isFree: false, courseMinutes: null, courseLabel: null,
+        room, landmark: locationHintForRoom(room), courseOptions: options,
       },
     };
   }
-  const openSomewhere = facts.availability.filter((a) => a.date === date).some((a) => {
-    const ranges = a.courses?.[String(minutes)];
-    return !ranges || isBusinessTimeOpen(ranges, time) !== false;
-  });
-  if (facts.availability.length && !openSomewhere) return { ok: false };
+  const openFacts = facts.availability.filter((a) => a.date === date).filter((a) => openMinutes(a).length > 0);
+  if (facts.availability.length && !openFacts.length) return { ok: false };
   return {
     ok: true,
-    value: { date, time, castName: null, isFree: true, courseMinutes: minutes, courseLabel: offer.course?.trim() || null, room: null, landmark: null },
+    value: { date, time, castName: null, isFree: true, courseMinutes: null, courseLabel: null, room: null, landmark: null, courseOptions: allMinutes },
   };
 }
 
-/** カードに出すコース表記（例：「艶華80分」「80分」） */
+/** コース未定カードの選択肢（1つ以上） */
+export function offerCourseOptions(v: OfferCheckInput): number[] {
+  if (v.courseMinutes != null) return [v.courseMinutes];
+  const opts = (v.courseOptions ?? []).filter((n) => Number.isFinite(n) && n > 0);
+  return opts.length ? opts : [60, 80, 100];
+}
+
+/** カードに出すコース表記（例：「艶華80分」「80分」「60分 / 80分 / 100分から選択」） */
 export function offerCourseLabel(v: OfferCheckInput) {
+  if (v.courseMinutes == null) return `${offerCourseOptions(v).map((m) => `${m}分`).join(" / ")}から選択`;
   const label = v.courseLabel?.trim() ?? "";
   if (!label) return `${v.courseMinutes}分`;
   return label.includes(`${v.courseMinutes}分`) ? label : `${label} ${v.courseMinutes}分`;
@@ -776,6 +923,8 @@ export interface OfferCardMessage {
   altText: string;
   summary: string;
   contents: Record<string, unknown>;
+  /** コース未定のときは「別の時間帯を見る」を Quick Reply に出す（フッターはコース選択ボタンで埋まるため） */
+  quickReply?: ReceptionQuickReply;
 }
 
 const flexRow = (label: string, value: string) => ({
@@ -796,6 +945,26 @@ export function buildOfferFlexMessage(v: OfferCheckInput, facts: Pick<ReceptionF
   const place = offerPlaceLabel(v);
   const summary = `${when}／${cast}／${course}／場所：${v.landmark ?? (v.isFree ? "担当による" : "確定後にご案内")}`;
   const altText = `おすすめ枠：${summary}`.slice(0, 400);
+  let footerContents: Array<Record<string, unknown>>;
+  let quickReply: ReceptionQuickReply | undefined;
+  if (v.courseMinutes == null) {
+    // コース未定：タップで「白石もえ 17:30〜 60分でお願いします」がそのまま送られるボタン
+    const castText = v.isFree ? "フリー" : (v.castName ?? "");
+    const timeText = displayOfferTime(v.time);
+    footerContents = offerCourseOptions(v).map((minutes, index) => ({
+      type: "button",
+      style: index === 0 ? "primary" : "secondary",
+      ...(index === 0 ? { color: "#B4235A" } : {}),
+      height: "sm",
+      action: { type: "message", label: `${minutes}分で進める`, text: `${castText} ${timeText}〜 ${minutes}分でお願いします` },
+    }));
+    quickReply = { items: [{ type: "action", action: { type: "message", label: "別の時間帯を見る", text: "別の時間帯を見る" } }] };
+  } else {
+    footerContents = [
+      { type: "button", style: "primary", color: "#B4235A", height: "sm", action: { type: "message", label: "この枠で進める", text: "この枠で進める" } },
+      { type: "button", style: "secondary", height: "sm", action: { type: "message", label: "別の時間帯を見る", text: "別の時間帯を見る" } },
+    ];
+  }
   const contents = {
     type: "bubble",
     header: {
@@ -824,18 +993,202 @@ export function buildOfferFlexMessage(v: OfferCheckInput, facts: Pick<ReceptionF
       layout: "vertical",
       spacing: "sm",
       paddingAll: "16px",
-      contents: [
-        { type: "button", style: "primary", color: "#B4235A", height: "sm", action: { type: "message", label: "この枠で進める", text: "この枠で進める" } },
-        { type: "button", style: "secondary", height: "sm", action: { type: "message", label: "別の時間帯を見る", text: "別の時間帯を見る" } },
-      ],
+      contents: footerContents,
     },
   };
-  return { altText, summary, contents };
+  return { altText, summary, contents, ...(quickReply ? { quickReply } : {}) };
 }
 
 /** カードの内容を会話の履歴（DBのtext）に残す1行。次のAIが「この枠で進める」を受け取ったときに読む */
 export function offerCardNote(card: OfferCardMessage) {
-  return `【おすすめ枠カード】${card.summary}／ボタン「この枠で進める」「別の時間帯を見る」`;
+  const footer = ((card.contents.footer as { contents?: Array<{ action?: { label?: string } }> })?.contents ?? [])
+    .map((b) => b.action?.label)
+    .filter((l): l is string => Boolean(l));
+  const quick = (card.quickReply?.items ?? []).map((i) => i.action.label).filter(Boolean);
+  const parts = [
+    footer.length ? `ボタン${footer.map((l) => `「${l}」`).join("")}` : "",
+    quick.length ? `Quick Reply${quick.map((l) => `「${l}」`).join("")}` : "",
+  ].filter(Boolean).join("・");
+  return `【おすすめ枠カード】${card.summary}／${parts}`;
+}
+
+// ===== AIが offer を書き忘れたときのフォールバック（空き案内・枠提案のときは確実にカードを出す） =====
+// 2026-12-19：「このあと空きありますか？」で AI の offer が null になり、カードが出なかった。
+// AIが offer を入れ忘れても、返事本文や空き枠から日時・セラピストを特定できればカードを組み立てる。
+
+const FREE_CAST_PATTERN = /^(フリー|指名なし|おまかせ|お任せ|どなたでも)$/;
+const AVAILABILITY_QUESTION_PATTERN = /(空き|空いて|あいて|このあと|この後|今から|いまから|何時|なんじ|予約|取れます|おすすめ|枠)/;
+
+/** 本文から時刻（17:30 / 17時30分 / 17時）を拾う */
+function extractOfferTimes(text: string): string[] {
+  const t = half(text ?? "");
+  const out: string[] = [];
+  const re = /(\d{1,2})\s*[:：]\s*(\d{2})|(\d{1,2})\s*時\s*(\d{1,2})?\s*分?(?!間)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t))) {
+    const h = Number(m[1] ?? m[3]);
+    const mi = Number(m[2] ?? m[4] ?? 0);
+    if (Number.isFinite(h) && Number.isFinite(mi) && h >= 0 && h <= 29 && mi >= 0 && mi <= 59) {
+      out.push(`${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`);
+    }
+  }
+  return out;
+}
+
+/** 本文からコースの分数（60分 / 80分 / 100分）を拾う。時刻の「30分」は除く */
+function extractOfferCourseMinutes(text: string): number[] {
+  const t = half(text ?? "")
+    .replace(/\d{1,2}\s*[:：]\s*\d{2}/g, "")
+    .replace(/\d{1,2}\s*時\s*(\d{1,2})?\s*分?/g, "");
+  const out = new Set<number>();
+  const re = /(\d{2,3})\s*分/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(t))) {
+    const n = Number(m[1]);
+    if (n >= 30 && n <= 300) out.add(n);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** 本文から日付（本日/今日/明日/明後日/M/D）を拾う。範囲外は null */
+function extractOfferDate(text: string, today: string): string | null {
+  const t = half(text ?? "");
+  const last = addDays(today, RECEPTION_AVAILABILITY_DAYS - 1);
+  if (/明後日/.test(t)) return addDays(today, 2) <= last ? addDays(today, 2) : null;
+  if (/明日/.test(t)) return addDays(today, 1) <= last ? addDays(today, 1) : null;
+  if (/本日|今日|きょう|このあと|この後/.test(t)) return today;
+  const md = t.match(/(\d{1,2})\s*[\/月]\s*(\d{1,2})/);
+  if (md) {
+    const month = Number(md[1]);
+    const day = Number(md[2]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const year = Number(today.slice(0, 4));
+      let date = `${year}-${pad(month)}-${pad(day)}`;
+      if (date < today) date = `${year + 1}-${pad(month)}-${pad(day)}`;
+      if (date >= today && date <= last) return date;
+    }
+  }
+  return null;
+}
+
+function matchAvailabilityCast(facts: Pick<ReceptionFacts, "availability">, text: string): string | null {
+  const normalized = normalizeCastName(half(text ?? ""));
+  if (!normalized) return null;
+  const names = [...new Set(facts.availability.map((a) => a.name).filter(Boolean))];
+  const hit = names
+    .filter((n) => normalized.includes(normalizeCastName(n)))
+    .sort((a, b) => normalizeCastName(b).length - normalizeCastName(a).length)[0];
+  return hit ?? null;
+}
+
+/**
+ * おすすめ枠の元データを決める。AIの result.offer があればそれを使い、
+ * 無ければ返事・お客様のメッセージ・空き枠からフォールバックで組み立てる。
+ */
+export function resolveOfferSource(
+  result: ReceptionResult,
+  facts: Pick<ReceptionFacts, "today" | "availability" | "courses" | "now">,
+  conversation: ConversationLine[],
+): ReceptionReservation | null {
+  if (result.offer) return result.offer;
+  if (result.reservationReady || result.requestReady) return null;
+  if (["cancel", "change", "recruit", "complaint", "none"].includes(result.intent)) return null;
+  const recent = recentConversation(conversation);
+  const lastIn = [...recent].reverse().find((m) => m.direction === "in");
+  const lastText = lastIn?.text ?? "";
+  const reply = result.reply ?? "";
+  // 予約（空き確認・枠提案）の文脈だけ。雑談・料金質問などにカードを付けない
+  if (!(result.intent === "reservation" || AVAILABILITY_QUESTION_PATTERN.test(lastText))) return null;
+  const res = result.reservation;
+  const windowLast = addDays(facts.today, RECEPTION_AVAILABILITY_DAYS - 1);
+  const validDate = (value: string | null | undefined) => {
+    const d = value ? half(value).trim() : "";
+    return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= facts.today && d <= windowLast ? d : null;
+  };
+  const openDates = [...new Set(facts.availability.map((a) => a.date))]
+    .filter((d) => d >= facts.today && d <= windowLast && facts.availability.some((a) => a.date === d && earliestOpenTime(a)))
+    .sort();
+  const date = validDate(res?.date) ?? extractOfferDate(reply, facts.today) ?? extractOfferDate(lastText, facts.today) ??
+    (openDates.includes(facts.today) ? facts.today : openDates[0] ?? null);
+  if (!date) return null;
+
+  // 時刻：予約の項目 → 返事の本文 → お客様のメッセージ
+  let time: string | null = (() => {
+    const m = res?.time ? half(res.time).trim().match(/^(\d{1,2}):(\d{2})$/) : null;
+    return m && Number(m[1]) <= 29 && Number(m[2]) <= 59 ? `${m[1].padStart(2, "0")}:${m[2]}` : null;
+  })();
+  if (!time) {
+    const replyTimes = [...new Set(extractOfferTimes(reply))];
+    if (replyTimes.length === 1) time = replyTimes[0];
+    else if (replyTimes.length > 1) {
+      // 「17:30〜」のように開始時刻として書かれたものを優先（複数候補の羅列なら決めない）
+      const marked = [...new Set((half(reply).match(/(\d{1,2})\s*[:：]\s*(\d{2})\s*(?:〜|~|から)/g) ?? [])
+        .map((s) => extractOfferTimes(s)[0]).filter(Boolean))];
+      if (marked.length === 1) time = marked[0];
+    }
+  }
+  if (!time) {
+    const inTimes = [...new Set(extractOfferTimes(lastText))];
+    if (inTimes.length === 1) time = inTimes[0];
+  }
+
+  // コース：予約の項目 → 返事に1つだけ分数があればそれ → お客様のメッセージ
+  let courseMinutes: number | null = res?.courseMinutes ?? null;
+  if (courseMinutes == null) {
+    const fromReply = extractOfferCourseMinutes(reply);
+    const fromIn = extractOfferCourseMinutes(lastText);
+    if (fromReply.length === 1) courseMinutes = fromReply[0];
+    else if (fromIn.length === 1) courseMinutes = fromIn[0];
+  }
+
+  // セラピスト：予約の項目 → 返事の本文 → お客様のメッセージ（その日に出勤がある人だけ）
+  let cast: string | null = res?.cast && !FREE_CAST_PATTERN.test(res.cast.trim()) ? res.cast.trim() : null;
+  if (cast && !findAvailabilityFact(facts, date, cast)) cast = null;
+  if (!cast) {
+    for (const candidate of [matchAvailabilityCast(facts, reply), matchAvailabilityCast(facts, lastText)]) {
+      if (candidate && findAvailabilityFact(facts, date, candidate)) {
+        cast = candidate;
+        break;
+      }
+    }
+  }
+
+  const makeOffer = (fact: AvailabilityFact, at: string, minutes: number | null): ReceptionReservation => ({
+    date, time: at, cast: fact.name, free: false, courseMinutes: minutes, course: null, name: null, phone: null, note: null,
+  });
+  const okOffer = (candidate: ReceptionReservation) => normalizeOffer(candidate, facts).ok;
+  const factsOnDate = facts.availability
+    .filter((a) => a.date === date && (!cast || normalizeCastName(a.name) === normalizeCastName(cast)))
+    .sort((a, b) => clockMinutes(earliestOpenTime(a) ?? "99:99") - clockMinutes(earliestOpenTime(b) ?? "99:99") || a.name.localeCompare(b.name, "ja"));
+  if (!factsOnDate.length) return null;
+
+  if (time) {
+    if (cast) {
+      const fact = factsOnDate[0];
+      const candidate = makeOffer(fact, time, courseMinutes);
+      return okOffer(candidate) ? candidate : null;
+    }
+    for (const fact of factsOnDate) {
+      const candidate = makeOffer(fact, time, courseMinutes);
+      if (okOffer(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  // 時刻が本文に無ければ、その日で最も早く開始できる枠（インターバル・予約を考慮済みの空き範囲の先頭）
+  const minutesToTry = courseMinutes != null ? [courseMinutes] : storeCourseMinutes(facts.courses);
+  let best: { fact: AvailabilityFact; at: string } | null = null;
+  for (const fact of factsOnDate) {
+    for (const minutes of minutesToTry) {
+      const at = earliestOpenTime(fact, minutes);
+      if (!at) continue;
+      if (!best || clockMinutes(at) < clockMinutes(best.at)) best = { fact, at };
+    }
+  }
+  if (!best) return null;
+  const candidate = makeOffer(best.fact, best.at, courseMinutes);
+  return okOffer(candidate) ? candidate : null;
 }
 
 /** 決済方法ごとの手数料率。参照データ（payment_settings）が無ければ手数料10% */
