@@ -1,8 +1,9 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import {
-  DEFAULT_RESERVATION_INTERVAL_MINUTES,
+  DEFAULT_GUIDE_INTERVAL_MINUTES,
   findNextAvailableStart,
   formatAvailabilityTime,
+  guideIntervalMinutes,
 } from "../src/lib/availability.js";
 import { shiftBreaks } from "../src/lib/shiftBreak.js";
 import {
@@ -141,7 +142,7 @@ export function buildO2StoreAvailability(
   shifts: ShiftRow[],
   reservations: ReservationRow[],
   now = new Date(),
-  intervalMinutes = DEFAULT_RESERVATION_INTERVAL_MINUTES,
+  intervalMinutes = DEFAULT_GUIDE_INTERVAL_MINUTES,
 ): O2StoreAvailability[] {
   const nowParts = toJstParts(now);
   const currentMinutes = nowParts.hour * 60 + nowParts.minute;
@@ -421,7 +422,7 @@ const loadAvailability = async (admin: SupabaseClient, storeId: string, now: Dat
     admin.rpc("get_reservation_slots", { p_date: businessDate, p_cast_id: null, p_store_id: storeId }),
     admin
       .from("shop_settings")
-      .select("reservation_interval_minutes")
+      .select("guide_interval_minutes")
       .eq("store_id", storeId)
       .limit(1)
       .maybeSingle(),
@@ -438,7 +439,7 @@ const loadAvailability = async (admin: SupabaseClient, storeId: string, now: Dat
       (shiftsResult.data || []) as unknown as ShiftRow[],
       (reservationsResult.data || []) as ReservationRow[],
       now,
-      Number(settingsResult.data?.reservation_interval_minutes) || DEFAULT_RESERVATION_INTERVAL_MINUTES,
+      Number(guideIntervalMinutes(settingsResult.data?.guide_interval_minutes)),
     ),
   };
 };

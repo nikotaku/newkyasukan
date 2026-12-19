@@ -16,7 +16,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { calcPaymentFee, type PaymentSetting } from "../src/lib/paymentFee.js";
 import { verifyActionsIdentity } from "./github-actions-identity.js";
-import { DEFAULT_RESERVATION_INTERVAL_MINUTES, isAvailabilitySlotOpen } from "../src/lib/availability.js";
+import { DEFAULT_RESERVATION_INTERVAL_MINUTES, guideIntervalMinutes, isAvailabilitySlotOpen } from "../src/lib/availability.js";
 import { shiftBreaks } from "../src/lib/shiftBreak.js";
 import { formatMinutes } from "../src/lib/shiftOpenSlots.js";
 import { canonicalRoomName } from "../src/lib/storeRooms.js";
@@ -244,7 +244,7 @@ async function loadMasters(storeId: string) {
 async function loadShopSettings(storeId: string) {
   const { data, error } = await admin()
     .from("shop_settings")
-    .select("store_id, shop_name, business_day_start, reservation_interval_minutes, shop_phone, shop_address, shop_email")
+    .select("store_id, shop_name, business_day_start, reservation_interval_minutes, guide_interval_minutes, shop_phone, shop_address, shop_email")
     .eq("store_id", storeId)
     .limit(1)
     .maybeSingle();
@@ -253,6 +253,7 @@ async function loadShopSettings(storeId: string) {
     shop_name: stringValue(data?.shop_name),
     business_day_start: stringValue(data?.business_day_start) || "06:00",
     reservation_interval_minutes: Number(data?.reservation_interval_minutes) || DEFAULT_RESERVATION_INTERVAL_MINUTES,
+    guide_interval_minutes: guideIntervalMinutes(data?.guide_interval_minutes),
     shop_phone: stringValue(data?.shop_phone),
     shop_address: stringValue(data?.shop_address),
   };
@@ -813,7 +814,7 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
           open_start_times: [],
           free_ranges: [],
         };
-      const slots = openSlotsForShift(shift, reservations, duration, settings.reservation_interval_minutes);
+      const slots = openSlotsForShift(shift, reservations, duration, settings.guide_interval_minutes);
       entry.shifts.push({
         id: shift.id,
         start: String(shift.start_time || "").slice(0, 5),
@@ -842,7 +843,8 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       ok: true,
       date,
       duration_minutes: duration,
-      interval_minutes: settings.reservation_interval_minutes,
+      interval_minutes: settings.guide_interval_minutes,
+      reservation_interval_minutes: settings.reservation_interval_minutes,
       summary: {
         shifts: shifts.length,
         casts_working: byCast.size,

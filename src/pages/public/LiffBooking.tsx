@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { useStore } from "@/hooks/useStore";
 import { japanBusinessDate } from "../../../supabase/functions/_shared/liffReservationCore";
+import { DEFAULT_GUIDE_INTERVAL_MINUTES } from "@/lib/availability";
 import { getOrCreateLiffRequestKey, rotateLiffRequestKey } from "@/lib/liffRequestKey";
 import {
   breakOverlapsShiftBooking,
@@ -152,7 +153,7 @@ export default function LiffBooking() {
   const [casts, setCasts] = useState<Cast[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
-  const [intervalMinutes, setIntervalMinutes] = useState(20);
+  const [intervalMinutes, setIntervalMinutes] = useState(DEFAULT_GUIDE_INTERVAL_MINUTES);
   const [busy, setBusy] = useState(false);
   const [restoringRequest, setRestoringRequest] = useState(false);
   const [error, setError] = useState("");
@@ -233,7 +234,7 @@ export default function LiffBooking() {
           supabase.rpc("get_public_back_rates", { p_store_id: storeId }),
           supabase.from("option_rates").select("option_name, customer_price").eq("store_id", storeId).eq("is_visible", true).eq("liff_booking_enabled", true).order("display_order", { ascending: true }),
           supabase.from("discounts").select("id, name, discount_type, discount_value, eligible_course_type, eligible_duration, min_advance_days, terms").eq("store_id", storeId).eq("is_active", true).eq("public_booking_enabled", true).order("display_order", { ascending: true }),
-          supabase.from("shop_settings").select("reservation_interval_minutes").eq("store_id", storeId).limit(1).maybeSingle(),
+          supabase.from("shop_settings").select("guide_interval_minutes").eq("store_id", storeId).limit(1).maybeSingle(),
         ]);
         const results = [rateResult, optionResult, couponResult, settingsResult];
         const failure = results.find((item) => item.error)?.error;
@@ -243,11 +244,11 @@ export default function LiffBooking() {
         const maximumReservationDuration = Math.max(240, ...availableRates
           .map((rate) => Number(rate.duration))
           .filter((duration) => Number.isSafeInteger(duration) && duration > 0));
-        const configuredIntervalMinutes = settingsResult.data?.reservation_interval_minutes;
+        const configuredIntervalMinutes = settingsResult.data?.guide_interval_minutes;
         const currentIntervalMinutes = typeof configuredIntervalMinutes === "number"
           && Number.isSafeInteger(configuredIntervalMinutes) && configuredIntervalMinutes >= 0
           ? configuredIntervalMinutes
-          : 20;
+          : DEFAULT_GUIDE_INTERVAL_MINUTES;
         const reservationDates = getLiffAvailabilitySlotDates(form.businessDate, maximumReservationDuration, currentIntervalMinutes);
         const reservationResults = await Promise.all(reservationDates.map((date) =>
           supabase.rpc("get_reservation_slots", { p_date: date, p_cast_id: null, p_store_id: storeId }),

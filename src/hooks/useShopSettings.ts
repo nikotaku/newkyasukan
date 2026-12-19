@@ -2,16 +2,18 @@ import { useState, useEffect, useMemo } from "react";
 import { subDays } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
 import { useAdminStore } from "@/hooks/useAdminStore";
-import { DEFAULT_RESERVATION_INTERVAL_MINUTES } from "@/lib/availability";
+import { DEFAULT_GUIDE_INTERVAL_MINUTES, DEFAULT_RESERVATION_INTERVAL_MINUTES, guideIntervalMinutes as normalizeGuideInterval } from "@/lib/availability";
 
 interface ShopSettings {
   business_day_start: string;
   reservation_interval_minutes: number;
+  guide_interval_minutes: number;
 }
 
 const DEFAULT_SETTINGS: ShopSettings = {
   business_day_start: "10:00",
   reservation_interval_minutes: DEFAULT_RESERVATION_INTERVAL_MINUTES,
+  guide_interval_minutes: DEFAULT_GUIDE_INTERVAL_MINUTES,
 };
 
 const cachedSettingsByStore: Record<string, ShopSettings> = {};
@@ -43,7 +45,7 @@ export function useShopSettings() {
     setLoaded(false);
     supabase
       .from("shop_settings" as any)
-      .select("business_day_start, reservation_interval_minutes")
+      .select("business_day_start, reservation_interval_minutes, guide_interval_minutes")
       .eq("store_id", storeId)
       .limit(1)
       .maybeSingle()
@@ -54,6 +56,7 @@ export function useShopSettings() {
               ...s,
               reservation_interval_minutes:
                 s.reservation_interval_minutes ?? DEFAULT_RESERVATION_INTERVAL_MINUTES,
+              guide_interval_minutes: normalizeGuideInterval(s.guide_interval_minutes),
             }
           : DEFAULT_SETTINGS;
         cachedSettingsByStore[storeId] = resolved;
@@ -77,6 +80,8 @@ export function useShopSettings() {
 
   const intervalMinutes =
     settings.reservation_interval_minutes ?? DEFAULT_RESERVATION_INTERVAL_MINUTES;
+  const guideIntervalMinutes =
+    normalizeGuideInterval(settings.guide_interval_minutes);
 
-  return { settings, loaded, dayStartTime, businessToday, intervalMinutes };
+  return { settings, loaded, dayStartTime, businessToday, intervalMinutes, guideIntervalMinutes };
 }

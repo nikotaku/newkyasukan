@@ -7,10 +7,10 @@
 //   ・同じセラピストの同日の次の枠：希望時刻より後で入る枠。近い順に最大2件（2026-12-15の追加）
 //   ・他のセラピスト：同じ日の、希望時刻の前後60分で入る枠。希望時刻に近い順に最大2件
 //   ・同じセラピストの翌日：希望時刻に近い枠。無ければ翌日のいちばん早い枠。最大1件
-// 予約の重なりは「予約の長さ＋次の準備20分（店舗設定 reservation_interval_minutes）」で見る
-// （予約表の空き枠と同じ扱い）。
+// 予約の重なりは「予約の長さ＋案内表示用インターバル（店舗設定 guide_interval_minutes：現在20分）」で見る
+// （最短案内・空き枠案内と同じ扱い）。
 
-export const RESERVATION_INTERVAL_MINUTES = 20;
+export const DEFAULT_GUIDE_INTERVAL_MINUTES = 20;
 export const CANDIDATE_STEP_MINUTES = 10;
 export const SAME_DAY_WINDOW_MINUTES = 60;
 export const SAME_CAST_WINDOW_MINUTES = 180;
@@ -162,7 +162,7 @@ export function slotIsOpen(args: {
     const reservedEnd =
       reservation.start +
       reservation.duration +
-      (args.intervalMinutes ?? RESERVATION_INTERVAL_MINUTES);
+      (args.intervalMinutes ?? DEFAULT_GUIDE_INTERVAL_MINUTES);
     return args.start < reservedEnd && end > reservation.start;
   });
 }
@@ -273,7 +273,7 @@ export function findAdjustmentCandidates(args: {
   const sameCastNextLimit = args.sameCastNextLimit ?? SAME_CAST_NEXT_LIMIT;
   const sameCastNextWindow =
     args.sameCastNextWindowMinutes ?? SAME_CAST_NEXT_WINDOW_MINUTES;
-  const intervalMinutes = args.intervalMinutes ?? RESERVATION_INTERVAL_MINUTES;
+  const intervalMinutes = args.intervalMinutes ?? DEFAULT_GUIDE_INTERVAL_MINUTES;
   const shiftsOf = (date: string) =>
     args.shifts.filter((shift) => shift.date === date && shift.castId);
   const reservationsOf = (date: string) =>

@@ -11,9 +11,10 @@ import { format } from "date-fns";
 import { BookOpen, Camera, Phone, Calendar, ChevronDown, ChevronLeft, ChevronRight, Megaphone, Sparkles, TicketPercent } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
-  DEFAULT_RESERVATION_INTERVAL_MINUTES,
+  DEFAULT_GUIDE_INTERVAL_MINUTES,
   findNextAvailableStart,
   formatAvailabilityTime,
+  guideIntervalMinutes,
 } from "@/lib/availability";
 import { ESTAMA_CAST_PHOTO_STYLE } from "@/lib/publicCastPhoto";
 import { trackPublicEvent } from "@/lib/publicAnalytics";
@@ -235,7 +236,7 @@ export default function EnkaHome() {
   const [failedHeroBanners, setFailedHeroBanners] = useState<string[]>([]);
   const [todayShifts, setTodayShifts] = useState<ShiftRow[]>([]);
   const [reservations, setReservations] = useState<ReservationRow[]>([]);
-  const [intervalMinutes, setIntervalMinutes] = useState(DEFAULT_RESERVATION_INTERVAL_MINUTES);
+  const [guideIntervalMinutesValue, setGuideIntervalMinutesValue] = useState(DEFAULT_GUIDE_INTERVAL_MINUTES);
   const [newFaces, setNewFaces] = useState<CastRow[]>([]);
   const [articles, setArticles] = useState<HpArticle[]>([]);
   const [activeDiscounts, setActiveDiscounts] = useState<ActiveDiscount[]>([]);
@@ -304,7 +305,7 @@ export default function EnkaHome() {
       supabase.rpc("get_reservation_slots", { p_date: today, p_cast_id: null, p_store_id: storeId }),
       supabase
         .from("shop_settings")
-        .select("reservation_interval_minutes")
+        .select("guide_interval_minutes")
         .eq("store_id", storeId)
         .limit(1)
         .maybeSingle(),
@@ -325,9 +326,8 @@ export default function EnkaHome() {
             duration: reservation.duration,
           })),
         );
-        setIntervalMinutes(
-          settingsResult.data?.reservation_interval_minutes
-            ?? DEFAULT_RESERVATION_INTERVAL_MINUTES,
+        setGuideIntervalMinutesValue(
+          guideIntervalMinutes(settingsResult.data?.guide_interval_minutes),
         );
       });
 
@@ -454,7 +454,7 @@ export default function EnkaHome() {
       currentTime: current,
       reservations: reservedBlocks,
       breaks: shiftBreaks(shift),
-      intervalMinutes,
+      intervalMinutes: guideIntervalMinutesValue,
     });
     return availableStart === null ? null : formatAvailabilityTime(availableStart);
   };

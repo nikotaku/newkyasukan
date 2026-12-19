@@ -11,9 +11,10 @@ import { useStore } from "@/hooks/useStore";
 import { CastTitleBadge, useTitleBadges } from "@/components/public/CastTitleBadge";
 import { ESTAMA_CAST_PHOTO_STYLE } from "@/lib/publicCastPhoto";
 import {
-  DEFAULT_RESERVATION_INTERVAL_MINUTES,
+  DEFAULT_GUIDE_INTERVAL_MINUTES,
   findNextAvailableStart,
   formatAvailabilityTime,
+  guideIntervalMinutes,
 } from "@/lib/availability";
 import { shiftBreaks } from "@/lib/shiftBreak";
 import { withBookingUtm } from "@/lib/bookingAttribution";
@@ -59,7 +60,7 @@ const Schedule = () => {
   const navigate = useNavigate();
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
-  const [intervalMinutes, setIntervalMinutes] = useState(DEFAULT_RESERVATION_INTERVAL_MINUTES);
+  const [guideInterval, setGuideInterval] = useState(DEFAULT_GUIDE_INTERVAL_MINUTES);
   const [loading, setLoading] = useState(true);
   const [selectedDate, setSelectedDate] = useState<Date>(startOfDay(new Date()));
   const [stripStart, setStripStart] = useState<Date>(startOfDay(new Date()));
@@ -112,7 +113,7 @@ const Schedule = () => {
         supabase.rpc("get_reservation_slots", { p_date: dateStr, p_cast_id: null, p_store_id: storeId }),
         supabase
           .from("shop_settings")
-          .select("reservation_interval_minutes")
+          .select("guide_interval_minutes")
           .eq("store_id", storeId)
           .limit(1)
           .maybeSingle(),
@@ -130,9 +131,7 @@ const Schedule = () => {
         start_time: x.start_time,
         duration: x.duration,
       })));
-      setIntervalMinutes(
-        settings.data?.reservation_interval_minutes ?? DEFAULT_RESERVATION_INTERVAL_MINUTES,
-      );
+      setGuideInterval(guideIntervalMinutes(settings.data?.guide_interval_minutes));
     } catch (e) {
       console.error(e);
     } finally {
@@ -169,7 +168,7 @@ const Schedule = () => {
       const curAdj = (isOvernight && cur < endRaw) ? cur + 24 * 60 : cur;
       currentTime = curAdj;
     }
-    // Skip reservations plus the preparation interval configured for this store.
+    // Skip reservations plus the guide interval configured for this store.
     const reserved = reservations
       .filter((r) => r.cast_id === shift.cast_id)
       .map((r) => {
@@ -185,7 +184,7 @@ const Schedule = () => {
       currentTime,
       reservations: reserved,
       breaks: shiftBreaks(shift),
-      intervalMinutes,
+      intervalMinutes: guideInterval,
     });
     return availableStart === null ? null : formatAvailabilityTime(availableStart);
   };

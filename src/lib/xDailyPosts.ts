@@ -78,6 +78,7 @@ const toMinutesOfDay = (time: string) => {
 
 /**
  * 公開サイトの「最短◯時〜」と同じ考え方で、そのセラピストに次に案内できる時刻を出す。
+ * intervalMinutes には店舗設定（正本）の案内表示用インターバル guide_interval_minutes を渡す。
  * nowMinutes が null のとき（今日以外の日）は出勤開始から数える。日をまたぐ出勤は24時以降として扱う。
  */
 export function nextAvailableFor(

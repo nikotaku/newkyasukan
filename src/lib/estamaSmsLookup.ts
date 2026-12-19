@@ -2,17 +2,17 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   addDays,
   businessMinutes,
-  RESERVATION_INTERVAL_MINUTES,
   findAdjustmentCandidates,
   type CandidateReservation,
   type CandidateShift,
   type SmsCandidate,
 } from "@/lib/estamaSms";
+import { guideIntervalMinutes as normalizeGuideInterval } from "@/lib/availability";
 
 // 「振替提案SMS」のために、希望日と翌日の空き枠（シフトと予約）をまとめて取る。
 // 判定そのものは src/lib/estamaSms.ts の純粋関数に任せ、ここはDBからの読み取りだけを持つ。
-// 対象は予約表の空き枠と同じ考え方：確定（却下されていない）シフトの中で、
-// 予約＋準備20分が重ならない時刻。休憩も空きにしない。
+// 対象は案内の空き枠と同じ考え方：確定（却下されていない）シフトの中で、
+// 予約＋案内表示用インターバル（正本の guide_interval_minutes、既定20分）が重ならない時刻。休憩も空きにしない。
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const untyped = (table: string) => (supabase as any).from(table);
@@ -59,19 +59,17 @@ export async function loadAdjustmentCandidates(args: {
       .eq("store_id", args.storeId)
       .in("reservation_date", queryDates)
       .neq("status", "cancelled"),
-    // 予約のあとに空ける準備の分数は店舗設定に合わせる（取れなければ20分）
+    // 予約のあとに空ける案内表示用インターバルは正本の guide_interval_minutes に合わせる（取れなければ20分）
     untyped("shop_settings")
-      .select("reservation_interval_minutes")
+      .select("guide_interval_minutes")
       .eq("store_id", args.storeId)
       .limit(1)
       .maybeSingle(),
   ]);
 
-  const intervalMinutes =
-    Number(
-      (settingsResult.data as { reservation_interval_minutes?: number } | null)
-        ?.reservation_interval_minutes,
-    ) || RESERVATION_INTERVAL_MINUTES;
+  const intervalMinutes = normalizeGuideInterval(
+    (settingsResult.data as { guide_interval_minutes?: number } | null)?.guide_interval_minutes,
+  );
 
   const shifts: CandidateShift[] = [];
   for (const row of (shiftResult.data ?? []) as Array<Record<string, unknown>>) {

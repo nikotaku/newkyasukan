@@ -6,7 +6,7 @@ import StoreContactMaster from "./StoreContactMaster";
 import HpSnsLinks from "./HpSnsLinks";
 import type { LucideIcon } from "lucide-react";
 import { Navigate, useSearchParams } from "react-router-dom";
-import { Bell, BookOpen, Flag, Coins, CreditCard, FileText, Gift, Layers, Megaphone, MinusCircle, Phone, PlusCircle, Sparkles, UserCheck } from "lucide-react";
+import { Bell, BookOpen, Flag, Coins, CreditCard, FileText, Gift, Layers, Megaphone, MinusCircle, Phone, PlusCircle, Sparkles, Store, UserCheck } from "lucide-react";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import SystemRateMaster, { type RateSection } from "./SystemRateMaster";
@@ -16,6 +16,7 @@ import SystemAllowances from "./SystemAllowances";
 import SystemReferralRewards from "./SystemReferralRewards";
 import SystemPageContent from "./SystemPageContent";
 import NotificationSettings from "./NotificationSettings";
+import Settings from "./Settings";
 import SystemSMSAuto from "./SystemSMSAuto";
 import PhoneSettings from "./PhoneSettings";
 
@@ -34,6 +35,8 @@ const TABS: TabDef[] = [
   { value: "widgets", label: "iPhoneウィジェット", icon: Phone, render: () => <IPhoneWidgets /> },
   { value: "contact", label: "連絡先・SNS（正本）", icon: Phone, render: () => <StoreContactMaster /> },
   { value: "store", label: "店舗情報", icon: BookOpen, render: () => <StoreInfo embedded /> },
+  // 予約インターバル（システム上）と案内表示用インターバル（案内）など shop_settings の正本
+  { value: "shop", label: "店舗設定（正本）", icon: Store, render: () => <Settings embedded /> },
   // 店舗としてのSNSアカウント（店舗の投稿先・Xのキー・O2の店舗アカウント）と、HPに出すSNSリンク。以前は教育画面の「SNS連携」タブにあった（2026-11-28）
   {
     value: "sns",

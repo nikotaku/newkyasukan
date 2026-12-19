@@ -5447,6 +5447,7 @@ export type Database = {
           business_hours: string | null
           created_at: string | null
           description: string | null
+          guide_interval_minutes: number
           id: string
           line_reminder_enabled: boolean
           line_reminder_last_sent: string | null
@@ -5466,6 +5467,7 @@ export type Database = {
           business_hours?: string | null
           created_at?: string | null
           description?: string | null
+          guide_interval_minutes?: number
           id?: string
           line_reminder_enabled?: boolean
           line_reminder_last_sent?: string | null
@@ -5485,6 +5487,7 @@ export type Database = {
           business_hours?: string | null
           created_at?: string | null
           description?: string | null
+          guide_interval_minutes?: number
           id?: string
           line_reminder_enabled?: boolean
           line_reminder_last_sent?: string | null

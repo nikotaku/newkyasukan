@@ -17,7 +17,7 @@ import { PaymentReminderSettings } from "@/components/PaymentReminderSettings";
 import { getWebhookUrl, saveWebhookUrl } from "@/lib/sheetWebhook";
 import { isValidEmail } from "@/lib/email";
 import { useAdminStore } from "@/hooks/useAdminStore";
-import { DEFAULT_RESERVATION_INTERVAL_MINUTES } from "@/lib/availability";
+import { DEFAULT_GUIDE_INTERVAL_MINUTES, DEFAULT_RESERVATION_INTERVAL_MINUTES, guideIntervalMinutes } from "@/lib/availability";
 
 function SheetWebhookSettings() {
   const { toast } = useToast();
@@ -62,13 +62,14 @@ interface ShopSettings {
   business_hours: string | null;
   business_day_start: string;
   reservation_interval_minutes: number;
+  guide_interval_minutes: number;
   description: string | null;
   logo_url: string | null;
   line_reminder_enabled?: boolean;
   line_reminder_time?: string;
 }
 
-export default function Settings() {
+export default function Settings({ embedded = false }: { embedded?: boolean } = {}) {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [settings, setSettings] = useState<ShopSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,7 +104,12 @@ export default function Settings() {
       if (error) throw error;
       
       if (data) {
-        setSettings(data);
+        setSettings({
+          ...data,
+          reservation_interval_minutes:
+            data.reservation_interval_minutes ?? DEFAULT_RESERVATION_INTERVAL_MINUTES,
+          guide_interval_minutes: guideIntervalMinutes(data.guide_interval_minutes),
+        });
       }
     } catch (error) {
       console.error('Error fetching settings:', error);
@@ -149,6 +155,7 @@ export default function Settings() {
           business_day_start: settings.business_day_start,
           reservation_interval_minutes:
             settings.reservation_interval_minutes ?? DEFAULT_RESERVATION_INTERVAL_MINUTES,
+          guide_interval_minutes: guideIntervalMinutes(settings.guide_interval_minutes),
           description: settings.description,
           logo_url: settings.logo_url,
           line_reminder_enabled: settings.line_reminder_enabled ?? true,
@@ -187,14 +194,7 @@ export default function Settings() {
     return null;
   }
 
-  return (
-    <div className="min-h-screen bg-background">
-      <DashboardHeader onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)} />
-      
-      <div className="flex pt-[60px]">
-        <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
-        
-        <main className="flex-1 p-6 md:ml-[240px]">
+  const content = (
           <div className="max-w-4xl mx-auto">
             <div className="flex justify-between items-center mb-6">
               <div>
@@ -318,7 +318,29 @@ export default function Settings() {
                       disabled={!isAdmin}
                     />
                     <p className="text-xs text-muted-foreground mt-1">
-                      予約と次の予約の間に空ける準備時間。最短ご案内時間・Web予約の空き枠計算に使われます
+                      予約の登録・編集で重なりをチェックする準備時間（システム上で枠を入れられる間隔：現在{settings.reservation_interval_minutes ?? DEFAULT_RESERVATION_INTERVAL_MINUTES}分）
+                    </p>
+                  </div>
+
+                  <div>
+                    <Label htmlFor="guide_interval" className="flex items-center gap-2">
+                      <Clock size={14} />
+                      案内表示用インターバル（分）
+                    </Label>
+                    <Input
+                      id="guide_interval"
+                      type="number"
+                      min="0"
+                      step="5"
+                      value={
+                        settings.guide_interval_minutes
+                          ?? DEFAULT_GUIDE_INTERVAL_MINUTES
+                      }
+                      onChange={(e) => setSettings({...settings, guide_interval_minutes: Number(e.target.value) || 0})}
+                      disabled={!isAdmin}
+                    />
+                    <p className="text-xs text-muted-foreground mt-1">
+                      お客様への案内（最短ご案内時間・HP・X告知・LINE/電話AI受付・Web予約の空き枠）で予約と次の予約の間に空ける時間（現在{settings.guide_interval_minutes ?? DEFAULT_GUIDE_INTERVAL_MINUTES}分）。上の予約インターバルとは別で、ここを変えると案内表示が追従します
                     </p>
                   </div>
 
@@ -381,6 +403,19 @@ export default function Settings() {
 
             {isAdmin && <BannerManagement />}
           </div>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <DashboardHeader onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)} />
+      <div className="flex pt-[60px]">
+        <Sidebar isOpen={isSidebarOpen} onClose={() => setIsSidebarOpen(false)} />
+        <main className="flex-1 p-6 md:ml-[240px]">
+          {content}
         </main>
       </div>
     </div>
