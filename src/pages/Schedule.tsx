@@ -45,7 +45,7 @@ import { catalogPrefill, prefillFromRequest, requestIdFromSearch, type EstamaRes
 import { guideConfirmation, missingRoomFills, roomFromShifts, roomIssue, roomMismatches } from "@/lib/reservationRoom";
 import {
   DEFAULT_RESERVATION_INTERVAL_MINUTES,
-  findNextAvailableStart,
+  findEarliestGuideStart,
   formatAvailabilityTime,
 } from "@/lib/availability";
 import {
@@ -849,9 +849,9 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
   }, [shifts, reservations, casts]);
 
   // セラピスト別の最短ご案内時間（60分枠が入る最初の時刻を探索）
+  // 店舗設定の予約間隔（10分など）は登録時のルールとして残し、案内の表示は最低20分空けて出す
   const earliestSlots = useMemo(() => {
     const DUR = 60;           // 最短案内の目安コース時間
-    const INTERVAL = intervalMinutes; // 予約後のインターバル（店舗設定）
     const nowD = new Date();
     const rawNow = nowD.getHours() * 60 + nowD.getMinutes();
     const nowExt = nowD.getHours() < 6 ? rawNow + 1440 : rawNow;
@@ -864,9 +864,9 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
           const st = timeToMinutes(sh.start_time);
           let en = timeToMinutes(sh.end_time);
           if (en <= st) en += 1440;
-          return { st, en, breaks: shiftBreaks(sh, st) };
+          return { start: st, end: en, breaks: shiftBreaks(sh, st) };
         })
-        .sort((a, b) => a.st - b.st);
+        .sort((a, b) => a.start - b.start);
       const resv = reservations
         .filter((r) => r.cast_id === cast.id && r.status !== "cancelled")
         .map((r) => {
@@ -878,25 +878,22 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
         })
         .sort((a, b) => a.start - b.start);
 
-      for (const sh of castShifts) {
-        const cand = findNextAvailableStart({
-          shiftStart: sh.st,
-          shiftEnd: sh.en,
-          currentTime: todaySel ? nowExt : sh.st,
-          reservations: resv,
-          breaks: sh.breaks,
-          intervalMinutes: INTERVAL,
-          minimumDuration: DUR,
-        });
-        if (cand !== null) {
-          const isNow = todaySel && cand <= nowExt + 10;
-          return {
-            castId: cast.id,
-            name: cast.name,
-            label: isNow ? "今すぐOK" : `${formatAvailabilityTime(cand)}〜`,
-            now: isNow,
-          };
-        }
+      const cand = findEarliestGuideStart({
+        shifts: castShifts,
+        reservations: resv,
+        nowMinutes: nowExt,
+        isToday: todaySel,
+        intervalMinutes,
+        minimumDuration: DUR,
+      });
+      if (cand !== null) {
+        const isNow = todaySel && cand <= nowExt + 10;
+        return {
+          castId: cast.id,
+          name: cast.name,
+          label: isNow ? "今すぐOK" : `${formatAvailabilityTime(cand)}〜`,
+          now: isNow,
+        };
       }
       return { castId: cast.id, name: cast.name, label: "受付終了", now: false };
     });
