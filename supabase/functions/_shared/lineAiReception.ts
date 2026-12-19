@@ -692,6 +692,8 @@ export function ownerRequestText(input: {
 
 /** 予約が確定したかのように読める返事は送らない（AIは確定しない） */
 const CONFIRMED_PATTERN = /(ご?予約).{0,10}(確定|完了|お取り(いた)?しました|取れました|お受けしました)|確定(いた)?しました/;
+/** 「ご予約確定後にお伝えします」「確定まで」は、確定したと言っているわけではないので判定から外す */
+const CONFIRMED_AFTER_PATTERN = /(ご?予約)?確定(後|以降|まで|前)/g;
 export const SAFE_RESERVATION_REPLY = "ありがとうございます。空き状況を確認のうえ、スタッフより確定のご連絡をいたします。少々お待ちください。";
 export const DEFAULT_HANDOFF_REPLY = "お問い合わせありがとうございます。担当のスタッフが確認して、折り返しご連絡いたします。少々お待ちください。";
 
@@ -789,7 +791,7 @@ export function stripStaleApology(reply: string) {
 export function guardReply(reply: string, handoff: boolean) {
   const text = stripCushionPhrases(stripStaleApology(reply));
   if (!text) return handoff ? DEFAULT_HANDOFF_REPLY : "";
-  if (CONFIRMED_PATTERN.test(text)) return SAFE_RESERVATION_REPLY;
+  if (CONFIRMED_PATTERN.test(text.replace(CONFIRMED_AFTER_PATTERN, ""))) return SAFE_RESERVATION_REPLY;
   if (CHANGED_PATTERN.test(text)) return SAFE_REQUEST_REPLY;
   return text.length > 900 ? `${text.slice(0, 899)}…` : text;
 }
