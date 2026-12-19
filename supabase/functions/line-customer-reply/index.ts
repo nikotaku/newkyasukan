@@ -14,12 +14,16 @@ import {
   buildReceptionPrompt,
   buildLineFaqQuickReplies,
   buildOfferFlexMessage,
+  buildOptionAnswerReply,
+  buildOptionQuickReply,
   buildPaymentQuickReply,
   DEFAULT_HANDOFF_REPLY,
   guessRoomFromConversation,
   guardReply,
   guardReservationAvailability,
   isPaymentQuestion,
+  isOptionQuestion,
+  isWCourseContext,
   isStoreLocationQuestion,
   NEEDS_CHECK_REPLY,
   nextRequestQuestion,
@@ -44,6 +48,7 @@ import {
   parseReceptionResult,
   provisionalReply,
   storeLocationReceptionResult,
+  stripTherapistHonorific,
   type OfferCheckInput,
 } from "../_shared/lineAiReception.ts";
 import { loadReceptionFacts } from "../_shared/receptionFacts.ts";
@@ -284,6 +289,22 @@ async function autoReply(threadIds: string[]) {
       }
       if (handoff && !text) text = DEFAULT_HANDOFF_REPLY;
 
+      // オプションの質問は農さん指定の文面（■桜・■牡丹→鉄板→番号だけ貰えればすぐにお取りいたします！）にそろえる
+      const optionAsked = isOptionQuestion(lastIn?.text) || result.optionQuestion === true;
+      if (optionAsked && !reservationEvent && !requestBranch) {
+        if (!isWCourseContext(conversation, result)) {
+          text = buildOptionAnswerReply(facts);
+          // 苦情・トラブルなどが混ざっていなければ、オプションの質問だけで引き継ぎにしない
+          if (!/困|クレーム|トラブル|返金|キャンセル料|体調/.test(lastIn?.text ?? "")) {
+            handoff = false;
+            reason = null;
+            handoffOwnerText = null;
+          }
+        }
+      }
+      // お客様向けの文に残ったセラピスト名の「さん」は外す
+      text = stripTherapistHonorific(text, facts);
+
       // おすすめ枠はカード（Flex Message）でも見せる（「この枠で進める」「別の時間帯を見る」で押すだけ）。
       // AIが offer を書き忘れても、空き案内・枠提案のときは resolveOfferSource がフォールバックで組み立てる。
       let offer: OfferCheckInput | null = null;
@@ -297,13 +318,14 @@ async function autoReply(threadIds: string[]) {
 
       const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
       const paymentQR: LineQuickReply | undefined = (!requestBranch && (paymentAsked || result.paymentQuestion || Boolean(reservationEvent))) ? buildPaymentQuickReply(facts) : undefined;
-      const faqQR: LineQuickReply | undefined = result.intent === "faq" && !paymentQR
+      const optionQR: LineQuickReply | undefined = (!requestBranch && optionAsked) ? buildOptionQuickReply(facts) : undefined;
+      const faqQR: LineQuickReply | undefined = result.intent === "faq" && !paymentQR && !optionQR
         ? { items: buildLineFaqQuickReplies(facts.knowledge).map(({ label, text: question }) => ({
           type: "action" as const,
           action: { type: "message" as const, label, text: question },
         })) }
         : undefined;
-      const quickReply: LineQuickReply | undefined = paymentQR ?? faqQR;
+      const quickReply: LineQuickReply | undefined = paymentQR ?? optionQR ?? faqQR;
       const messages: LineOutgoingMessage[] = [];
       let storedText = text;
       if (offer) {
@@ -428,6 +450,13 @@ Deno.serve(async (req) => {
         const offerChecked = offerSource ? normalizeOffer(offerSource, facts) : null;
         const offerValue = offerChecked?.ok ? offerChecked.value : null;
         const flexCard = offerValue ? buildOfferFlexMessage(offerValue, facts) : null;
+        const optionAsked = isOptionQuestion(lastIn?.text) || result.optionQuestion === true;
+        let dryReply = guardReservationAvailability(facts, result.reservation ?? result.offer, guardReply(result.reply, result.handoff));
+        if (optionAsked && !result.reservationReady && !(result.requestReady && result.request) && !isWCourseContext(conversation, result)) {
+          dryReply = buildOptionAnswerReply(facts);
+        }
+        dryReply = stripTherapistHonorific(dryReply, facts);
+        const optionQuickReply = optionAsked ? buildOptionQuickReply(facts) : null;
         return json({
           ms: Date.now() - started, ai, intent: result.intent, handoff: result.handoff, handoffReason: result.handoffReason,
           reservationReady: result.reservationReady, reservationOk: checked?.ok ?? null, missing: checked && !checked.ok ? checked.missing : null,
@@ -435,9 +464,10 @@ Deno.serve(async (req) => {
           flexCard: flexCard ? { altText: flexCard.altText, summary: flexCard.summary, quickReply: flexCard.quickReply ?? null, contents: flexCard.contents } : null,
           offerCardNote: flexCard ? offerCardNote(flexCard) : null,
           paymentQuestion: result.paymentQuestion, paymentAsked: isPaymentQuestion(lastIn?.text),
+          optionQuestion: result.optionQuestion, optionAsked, optionQuickReply,
           requestKind: result.request?.kind ?? null, requestReady: result.requestReady,
           requestMissing: requestChecked && !requestChecked.ok ? requestChecked.missing : null,
-          reply: guardReservationAvailability(facts, result.reservation ?? result.offer, guardReply(result.reply, result.handoff)),
+          reply: dryReply,
           recentHistoryCount: recentConversation(conversation).length,
           facts: { courses: facts.courses.length, shifts: facts.shifts.length, availability: facts.availability.length, coupons: facts.coupons.length, campaigns: facts.campaigns.length, recruit: Boolean(facts.recruit), knowledge: facts.knowledge?.length ?? 0, manual: facts.manual?.length ?? 0, paymentFees: facts.paymentFees?.length ?? 0 },
         });
