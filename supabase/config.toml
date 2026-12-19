@@ -98,3 +98,15 @@ verify_jwt = false
 [functions.o2-control]
 # JWT for managers, hashed Gmail relay token, or an internal worker secret are checked in the handler.
 verify_jwt = false
+
+[functions.line-customer-reply]
+# お客様用LINEのAI自動返信。内部の秘密ヘッダー（x-line-customer-secret）とスタッフのログインで関数内に確かめる
+verify_jwt = false
+
+[functions.line-customer-webhook]
+# LINEの署名（x-line-signature）を関数内で確かめる（お客様用LINEの受信）
+verify_jwt = false
+
+[functions.phone-ai]
+# 通話AI（Twilio）と内部の秘密ヘッダー（x-line-customer-secret）は関数内で確かめる
+verify_jwt = false
