@@ -9,7 +9,16 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RoomSupplyInventory } from "@/components/RoomSupplyInventory";
 import { RoomSupplyCatalog } from "@/components/RoomSupplyCatalog";
-import { sharedRooms, equipmentRoomId, equipmentProperties, equipmentFields } from "@/lib/facilityEquipment";
+import {
+  sharedRooms,
+  equipmentRoomId,
+  equipmentProperties,
+  equipmentFields,
+  equipmentKind,
+  defaultEquipmentKind,
+  EQUIPMENT_KINDS,
+  type EquipmentKind,
+} from "@/lib/facilityEquipment";
 import { useAdminStore } from "@/hooks/useAdminStore";
 import { useAuth } from "@/hooks/useAuth";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -98,6 +107,7 @@ const emptyForm = () => ({
   category: "",
   room_id: "",
   shared: [] as string[],
+  kind: "consumable" as EquipmentKind,
   name: "",
   quantity: 1,
   unit: "個",
@@ -130,6 +140,10 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
   const [roomFilter, setRoomFilter] = useState(searchParams.get("room") || "all");
   const [loadError, setLoadError] = useState(false);
   const [updatingQuantityId, setUpdatingQuantityId] = useState<string | null>(null);
+  // 種類（消耗品／常設品）の切り替えフィルター
+  const [kindFilter, setKindFilter] = useState<"all" | EquipmentKind>("all");
+  // 追加・編集モーダルでユーザーが区分を手動で切り替えたか
+  const [kindTouched, setKindTouched] = useState(false);
 
   // 直接数値入力ダイアログ
   const [directEditItem, setDirectEditItem] = useState<EquipmentItem | null>(null);
@@ -264,22 +278,28 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
   const openAdd = (itemType: string) => {
     setEditingId(null);
     setShowAdvanced(false);
+    setKindTouched(false);
     const defaultRoomId = rooms.some((r) => r.id === roomFilter) ? roomFilter : "";
     setFormData({
       ...emptyForm(),
       category: itemType,
+      // 現在の絞り込み（消耗品／常設品）を優先し、なければタブに応じた既定値
+      kind: kindFilter !== "all" ? kindFilter : defaultEquipmentKind("", itemType),
       room_id: defaultRoomId,
     });
     setFormType(itemType);
   };
 
   const openEdit = (item: EquipmentItem) => {
+    const itemCategory = equipmentCategory(item.name, item.item_type);
     setEditingId(item.id);
     setShowAdvanced(true);
+    setKindTouched(true);
     setFormData({
-      category: equipmentCategory(item.name, item.item_type),
+      category: itemCategory,
       shared: sharedRooms(item),
       room_id: equipmentRoomId(item) || "",
+      kind: equipmentKind(item, itemCategory),
       name: item.name,
       quantity: item.quantity,
       unit: item.unit || "個",
@@ -290,13 +310,14 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
       })),
       manualImages: item.manual_images || [],
     });
-    setFormType(equipmentCategory(item.name, item.item_type));
+    setFormType(itemCategory);
   };
 
   const closeForm = () => {
     setFormType(null);
     setEditingId(null);
     setShowAdvanced(false);
+    setKindTouched(false);
     setFormData(emptyForm());
   };
 
@@ -348,7 +369,8 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
       return;
     }
     setSaving(true);
-    const custom_fields = equipmentFields(formData.customFields, formData.room_id, formData.shared);
+    const kind = formData.kind || defaultEquipmentKind(formData.name, formData.category || itemType);
+    const custom_fields = equipmentFields(formData.customFields, formData.room_id, formData.shared, kind);
     const payload = {
       item_type: formData.category || itemType,
       store_id: storeId,
@@ -384,16 +406,23 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
     fetchItems();
   };
 
-  // 全アイテム中、在庫0個のアイテム一覧（全ルーム横断）
+  // 全アイテム中、在庫0個の消耗品一覧（全ルーム横断・常設品の未設置は混ぜない）
   const outOfStockItems = useMemo(() => {
-    return items.filter((i) => !isPerRoomSupplyCategory(equipmentCategory(i.name, i.item_type)) && i.quantity === 0);
+    return items.filter((i) => {
+      const category = equipmentCategory(i.name, i.item_type);
+      if (isPerRoomSupplyCategory(category)) return false;
+      if (equipmentKind(i, category) !== "consumable") return false;
+      return i.quantity === 0;
+    });
   }, [items]);
 
-  // 各ルームごとの在庫切れ件数マップ（ピルバッジ用）
+  // 各ルームごとの在庫切れ件数マップ（ピルバッジ用・消耗品のみ）
   const roomZeroCountMap = useMemo(() => {
     const map: Record<string, number> = {};
     for (const item of items) {
-      if (isPerRoomSupplyCategory(equipmentCategory(item.name, item.item_type))) continue;
+      const category = equipmentCategory(item.name, item.item_type);
+      if (isPerRoomSupplyCategory(category)) continue;
+      if (equipmentKind(item, category) !== "consumable") continue;
       if (item.quantity === 0) {
         const rId = equipmentRoomId(item);
         if (rId) map[rId] = (map[rId] || 0) + 1;
@@ -402,6 +431,28 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
     }
     return map;
   }, [items]);
+
+  // 「種類で絞り込み」ボタン用: 現在のタブ・ルーム条件での消耗品／常設品の件数
+  const kindCounts = useMemo(() => {
+    const counts: Record<"all" | EquipmentKind, number> = { all: 0, consumable: 0, fixed: 0 };
+    if (activeTab === "rooms" || isPerRoomSupplyCategory(activeTab)) return counts;
+    for (const item of items) {
+      const category = equipmentCategory(item.name, item.item_type);
+      if (category !== activeTab) continue;
+      if (roomFilter !== "all") {
+        if (
+          roomFilter === "unassigned"
+            ? !!equipmentRoomId(item)
+            : !(equipmentRoomId(item) === roomFilter || sharedRooms(item).includes(roomFilter))
+        ) {
+          continue;
+        }
+      }
+      counts.all += 1;
+      counts[equipmentKind(item, category)] += 1;
+    }
+    return counts;
+  }, [items, activeTab, roomFilter]);
 
   // 各ルームごとの総アイテム数
   const roomItemCountMap = useMemo(() => {
@@ -444,6 +495,8 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                         ...prev,
                         name: p.name,
                         unit: p.unit,
+                        // 手動で区分を切り替えていない新規追加時は、候補の品名から自動判定
+                        kind: !editingId && !kindTouched ? defaultEquipmentKind(p.name, prev.category || itemType) : prev.kind,
                       }));
                     }}
                   >
@@ -478,7 +531,13 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
               <select
                 className="mt-1 block w-full rounded-md border bg-background p-2 text-sm"
                 value={formData.category || itemType}
-                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                onChange={(e) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    category: e.target.value,
+                    kind: !editingId && !kindTouched ? defaultEquipmentKind(prev.name, e.target.value) : prev.kind,
+                  }))
+                }
               >
                 {ITEM_TYPES.map((t) => (
                   <option key={t.key} value={t.key}>
@@ -486,6 +545,37 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+
+          {/* 区分（消耗品 / 常設品） */}
+          <div>
+            <Label className="text-xs font-semibold">区分</Label>
+            <div className="mt-1 grid grid-cols-2 gap-1.5">
+              {EQUIPMENT_KINDS.map((k) => {
+                const selected = formData.kind === k.key;
+                return (
+                  <button
+                    key={k.key}
+                    type="button"
+                    aria-pressed={selected}
+                    className={`rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                      selected
+                        ? k.key === "consumable"
+                          ? "border-sky-500 bg-sky-50 text-sky-900 dark:bg-sky-950/40 dark:text-sky-200"
+                          : "border-emerald-500 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200"
+                        : "bg-muted/40 text-muted-foreground hover:bg-muted"
+                    }`}
+                    onClick={() => {
+                      setKindTouched(true);
+                      setFormData((f) => ({ ...f, kind: k.key }));
+                    }}
+                  >
+                    <span className="block text-xs font-bold">{k.label}</span>
+                    <span className="block text-[10px] leading-tight opacity-80">{k.hint}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -503,7 +593,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
           {/* 数量 ＆ 単位 */}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <Label className="text-xs font-semibold">数量</Label>
+              <Label className="text-xs font-semibold">{formData.kind === "fixed" ? "設置数" : "数量"}</Label>
               <div className="flex items-center gap-1 mt-1">
                 <Button
                   type="button"
@@ -559,6 +649,12 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
               </div>
             </div>
           </div>
+
+          {formData.kind === "fixed" && (
+            <p className="text-[11px] text-muted-foreground -mt-2">
+              常設品は一覧で「設置済み」と表示され、誤タップで数量は変わりません（数量はこの画面から変更できます）。
+            </p>
+          )}
 
           {/* 詳細設定トグル */}
           <div>
@@ -694,6 +790,181 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
           </div>
         </div>
       </>
+    );
+  };
+
+  // 備品カード（消耗品は −/＋ カウンター、常設品は「設置済み」バッジ）
+  const renderItemCard = (item: EquipmentItem, kind: EquipmentKind) => {
+    const isConsumable = kind === "consumable";
+    const isZero = isConsumable && item.quantity === 0;
+    const unit = item.unit || "個";
+    const roomName =
+      rooms.find((room) => room.id === equipmentRoomId(item))?.name ||
+      rooms.filter((room) => sharedRooms(item).includes(room.id)).map((room) => room.name).join("・") ||
+      "共通";
+
+    return (
+      <Card
+        key={item.id}
+        className={`transition-all border ${
+          isZero
+            ? "border-l-4 border-l-rose-500 bg-rose-50/40 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/50 shadow-sm"
+            : "hover:border-primary/30 shadow-sm"
+        }`}
+      >
+        <CardContent className="p-3">
+          <div className="flex items-center justify-between gap-2">
+            {/* 左側：品名・ルーム・メモ */}
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-foreground">{item.name}</span>
+                <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 font-normal bg-muted/60">
+                  {roomName}
+                </Badge>
+                {isZero && (
+                  <Badge variant="destructive" className="text-[10px] px-1.5 py-0 h-4 font-bold bg-rose-500">
+                    在庫切れ
+                  </Badge>
+                )}
+              </div>
+
+              {item.notes && (
+                <p className="text-xs text-muted-foreground mt-0.5 truncate">{item.notes}</p>
+              )}
+
+              {item.custom_fields && Object.keys(equipmentProperties(item.custom_fields)).length > 0 && (
+                <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
+                  {Object.entries(equipmentProperties(item.custom_fields)).map(([k, v]) => (
+                    <span key={k} className="text-[11px] text-muted-foreground">
+                      <span className="font-medium text-foreground/80">{k}:</span> {String(v)}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 右側：数量表示・アクション */}
+            <div className="flex items-center gap-2 shrink-0">
+              {isConsumable ? (
+                /* クイック数量変更（消耗品のみ） */
+                <div className="flex items-center bg-background rounded-lg border shadow-sm p-0.5">
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7 rounded-md hover:bg-muted"
+                    disabled={item.quantity <= 0 || updatingQuantityId === item.id}
+                    onClick={() => handleQuantityChange(item, -1)}
+                    aria-label="1減らす"
+                  >
+                    <Minus size={13} />
+                  </Button>
+
+                  <button
+                    type="button"
+                    className="min-w-[3.6rem] px-1.5 py-0.5 text-center hover:bg-muted/50 rounded transition-colors"
+                    title="タップして数値を直接入力"
+                    onClick={() => {
+                      setDirectEditItem(item);
+                      setDirectQuantityInput(String(item.quantity));
+                    }}
+                  >
+                    <span
+                      className={`text-sm font-extrabold tabular-nums ${
+                        isZero ? "text-rose-600 dark:text-rose-400" : "text-foreground"
+                      }`}
+                    >
+                      {item.quantity}
+                    </span>
+                    <span className="text-[11px] text-muted-foreground ml-0.5">{unit}</span>
+                  </button>
+
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-7 w-7 rounded-md hover:bg-muted"
+                    disabled={updatingQuantityId === item.id}
+                    onClick={() => handleQuantityChange(item, 1)}
+                    aria-label="1増やす"
+                  >
+                    <Plus size={13} />
+                  </Button>
+                </div>
+              ) : (
+                /* 常設品は誤タップで数量が変わらないようバッジ表示（数量変更は編集から） */
+                <Badge
+                  variant="outline"
+                  className={`text-[11px] px-2 py-1 h-7 font-semibold whitespace-nowrap ${
+                    item.quantity > 0
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
+                      : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                  }`}
+                >
+                  {item.quantity > 0 ? `設置済み（${item.quantity}${unit}）` : `未設置（0${unit}）`}
+                </Badge>
+              )}
+
+              {/* 編集・削除 */}
+              <div className="flex items-center">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                  onClick={() => openEdit(item)}
+                  aria-label="編集"
+                >
+                  <Pencil size={13} />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                  onClick={() => handleDelete(item.id, item.name)}
+                  aria-label="削除"
+                >
+                  <Trash2 size={13} />
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* マニュアル画像サムネイル */}
+          {item.manual_images && item.manual_images.length > 0 && (
+            <div className="mt-2 pt-2 border-t flex flex-wrap gap-1.5">
+              {item.manual_images.map((url) => (
+                <a key={url} href={url} target="_blank" rel="noopener noreferrer">
+                  <img
+                    src={url}
+                    alt="マニュアル"
+                    className="w-12 h-12 object-cover rounded border hover:opacity-80 transition-opacity"
+                  />
+                </a>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    );
+  };
+
+  // タブ内の見出し付きブロック（消耗品／常設品）
+  const renderKindSection = (kind: EquipmentKind, list: EquipmentItem[]) => {
+    const isConsumable = kind === "consumable";
+    return (
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex items-center gap-1.5">
+            <span className={`h-2 w-2 rounded-full ${isConsumable ? "bg-sky-500" : "bg-emerald-500"}`} />
+            <h3 className="text-xs font-bold text-foreground">
+              {isConsumable ? "消耗品（減っていくもの）" : "常設品（設置済みのもの）"}
+            </h3>
+            <span className="text-[11px] text-muted-foreground">{list.length}件</span>
+          </div>
+          <span className="text-[10px] text-muted-foreground">
+            {isConsumable ? "− / ＋ で在庫を増減" : "数量は編集から変更"}
+          </span>
+        </div>
+        {list.map((item) => renderItemCard(item, kind))}
+      </div>
     );
   };
 
@@ -838,6 +1109,46 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
           </div>
         </div>}
 
+        {/* 種類（消耗品／常設品）の切り替えフィルター（ルーム絞り込みのすぐ下・消耗品を扱うタブを除く） */}
+        {activeTab !== "rooms" && !isPerRoomSupplyCategory(activeTab) && (
+          <div className="mb-4">
+            <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+              種類で絞り込み
+            </span>
+            <div className="flex gap-1.5 mt-1.5">
+              {([
+                { key: "all", label: "すべて" },
+                { key: "consumable", label: "消耗品" },
+                { key: "fixed", label: "常設品" },
+              ] as Array<{ key: "all" | EquipmentKind; label: string }>).map((opt) => {
+                const selected = kindFilter === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    aria-pressed={selected}
+                    className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all border ${
+                      selected
+                        ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                        : "bg-muted/50 hover:bg-muted text-foreground border-transparent"
+                    }`}
+                    onClick={() => setKindFilter(opt.key)}
+                  >
+                    <span>{opt.label}</span>
+                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                      selected
+                        ? "bg-primary-foreground/20 text-primary-foreground"
+                        : "bg-background text-muted-foreground border"
+                    }`}>
+                      {kindCounts[opt.key]}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* 3. メインタブ（ルーム設定 ＆ 各備品カテゴリ） */}
         <Tabs
           value={activeTab}
@@ -880,14 +1191,25 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                 </TabsContent>
               );
             }
-            // 絞り込みアイテム
-            const typeItems = items.filter(
+            // 絞り込みアイテム（ルーム×種類）
+            const roomMatchedItems = items.filter(
               (i) =>
                 equipmentCategory(i.name, i.item_type) === key &&
                 (roomFilter === "all" ||
                   (roomFilter === "unassigned"
                     ? !equipmentRoomId(i)
                     : equipmentRoomId(i) === roomFilter || sharedRooms(i).includes(roomFilter)))
+            );
+            const typeItems = roomMatchedItems.filter(
+              (i) =>
+                kindFilter === "all" ||
+                equipmentKind(i, equipmentCategory(i.name, i.item_type)) === kindFilter
+            );
+            const consumableItems = typeItems.filter(
+              (i) => equipmentKind(i, equipmentCategory(i.name, i.item_type)) === "consumable"
+            );
+            const fixedItems = typeItems.filter(
+              (i) => equipmentKind(i, equipmentCategory(i.name, i.item_type)) === "fixed"
             );
             return (
               <TabsContent key={key} value={key} className="space-y-3">
@@ -924,7 +1246,9 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                 ) : typeItems.length === 0 ? (
                   <Card>
                     <CardContent className="py-10 text-center text-muted-foreground text-sm">
-                      登録されている{label}はありません
+                      {kindFilter === "all"
+                        ? `登録されている${label}はありません`
+                        : `条件に合う${label}（${kindFilter === "consumable" ? "消耗品" : "常設品"}）はありません`}
                       <div className="mt-2">
                         <Button size="sm" variant="outline" onClick={() => openAdd(key)}>
                           ＋ {label}を追加する
@@ -933,154 +1257,9 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                     </CardContent>
                   </Card>
                 ) : (
-                  <div className="space-y-2">
-                    {typeItems.map((item) => {
-                      const isZero = item.quantity === 0;
-                      const roomName =
-                        rooms.find((room) => room.id === equipmentRoomId(item))?.name ||
-                        rooms.filter((room) => sharedRooms(item).includes(room.id)).map((room) => room.name).join("・") ||
-                        "共通";
-
-                      return (
-                        <Card
-                          key={item.id}
-                          className={`transition-all border ${
-                            isZero
-                              ? "border-l-4 border-l-rose-500 bg-rose-50/40 dark:bg-rose-950/20 border-rose-200 dark:border-rose-900/50 shadow-sm"
-                              : "hover:border-primary/30 shadow-sm"
-                          }`}
-                        >
-                          <CardContent className="p-3">
-                            <div className="flex items-center justify-between gap-2">
-                              {/* 左側：品名・ルーム・メモ */}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <span className="font-bold text-sm text-foreground">
-                                    {item.name}
-                                  </span>
-                                  <Badge
-                                    variant="outline"
-                                    className="text-[10px] px-1.5 py-0 h-4 font-normal bg-muted/60"
-                                  >
-                                    {roomName}
-                                  </Badge>
-                                  {isZero && (
-                                    <Badge
-                                      variant="destructive"
-                                      className="text-[10px] px-1.5 py-0 h-4 font-bold bg-rose-500"
-                                    >
-                                      在庫切れ
-                                    </Badge>
-                                  )}
-                                </div>
-
-                                {item.notes && (
-                                  <p className="text-xs text-muted-foreground mt-0.5 truncate">
-                                    {item.notes}
-                                  </p>
-                                )}
-
-                                {item.custom_fields && Object.keys(equipmentProperties(item.custom_fields)).length > 0 && (
-                                  <div className="mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
-                                    {Object.entries(equipmentProperties(item.custom_fields)).map(([k, v]) => (
-                                      <span key={k} className="text-[11px] text-muted-foreground">
-                                        <span className="font-medium text-foreground/80">{k}:</span> {String(v)}
-                                      </span>
-                                    ))}
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* 右側：±ボタン付き数量カウンター ＆ アクション */}
-                              <div className="flex items-center gap-2 shrink-0">
-                                {/* クイック数量変更 */}
-                                <div className="flex items-center bg-background rounded-lg border shadow-sm p-0.5">
-                                  <Button
-                                    size="icon"
-                                    variant="ghost"
-                                    className="h-7 w-7 rounded-md hover:bg-muted"
-                                    disabled={item.quantity <= 0 || updatingQuantityId === item.id}
-                                    onClick={() => handleQuantityChange(item, -1)}
-                                    aria-label="1減らす"
-                                  >
-                                    <Minus size={13} />
-                                  </Button>
-
-                                  <button
-                                    type="button"
-                                    className="min-w-[3.6rem] px-1.5 py-0.5 text-center hover:bg-muted/50 rounded transition-colors"
-                                    title="タップして数値を直接入力"
-                                    onClick={() => {
-                                      setDirectEditItem(item);
-                                      setDirectQuantityInput(String(item.quantity));
-                                    }}
-                                  >
-                                    <span
-                                      className={`text-sm font-extrabold tabular-nums ${
-                                        isZero ? "text-rose-600 dark:text-rose-400" : "text-foreground"
-                                      }`}
-                                    >
-                                      {item.quantity}
-                                    </span>
-                                    <span className="text-[11px] text-muted-foreground ml-0.5">
-                                      {item.unit || "個"}
-                                    </span>
-                                  </button>
-
-                                  <Button
-                                    size="icon"
-                                    variant="ghost"
-                                    className="h-7 w-7 rounded-md hover:bg-muted"
-                                    disabled={updatingQuantityId === item.id}
-                                    onClick={() => handleQuantityChange(item, 1)}
-                                    aria-label="1増やす"
-                                  >
-                                    <Plus size={13} />
-                                  </Button>
-                                </div>
-
-                                {/* 編集・削除 */}
-                                <div className="flex items-center">
-                                  <Button
-                                    size="icon"
-                                    variant="ghost"
-                                    className="h-7 w-7 text-muted-foreground hover:text-foreground"
-                                    onClick={() => openEdit(item)}
-                                    aria-label="編集"
-                                  >
-                                    <Pencil size={13} />
-                                  </Button>
-                                  <Button
-                                    size="icon"
-                                    variant="ghost"
-                                    className="h-7 w-7 text-muted-foreground hover:text-destructive"
-                                    onClick={() => handleDelete(item.id, item.name)}
-                                    aria-label="削除"
-                                  >
-                                    <Trash2 size={13} />
-                                  </Button>
-                                </div>
-                              </div>
-                            </div>
-
-                            {/* マニュアル画像サムネイル */}
-                            {item.manual_images && item.manual_images.length > 0 && (
-                              <div className="mt-2 pt-2 border-t flex flex-wrap gap-1.5">
-                                {item.manual_images.map((url) => (
-                                  <a key={url} href={url} target="_blank" rel="noopener noreferrer">
-                                    <img
-                                      src={url}
-                                      alt="マニュアル"
-                                      className="w-12 h-12 object-cover rounded border hover:opacity-80 transition-opacity"
-                                    />
-                                  </a>
-                                ))}
-                              </div>
-                            )}
-                          </CardContent>
-                        </Card>
-                      );
-                    })}
+                  <div className="space-y-4">
+                    {consumableItems.length > 0 && renderKindSection("consumable", consumableItems)}
+                    {fixedItems.length > 0 && renderKindSection("fixed", fixedItems)}
                   </div>
                 )}
 
