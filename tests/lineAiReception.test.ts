@@ -676,3 +676,21 @@ test("プロンプトに到着時間の連絡への即答ルールが入って�
   assert.match(system, /handoff は false/);
 });
 
+test("「ご予約確定後にお伝えします」は確定の決まり文に差し替えず、場所の案内と到着連絡を一緒に返せる", () => {
+  const location = locationReplyForRoom("艶月");
+  assert.match(location, /ご予約確定後にお伝えいたします/);
+  assert.equal(guardReply(location, false), location);
+  assert.equal(guardReply("ご予約を確定しました！", false), SAFE_RESERVATION_REPLY);
+  assert.equal(guardReply("ご予約確定まで今しばらくお待ちください。", false), "ご予約確定まで今しばらくお待ちください。");
+  const combined = applyArrivalNotice({
+    lastText: "5分遅れそうです。場所はどこですか？",
+    reply: guardReply(location, false),
+    handoff: false,
+    handoffReason: null,
+    intent: "faq",
+  });
+  assert.ok(combined);
+  assert.equal(combined.reply, `${ARRIVAL_LATE_REPLY}\n${location}`);
+  assert.equal(combined.handoff, false);
+});
+
