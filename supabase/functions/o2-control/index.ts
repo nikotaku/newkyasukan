@@ -440,6 +440,7 @@ async function profilePhoto(raw: string) {
       "lh3.googleusercontent.com",
       "drive.google.com",
       "cdn2-caskan.com",
+      "media.enka-salon.jp",
       "imrxzkivwrkqbhqfbbes.supabase.co",
     ].includes(u.hostname);
   let url = new globalThis.URL(raw);

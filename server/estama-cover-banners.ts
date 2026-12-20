@@ -45,6 +45,7 @@ function renderDomains() {
   const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   if (supabaseUrl) hosts.add(new URL(supabaseUrl).hostname);
   else hosts.add("imrxzkivwrkqbhqfbbes.supabase.co");
+  hosts.add(process.env.R2_PUBLIC_URL ? new URL(process.env.R2_PUBLIC_URL).hostname : "media.enka-salon.jp");
   return [...hosts];
 }
 

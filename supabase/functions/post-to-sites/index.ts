@@ -854,8 +854,10 @@ async function postToO2(loginId: string, password: string, post: PostRecord) {
 
 async function downloadImage(rawUrl: string, index: number) {
   const url = new URL(rawUrl);
+  const r2Host = (Deno.env.get("R2_PUBLIC_URL") || "https://media.enka-salon.jp").replace(/^https?:\/\//, "").split("/")[0];
   const allowed = url.protocol === "https:" && (
     url.hostname.endsWith(".supabase.co") ||
+    url.hostname === r2Host ||
     url.hostname === "drive.google.com" ||
     url.hostname === "storage.googleapis.com"
   );

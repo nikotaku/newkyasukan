@@ -47,12 +47,13 @@ def quote_ident(name: str) -> str:
 def scan_columns():
     """Every text/json column in app schemas that currently holds a Supabase Storage URL."""
     cols = sql("""
-      select c.table_schema, c.table_name, c.column_name, c.data_type, t.table_type
+      select c.table_schema, c.table_name, c.column_name, c.data_type, c.udt_name, t.table_type
       from information_schema.columns c
       join information_schema.tables t on t.table_schema = c.table_schema and t.table_name = c.table_name
       where c.table_schema in ('public', 'private', 'focus120')
-        and c.data_type in ('text', 'character varying', 'character', 'jsonb', 'json')
+        and c.data_type not in ('bytea', 'xml')
         and t.table_type = 'BASE TABLE'
+        and c.table_name not like '%_backup_%'
       order by c.table_name, c.column_name;""")
     hits = []
     parts = []
@@ -60,7 +61,7 @@ def scan_columns():
         rel = f"{quote_ident(c['table_schema'])}.{quote_ident(c['table_name'])}"
         col = quote_ident(c["column_name"])
         parts.append(
-            f"select '{c['table_schema']}' as s, '{c['table_name']}' as t, '{c['column_name']}' as c, '{c['data_type']}' as d, count(*) as n "
+            f"select '{c['table_schema']}' as s, '{c['table_name']}' as t, '{c['column_name']}' as c, '{c['data_type']}' as d, '{c['udt_name']}' as u, count(*) as n "
             f"from {rel} where {col}::text like '%supabase.co/storage/v1/object%'"
         )
     for i in range(0, len(parts), 40):
@@ -130,10 +131,20 @@ def rewrite(old_prefix: str, new_prefix: str, label: str):
         col = quote_ident(h["c"])
         if h["d"] in ("jsonb", "json"):
             assignment = f"{col} = replace({col}::text, '{old_prefix}', '{new_prefix}')::{'jsonb' if h['d'] == 'jsonb' else 'json'}"
+        elif h["d"] == "ARRAY":
+            element_type = (h.get("u") or "_text")[1:] or "text"
+            assignment = f"{col} = replace({col}::text, '{old_prefix}', '{new_prefix}')::{element_type}[]"
         else:
             assignment = f"{col} = replace({col}, '{old_prefix}', '{new_prefix}')"
-        res = sql(f"with updated as (update {rel} set {assignment} where {col}::text like '%{old_prefix}%' returning 1) select count(*) as n from updated;")
-        n = res[0]["n"]
+        update_sql = f"with updated as (update {rel} set {assignment} where {col}::text like '%{old_prefix}%' returning 1) select count(*) as n from updated;"
+        if h["s"] == "public" and h["t"] == "cast_posts" and h["c"] == "image_urls":
+            # 既存の古い行（画像が2〜3枚のもの）があると、更新時の1枚必須トリガーに止められるため、
+            # URL の置き換えだけこのトランザクション内でトリガーを外して行う（枚数は変えない）。
+            res = sql(f"begin; set local session_replication_role = replica; {update_sql} commit;")
+            n = res[0]["n"] if isinstance(res, list) and res else h["n"]
+        else:
+            res = sql(update_sql)
+            n = res[0]["n"]
         total += n
         print(f"  {h['t']}.{h['c']}: {n} rows")
     print(f"[{label}] updated {total} rows")

@@ -36,8 +36,10 @@ function normalizePhotoUrl(raw: string) {
   const url = new URL(normalized);
   if (url.protocol !== "https:") throw new Error("写真URLはHTTPSのみ利用できます");
   const supabaseHost = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const r2Host = process.env.R2_PUBLIC_URL ? new URL(process.env.R2_PUBLIC_URL).hostname : "media.enka-salon.jp";
   const allowedHosts = new Set([
     "drive.google.com", "storage.googleapis.com", "img.estama.jp", "cdn2-caskan.com",
+    r2Host,
     ...(supabaseHost ? [new URL(supabaseHost).hostname] : []),
   ]);
   if (!allowedHosts.has(url.hostname) && !url.hostname.endsWith(".supabase.co")) {
