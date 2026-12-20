@@ -583,7 +583,7 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
     return (
       <button
         type="button"
-        className={`${compact ? "h-7" : "h-9"} inline-flex items-center rounded border px-2 text-[11px] font-medium transition-colors ${
+        className={`${compact ? "h-8 sm:h-7 px-2.5 sm:px-2" : "h-9 px-2"} inline-flex items-center rounded border text-[11px] font-medium transition-colors ${
           registered
             ? "border-emerald-300 text-emerald-700 hover:bg-emerald-50"
             : "border-amber-300 text-amber-700 hover:bg-amber-50"
@@ -1223,19 +1223,25 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
                             const unpaid = !!rec && !rec.is_paid;
                             const isEditing = !!rec && editingExpenseId === rec.id;
                             return (
-                            <div key={item} className={`px-4 py-3 flex items-center justify-between gap-3 ${isEditing ? "flex-wrap sm:flex-nowrap" : ""}`}>
-                              <span className="text-sm flex items-center gap-2 min-w-0 flex-1">
-                                {unpaid
-                                  ? <AlertCircle size={14} className="text-amber-500 shrink-0" />
-                                  : <CheckCircle size={14} className="text-green-600 shrink-0" />}
-                                <span className="truncate">{item}</span>
-                                {item === "ラズルーム水道代" && rec?.description === "支払い不要" && (
-                                  <span className="shrink-0 text-xs text-muted-foreground">支払い不要</span>
+                            <div key={item} className="px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                              {/* モバイル：上段に項目名＋金額／PC：項目名を左端に */}
+                              <div className="flex items-start justify-between gap-2 sm:contents">
+                                <span className="text-sm flex items-start gap-2 min-w-0 flex-1 sm:items-center">
+                                  {unpaid
+                                    ? <AlertCircle size={14} className="text-amber-500 shrink-0 mt-0.5 sm:mt-0" />
+                                    : <CheckCircle size={14} className="text-green-600 shrink-0 mt-0.5 sm:mt-0" />}
+                                  <span className="break-words min-w-0 sm:truncate">{item}</span>
+                                  {item === "ラズルーム水道代" && rec?.description === "支払い不要" && (
+                                    <span className="shrink-0 text-xs text-muted-foreground">支払い不要</span>
+                                  )}
+                                  {unpaid && <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700">未払い</span>}
+                                </span>
+                                {rec && !isEditing && (
+                                  <span className="font-bold tabular-nums shrink-0">{yen(sumFor(item))}</span>
                                 )}
-                                {unpaid && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 shrink-0">未払い</span>}
-                              </span>
+                              </div>
                               {rec && isEditing ? (
-                                <span className="flex w-full items-center justify-end gap-1.5 shrink-0 sm:w-auto">
+                                <span className="flex items-center justify-end gap-1.5 shrink-0">
                                   <Input
                                     type="number"
                                     inputMode="numeric"
@@ -1243,7 +1249,7 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
                                     step="1"
                                     autoFocus
                                     aria-label={`${item}の金額`}
-                                    className="w-24 h-8 px-2 text-sm text-right font-bold tabular-nums"
+                                    className="w-32 sm:w-24 h-8 px-2 text-sm text-right font-bold tabular-nums"
                                     value={editingAmount}
                                     onChange={(e) => setEditingAmount(e.target.value)}
                                     onKeyDown={(e) => {
@@ -1271,33 +1277,28 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
                                     取消
                                   </Button>
                                 </span>
-                              ) : (
+                              ) : rec ? (
                                 <span className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
-                                  <span className="font-bold tabular-nums">{yen(sumFor(item))}</span>
-                                  {rec && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        aria-label={`${item}の金額を編集`}
-                                        className="inline-flex items-center gap-1 text-[11px] px-1.5 sm:px-2 py-0.5 rounded border border-primary/30 text-primary hover:bg-primary/5 transition-colors"
-                                        onClick={() => startEditingExpense(rec)}
-                                        title="金額を編集"
-                                      >
-                                        <Pencil size={11} /><span className="hidden sm:inline">編集</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        className="text-[11px] px-2 py-0.5 rounded border border-muted-foreground/30 text-muted-foreground hover:bg-muted transition-colors"
-                                        onClick={() => handleTogglePaid(rec)}
-                                        title={unpaid ? "支払済みにする" : "未払いに戻す"}
-                                      >
-                                        {unpaid ? "支払済みに" : "未払いに"}
-                                      </button>
-                                      {renderPaymentDestinationButton(item, true)}
-                                    </>
-                                  )}
+                                  <button
+                                    type="button"
+                                    aria-label={`${item}の金額を編集`}
+                                    className="inline-flex items-center gap-1 text-[11px] px-2 py-1.5 sm:px-2 sm:py-0.5 rounded border border-primary/30 text-primary hover:bg-primary/5 transition-colors"
+                                    onClick={() => startEditingExpense(rec)}
+                                    title="金額を編集"
+                                  >
+                                    <Pencil size={11} /><span className="sm:hidden">編集</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="text-[11px] px-2.5 py-1.5 sm:px-2 sm:py-0.5 rounded border border-muted-foreground/30 text-muted-foreground hover:bg-muted transition-colors"
+                                    onClick={() => handleTogglePaid(rec)}
+                                    title={unpaid ? "支払済みにする" : "未払いに戻す"}
+                                  >
+                                    {unpaid ? "支払済みに" : "未払いに"}
+                                  </button>
+                                  {renderPaymentDestinationButton(item, true)}
                                 </span>
-                              )}
+                              ) : null}
                             </div>
                             );
                           })}
@@ -1353,25 +1354,29 @@ export default function SalesMonthlyClosing({ embedded = false, focusExpenses = 
                       ) : (
                         <div className="divide-y">
                           {variableRecs.map((r) => (
-                            <div key={r.id} className="px-4 py-2.5 flex items-center justify-between gap-3">
-                              <span className="text-sm min-w-0 flex items-center gap-2">
-                                <span className="truncate">{r.category}</span>
-                                <span className="text-xs text-muted-foreground shrink-0">{format(new Date(r.date), "M/d", { locale: ja })}</span>
-                                {!r.is_paid && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 shrink-0">未払い</span>}
-                              </span>
-                              <span className="flex items-center gap-2.5 shrink-0">
+                            <div key={r.id} className="px-4 py-2.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                              {/* モバイル：上段に項目名＋金額／PC：項目名を左端に */}
+                              <div className="flex items-start justify-between gap-2 sm:contents">
+                                <span className="text-sm min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1 flex-1 sm:flex-nowrap">
+                                  <span className="break-words min-w-0 sm:truncate">{r.category}</span>
+                                  <span className="text-xs text-muted-foreground shrink-0">{format(new Date(r.date), "M/d", { locale: ja })}</span>
+                                  {!r.is_paid && <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 shrink-0">未払い</span>}
+                                </span>
+                                <span className="font-semibold tabular-nums shrink-0">{yen(r.amount)}</span>
+                              </div>
+                              <span className="flex items-center justify-end gap-2.5 shrink-0">
                                 <button
-                                  className="text-[11px] px-2 py-0.5 rounded border border-muted-foreground/30 text-muted-foreground hover:bg-muted transition-colors"
+                                  className="text-[11px] px-2.5 py-1.5 sm:px-2 sm:py-0.5 rounded border border-muted-foreground/30 text-muted-foreground hover:bg-muted transition-colors"
                                   onClick={() => handleTogglePaid(r)}
                                   title={!r.is_paid ? "支払済みにする" : "未払いに戻す"}
                                 >
                                   {!r.is_paid ? "支払済みに" : "未払いに"}
                                 </button>
-                                <span className="font-semibold tabular-nums">{yen(r.amount)}</span>
                                 <button
-                                  className="text-muted-foreground hover:text-destructive transition-colors"
+                                  className="text-muted-foreground hover:text-destructive transition-colors p-1 -m-1"
                                   onClick={() => handleDeleteVariable(r.id)}
                                   title="削除"
+                                  aria-label={`${r.category}を削除`}
                                 >
                                   <Trash2 size={14} />
                                 </button>
