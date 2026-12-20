@@ -273,14 +273,27 @@ Deno.serve(async (req: Request) => {
     if (formData.get("action") === "status") {
       const { data: settings } = await admin.from("shop_settings").select("business_day_start")
         .eq("store_id", cast.store_id).limit(1).maybeSingle();
-      const { data, error } = await admin.from("cleaning_checklists")
-        .select("id,date,notification_status,completed_at")
-        .eq("cast_id", cast.id).eq("store_id", cast.store_id)
-        .eq("date", currentBusinessDate(settings?.business_day_start || null))
-        .not("room_photo_path", "is", null).not("completed_at", "is", null)
-        .order("completed_at", { ascending: false }).limit(1).maybeSingle();
+      const statusBusinessDate = currentBusinessDate(settings?.business_day_start || null);
+      const [{ data, error }, { data: drainCheck }] = await Promise.all([
+        admin.from("cleaning_checklists")
+          .select("id,date,notification_status,completed_at")
+          .eq("cast_id", cast.id).eq("store_id", cast.store_id)
+          .eq("date", statusBusinessDate)
+          .not("room_photo_path", "is", null).not("completed_at", "is", null)
+          .order("completed_at", { ascending: false }).limit(1).maybeSingle(),
+        // 退勤前の排水口チェック（写真1枚）。無いと清掃完了報告は送れない
+        admin.from("drain_photo_checks")
+          .select("id,submitted_at")
+          .eq("cast_id", cast.id).eq("business_date", statusBusinessDate)
+          .maybeSingle(),
+      ]);
       if (error) return jsonResponse({ error: "清掃報告の状態を確認できませんでした" }, 500);
-      return jsonResponse({ success: true, report: data });
+      return jsonResponse({
+        success: true,
+        report: data,
+        drain_submitted: Boolean(drainCheck),
+        drain_submitted_at: drainCheck?.submitted_at ?? null,
+      });
     }
     if (!UUID_V4_PATTERN.test(reportId)) return jsonResponse({ error: "無効な報告番号です" }, 400);
 
@@ -307,6 +320,20 @@ Deno.serve(async (req: Request) => {
 
     let report = existingData as CleaningReportRecord | null;
     if (!report) {
+      // 退勤前の排水口チェック（お風呂の排水口の写真1枚）が済んでいないと清掃完了報告＝退勤完了できない
+      const { data: drainCheck, error: drainCheckError } = await admin
+        .from("drain_photo_checks")
+        .select("id")
+        .eq("cast_id", cast.id)
+        .eq("business_date", businessDate)
+        .maybeSingle();
+      if (drainCheckError) {
+        console.error("Drain check lookup failed", { code: drainCheckError.code });
+        return jsonResponse({ error: "排水口チェックの状態を確認できませんでした" }, 500);
+      }
+      if (!drainCheck) {
+        return jsonResponse({ error: "退勤前に「排水口チェック」の写真を送信してください", code: "drain_check_required" }, 400);
+      }
       if (formData.get("laundry_started") !== "true" || formData.get("trash_taken_out") !== "true"
         || formData.get("floor_wiped") !== "true" || formData.get("drain_cleaned") !== "true"
         || formData.get("bath_drain_net_replaced") !== "true") {

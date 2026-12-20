@@ -14,6 +14,7 @@ import { toExtTime } from "@/lib/timeFormat";
 import { getCastBookingUrl, getCustomDomainBaseUrl } from "@/lib/bookingUrl";
 import { ja } from "date-fns/locale";
 import { TherapistCleaningStatus } from "@/components/therapist/TherapistCleaningStatus";
+import { TherapistDrainCheckCard } from "@/components/therapist/TherapistDrainCheckCard";
 import { TherapistSalesPanel } from "@/components/therapist/TherapistSalesPanel";
 import { allowPageZoom } from "@/lib/viewportZoomLock";
 import { useTherapistAppManifest } from "@/hooks/useTherapistAppManifest";
@@ -650,6 +651,7 @@ export default function TherapistPortal() {
         {view === "menu" && (
           <div className="space-y-4">
 
+          {token && <TherapistDrainCheckCard token={token} businessDate={businessDate} revision={cleaningRevision} />}
           {token && <TherapistCleaningStatus token={token} businessDate={businessDate} revision={cleaningRevision} />}
 
           {/* 予約の通知（マイページのスマホ通知）。未設定なら目立たせる */}

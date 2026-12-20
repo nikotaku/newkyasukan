@@ -1,8 +1,9 @@
 import { Link, Navigate } from "react-router-dom";
 import { useSupplyAlerts } from "@/hooks/useSupplyAlerts";
-import { Bell, ShoppingCart, AlertTriangle, RefreshCw, ChevronRight } from "lucide-react";
+import { Bell, Bath, ShoppingCart, AlertTriangle, RefreshCw, ChevronRight } from "lucide-react";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { AdminNotificationBell } from "@/components/AdminNotificationBell";
+import { DrainPhotoCheckPanel } from "@/components/DrainPhotoCheckPanel";
 import { O2ControlAlert } from "@/components/sns/O2ControlPanel";
 import { TherapistNotifyAlert } from "@/components/TherapistNotifyAlert";
 import { EstamaPendingAlert } from "@/components/EstamaPendingAlert";
@@ -29,6 +30,7 @@ export default function AdminNotices() {
         </div>
         <nav className="grid grid-cols-2 gap-2">
           <a href="#notice-alerts" className="rounded-lg border bg-card p-3 text-sm font-semibold flex items-center gap-2"><Bell size={17} />通知・アラート</a>
+          <a href="#notice-drain" className="rounded-lg border bg-card p-3 text-sm font-semibold flex items-center gap-2"><Bath size={17} />排水口チェック</a>
           <a href="#notice-shopping" className="rounded-lg border bg-card p-3 text-sm font-semibold flex items-center gap-2"><ShoppingCart size={17} />買い出し {inventory.isSuccess ? total + "件" : ""}</a>
         </nav>
         <section id="notice-alerts" className="space-y-3 scroll-mt-20">
@@ -44,6 +46,7 @@ export default function AdminNotices() {
             <Link to="/schedule-dashboard?tab=estama" className="rounded-lg border bg-card p-3 text-sm font-medium flex justify-between items-center">自動化履歴<ChevronRight size={16} /></Link>
           </div>
         </section>
+        <DrainPhotoCheckPanel storeId={storeId} />
         <section id="notice-shopping" className="space-y-3 scroll-mt-20">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-bold flex items-center gap-2"><ShoppingCart size={18} />備品不足・買い出し {inventory.isSuccess ? "（" + total + "件）" : ""}</h2>

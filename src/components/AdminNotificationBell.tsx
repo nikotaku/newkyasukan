@@ -8,7 +8,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Bell, Camera, Clock, FileText, Megaphone, Wallet, ShoppingCart } from "lucide-react";
+import { Bell, Bath, Camera, Clock, FileText, Megaphone, Wallet, ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -19,10 +19,12 @@ import { usePendingSettlements } from "@/hooks/usePendingSettlements";
 import { usePendingShiftChangeRequests } from "@/hooks/useShiftChangeRequests";
 import { usePendingProfileSubmissions } from "@/hooks/usePendingProfileSubmissions";
 import { groupPhotoSubmissionsByCast, PHOTO_SUBMISSIONS_QUERY_KEY, usePendingPhotoSubmissions } from "@/hooks/usePendingPhotoSubmissions";
+import { usePendingDrainPhotoChecks } from "@/hooks/useDrainPhotoChecks";
 import { formatShiftRange, shiftDateLabel } from "@/lib/shiftChangeRequest";
 import { pendingSettlementUrl, settlementDayLabel } from "@/lib/pendingSettlements";
 import { promotionPlanUrl, promotionReportedAt } from "@/lib/therapistPromotion";
 import { PHOTO_SUBMISSIONS_URL, photoSubmissionUrl } from "@/lib/pendingPhotoSubmissions";
+import { DRAIN_CHECK_ADMIN_URL, DRAIN_CHECK_PENDING_QUERY_KEY, formatDrainCheckTime } from "@/lib/drainCheck";
 import { PROFILE_SUBMISSIONS_URL, profileSubmissionUrl } from "@/lib/pendingProfileSubmissions";
 
 const yen = (n: number) => `¥${n.toLocaleString("ja-JP")}`;
@@ -33,15 +35,36 @@ export function AdminNotificationBell({ storeId, inline = false }: { storeId: st
   const { data: shiftChanges = [] } = usePendingShiftChangeRequests(storeId);
   const { data: profileSubmissions = [], isLoading: profilesLoading, isError: profilesError } = usePendingProfileSubmissions(storeId);
   const { data: photoSubmissions = [], isLoading: photosLoading, isError: photosError } = usePendingPhotoSubmissions(storeId);
+  const { data: drainChecks = [], isLoading: drainLoading, isError: drainError } = usePendingDrainPhotoChecks(storeId);
   const photoGroups = groupPhotoSubmissionsByCast(photoSubmissions);
   const supplyAlerts = useSupplyAlerts(storeId);
   const supplyCount = (supplyAlerts.data ?? []).reduce((sum, room) => sum + room.items.length, 0);
-  const total = settlements.length + reports.length + supplyCount + shiftChanges.length + profileSubmissions.length + photoSubmissions.length;
+  const total = settlements.length + reports.length + supplyCount + shiftChanges.length + profileSubmissions.length + photoSubmissions.length + drainChecks.length;
   // 人ごとにまとめる（同じ人が何日分か出したら1行）
   const shiftChangeGroups = [...shiftChanges.reduce((map, item) => map.set(item.cast_id, [...(map.get(item.cast_id) ?? []), item]), new Map<string, typeof shiftChanges>()).values()];
   const queryClient = useQueryClient();
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [reviewingPhotosKey, setReviewingPhotosKey] = useState<string | null>(null);
+  const [reviewingDrainId, setReviewingDrainId] = useState<string | null>(null);
+
+  // 届いた排水口チェックの写真を「確認済みにする」（status = checked にして、ベルの件数からもすぐ消す）
+  const markDrainChecked = async (id: string, castName: string) => {
+    if (!storeId) return;
+    setReviewingDrainId(id);
+    const { error } = await supabase
+      .from("drain_photo_checks" as never)
+      .update({ status: "checked", checked_at: new Date().toISOString() } as never)
+      .eq("store_id", storeId)
+      .eq("id", id)
+      .eq("status", "submitted");
+    setReviewingDrainId(null);
+    if (error) {
+      toast.error("確認済みにできませんでした。もう一度お試しください");
+      return;
+    }
+    toast.success(`${castName}さんの排水口チェックを確認済みにしました`);
+    await queryClient.invalidateQueries({ queryKey: [DRAIN_CHECK_PENDING_QUERY_KEY] });
+  };
 
   // 届いた写真を「確認済みにする」（status = reviewed にして、ベルの件数からもすぐ消す）
   const markPhotosReviewed = async (ids: string[], castName: string) => {
@@ -199,6 +222,46 @@ export function AdminNotificationBell({ storeId, inline = false }: { storeId: st
           ) : (
             <p className="px-4 py-4 text-center text-xs text-muted-foreground">未確認の写真はありません</p>
           )}
+
+          <div className="flex items-center gap-1.5 border-y bg-muted/40 px-4 py-2 text-xs font-bold">
+            <Bath size={14} className="text-primary" />
+            排水口チェック（未確認 {drainChecks.length}件）
+          </div>
+          {drainError ? <p className="p-4 text-sm text-destructive">排水口チェックの通知を取得できませんでした</p> : drainLoading ? <p className="p-4 text-sm text-muted-foreground">読み込み中…</p> : drainChecks.length ? (
+            <div className="divide-y">
+              {(inline ? drainChecks : drainChecks.slice(0, 5)).map((item) => (
+                <div key={item.id} className="px-4 py-3 hover:bg-muted/50">
+                  <Link to={DRAIN_CHECK_ADMIN_URL} className="block">
+                    <p className="text-sm font-semibold">{item.castName}さんが排水口チェックの写真を提出しました</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {item.business_date.slice(5).replace("-", "/")}
+                      {item.room_name ? ` · ${item.room_name}` : ""}
+                      {` · 提出 ${formatDrainCheckTime(item.submitted_at)}`}
+                    </p>
+                    <p className="mt-1 text-right text-[11px] font-semibold text-primary">写真を見て確認 →</p>
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={reviewingDrainId === item.id}
+                    onClick={() => void markDrainChecked(item.id, item.castName)}
+                    className="mt-1.5 text-[11px] text-muted-foreground underline underline-offset-2 hover:text-foreground disabled:opacity-50"
+                  >
+                    {reviewingDrainId === item.id ? "確認済みにしています…" : "確認済みにする"}
+                  </button>
+                </div>
+              ))}
+              {!inline && drainChecks.length > 5 && (
+                <Link to={DRAIN_CHECK_ADMIN_URL} className="block px-4 py-2 text-center text-[11px] text-muted-foreground hover:bg-muted/50">
+                  ほか{drainChecks.length - 5}件を見る
+                </Link>
+              )}
+            </div>
+          ) : (
+            <p className="px-4 py-4 text-center text-xs text-muted-foreground">未確認の排水口チェックはありません</p>
+          )}
+          <Link to={DRAIN_CHECK_ADMIN_URL} className="block border-t px-4 py-2 text-center text-[11px] font-medium text-muted-foreground hover:bg-muted/50">
+            本日の排水口チェック・未提出を見る
+          </Link>
 
           <div className="flex items-center gap-1.5 border-y bg-muted/40 px-4 py-2 text-xs font-bold">
             <Megaphone size={14} className="text-primary" />
