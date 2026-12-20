@@ -1,8 +1,8 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, FileText, Film, ImagePlus, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
 import { promotionAssetsKey, promotionAssetsTable } from "@/hooks/usePromotionAssets";
 import {
   formatAssetSize, PROMOTION_ASSET_ACCEPT, PROMOTION_ASSET_BUCKET, promotionAssetError, promotionAssetKind,
@@ -40,7 +40,7 @@ export function PromotionTaskMaterials({ storeId, planId, taskId, assets, urls, 
       const id = crypto.randomUUID();
       const path = promotionAssetPath(storeId, planId, taskId, id, file);
       const mime = promotionAssetMime(file)!;
-      const { error: uploadError } = await supabase.storage.from(PROMOTION_ASSET_BUCKET)
+      const { error: uploadError } = await r2Storage.from(PROMOTION_ASSET_BUCKET)
         .upload(path, file, { contentType: mime, cacheControl: "3600", upsert: false });
       if (uploadError) {
         toast.error(`${file.name}：保存できませんでした（${uploadError.message}）`);
@@ -52,7 +52,7 @@ export function PromotionTaskMaterials({ storeId, planId, taskId, assets, urls, 
         sort_order: assets.length + added,
       });
       if (insertError) {
-        await supabase.storage.from(PROMOTION_ASSET_BUCKET).remove([path]);
+        await r2Storage.from(PROMOTION_ASSET_BUCKET).remove([path]);
         toast.error(`${file.name}：登録できませんでした（${insertError.message}）`);
         continue;
       }
@@ -88,7 +88,7 @@ export function PromotionTaskMaterials({ storeId, planId, taskId, assets, urls, 
       setBusyId(null);
       return toast.error(`削除できませんでした：${error.message}`);
     }
-    await supabase.storage.from(PROMOTION_ASSET_BUCKET).remove([asset.storage_path]);
+    await r2Storage.from(PROMOTION_ASSET_BUCKET).remove([asset.storage_path]);
     setBusyId(null);
     toast.success("素材を削除しました");
     await refresh();

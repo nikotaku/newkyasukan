@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useRef, useState, type ChangeEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -91,9 +92,9 @@ export function PrNewsTypes({ storeId }: { storeId: string }) {
     try {
       const ext = file.type === "image/png" ? "png" : "jpg";
       const path = `pr-news/${storeId}/${imageKey.replace(/[^a-z0-9-]/gi, "_")}-${Date.now()}.${ext}`;
-      const { error } = await supabase.storage.from(BUCKET).upload(path, file, { cacheControl: "31536000", upsert: false, contentType: file.type });
+      const { error } = await r2Storage.from(BUCKET).upload(path, file, { cacheControl: "31536000", upsert: false, contentType: file.type });
       if (error) throw error;
-      await saveImage(imageKey, supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl);
+      await saveImage(imageKey, r2Storage.from(BUCKET).getPublicUrl(path).data.publicUrl);
       toast.success("画像を登録しました");
     } catch (error) {
       console.error("pr news image upload failed", error);

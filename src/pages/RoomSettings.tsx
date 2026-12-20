@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useState, useEffect, useRef } from "react";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Sidebar } from "@/components/Sidebar";
@@ -324,7 +325,7 @@ const RoomSettings = () => {
         const fileName = `${crypto.randomUUID()}.${fileExt}`;
         const filePath = `${fileName}`;
 
-        const { error: uploadError } = await supabase.storage
+        const { error: uploadError } = await r2Storage
           .from('room-photos')
           .upload(filePath, file);
 
@@ -338,7 +339,7 @@ const RoomSettings = () => {
           continue;
         }
 
-        const { data: { publicUrl } } = supabase.storage
+        const { data: { publicUrl } } = r2Storage
           .from('room-photos')
           .getPublicUrl(filePath);
 
@@ -396,14 +397,14 @@ const RoomSettings = () => {
       for (const file of Array.from(files)) {
         const fileExt = file.name.split('.').pop();
         const fileName = `${crypto.randomUUID()}.${fileExt}`;
-        const { error: uploadError } = await supabase.storage
+        const { error: uploadError } = await r2Storage
           .from('entry-photos')
           .upload(fileName, file);
         if (uploadError) {
           toast({ title: "エラー", description: `${file.name}のアップロードに失敗しました`, variant: "destructive" });
           continue;
         }
-        const { data: { publicUrl } } = supabase.storage.from('entry-photos').getPublicUrl(fileName);
+        const { data: { publicUrl } } = r2Storage.from('entry-photos').getPublicUrl(fileName);
         uploadedUrls.push(publicUrl);
       }
       if (uploadedUrls.length > 0) {

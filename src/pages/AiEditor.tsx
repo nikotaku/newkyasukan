@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { ENKA_STORE_ID } from "@/lib/storeSwitch";
@@ -29,7 +30,7 @@ const improvements = [
   "誤字・事実確認",
   "画像案を提案",
 ];
-const bucket = editorDb.storage.from("ai-editor-images");
+const bucket = r2Storage.from("ai-editor-images");
 export default function AiEditor() {
   const { user, loading: authLoading, isAdmin } = useAuth();
   const { storeId, loading } = useAdminStore();

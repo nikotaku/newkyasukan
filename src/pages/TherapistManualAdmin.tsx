@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowDown, ArrowUp, BookOpen, Loader2, Plus, Save, Trash2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
@@ -111,9 +112,9 @@ export default function TherapistManualAdmin() {
       const video = isVideoFile(file);
       const ext = file.name.split(".").pop() || (video ? "mp4" : "jpg");
       const path = `manual/${storeId}/${item.id}_${Date.now()}.${ext}`;
-      const { error } = await supabase.storage.from("entry-photos").upload(path, file, { upsert: false, contentType: file.type || undefined });
+      const { error } = await r2Storage.from("entry-photos").upload(path, file, { upsert: false, contentType: file.type || undefined });
       if (error) throw error;
-      const url = supabase.storage.from("entry-photos").getPublicUrl(path).data.publicUrl;
+      const url = r2Storage.from("entry-photos").getPublicUrl(path).data.publicUrl;
       const next = video ? { video_url: url, image_url: null } : { image_url: url, video_url: null };
       const { error: updateError } = await db.from("therapist_manual_items").update(next).eq("id", item.id);
       if (updateError) throw updateError;

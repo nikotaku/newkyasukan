@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { supabase } from "@/integrations/supabase/client";
 
 // 契約管理の契約書ファイル（非公開バケット contract-documents の <store_id>/<contract_id>/…）
@@ -28,7 +29,7 @@ export function safeStorageName(fileName: string) {
 /** 契約を消す（付いている契約書のファイルも一緒に消す） */
 export async function deleteFacilityContract(id: string, documents: ContractDocument[]) {
   if (documents.length) {
-    await supabase.storage.from(CONTRACT_DOCUMENT_BUCKET).remove(documents.map((doc) => doc.path));
+    await r2Storage.from(CONTRACT_DOCUMENT_BUCKET).remove(documents.map((doc) => doc.path));
   }
   const { error } = await supabase.from("facility_contracts").delete().eq("id", id);
   if (error) throw error;

@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { DashboardHeader } from "@/components/DashboardHeader";
@@ -50,9 +51,9 @@ function ImageField({
     for (const file of Array.from(files)) {
       const ext = file.name.split(".").pop() || "jpg";
       const path = `${SCOUT_IMAGE_DIR}/${folder}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-      const { error } = await supabase.storage.from(SCOUT_IMAGE_BUCKET).upload(path, file, { cacheControl: "31536000", contentType: file.type || undefined });
+      const { error } = await r2Storage.from(SCOUT_IMAGE_BUCKET).upload(path, file, { cacheControl: "31536000", contentType: file.type || undefined });
       if (error) { toast.error(`アップロード失敗: ${error.message}`); continue; }
-      added.push(supabase.storage.from(SCOUT_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl);
+      added.push(r2Storage.from(SCOUT_IMAGE_BUCKET).getPublicUrl(path).data.publicUrl);
     }
     setUploading(false);
     if (inputRef.current) inputRef.current.value = "";

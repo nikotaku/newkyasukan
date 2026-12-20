@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { Camera, Shirt, Sparkles, Wand2, ListChecks, Pencil, Loader2, ImagePlus, X, Check } from "lucide-react";
@@ -122,9 +123,9 @@ export default function PanelPhotoManual() {
       for (const file of Array.from(files)) {
         const ext = file.name.split(".").pop() || "jpg";
         const path = `panel-manual/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const { error } = await supabase.storage.from("knowledge-images").upload(path, file);
+        const { error } = await r2Storage.from("knowledge-images").upload(path, file);
         if (error) throw error;
-        const { data } = supabase.storage.from("knowledge-images").getPublicUrl(path);
+        const { data } = r2Storage.from("knowledge-images").getPublicUrl(path);
         urls.push(data.publicUrl);
       }
       setDraft((d) => ({ ...d, images: [...d.images, ...urls] }));

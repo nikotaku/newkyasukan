@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useCallback, useEffect, useState } from "react";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
@@ -62,7 +63,7 @@ export function EstamaProfileSyncHistory({ storeId, reloadKey }: { storeId: stri
 
     const paths = rows.map((job) => job.screenshot_path).filter((path): path is string => Boolean(path));
     if (paths.length) {
-      const { data: signed } = await supabase.storage.from(SCREENSHOT_BUCKET).createSignedUrls(paths, 60 * 60);
+      const { data: signed } = await r2Storage.from(SCREENSHOT_BUCKET).createSignedUrls(paths, 60 * 60);
       setImages(Object.fromEntries((signed || [])
         .filter((item) => item.path && item.signedUrl)
         .map((item) => [item.path as string, item.signedUrl])));

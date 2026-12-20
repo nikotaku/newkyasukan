@@ -4,6 +4,7 @@
 // 念のため therapist-uploads/<cast_id>/originals/ に同じファイル名で残す（一覧には出さない・写真を消すと一緒に消える）。
 // アップロードした写真は管理画面の通知（ベル・お知らせ）に溜めるため cast_photo_submissions へ pending で1行残す。
 // 本人が写真を消したときは、同じ写真の未確認通知も確認済みにして残さない。
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -77,15 +78,15 @@ serve(async (req) => {
       const path = `${prefix}${id}.${ext(type)}`;
       const originalPath = original ? `${prefix}originals/${id}.${ext(original.type)}` : null;
       if (original && originalPath) {
-        const { error: originalError } = await admin.storage.from(BUCKET).upload(originalPath, original.bytes, { contentType: original.type, upsert: false, cacheControl: "31536000" });
+        const { error: originalError } = await r2Storage.from(BUCKET).upload(originalPath, original.bytes, { contentType: original.type, upsert: false, cacheControl: "31536000" });
         if (originalError) throw new Error("画像をアップロードできませんでした");
       }
-      const { error: uploadError } = await admin.storage.from(BUCKET).upload(path, bytes, { contentType: type, upsert: false, cacheControl: "31536000" });
+      const { error: uploadError } = await r2Storage.from(BUCKET).upload(path, bytes, { contentType: type, upsert: false, cacheControl: "31536000" });
       if (uploadError) {
-        if (originalPath) await admin.storage.from(BUCKET).remove([originalPath]);
+        if (originalPath) await r2Storage.from(BUCKET).remove([originalPath]);
         throw new Error("画像をアップロードできませんでした");
       }
-      const url = admin.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+      const url = r2Storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
       const nextStock = [...stock, url];
       const { error: updateError } = await admin.from("casts").update({ management_photos: nextStock }).eq("id", cast.id);
       if (updateError) throw updateError;
@@ -119,7 +120,7 @@ serve(async (req) => {
       // 元の写真（マイページはどちらも JPEG で送るので同じファイル名）も一緒に消す。無ければ何もしない
       const name = path.slice(prefix.length).split("?")[0];
       const originals = name && !name.includes("/") ? [`${prefix}originals/${name}`] : [];
-      await admin.storage.from(BUCKET).remove([path, ...originals]);
+      await r2Storage.from(BUCKET).remove([path, ...originals]);
       // 消した写真の未確認通知は残さない（同じ photo_url の pending 行を確認済みにする）
       try {
         const { error: reviewError } = await admin.from("cast_photo_submissions")

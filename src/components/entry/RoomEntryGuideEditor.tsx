@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Crosshair, DoorOpen, Plus, Save, Trash2, Video, Wifi } from "lucide-react";
 import { toast } from "sonner";
@@ -7,7 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { supabase } from "@/integrations/supabase/client";
 import {
   ROOM_KEY_TYPES,
   WIFI_SECURITY_OPTIONS,
@@ -67,9 +67,9 @@ export function RoomEntryGuideEditor({ roomId, value, onChange, onSave, saving }
     try {
       const ext = file.name.split(".").pop() || (isVideoFile(file) ? "mp4" : "jpg");
       const path = `route/${roomId}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-      const { error } = await supabase.storage.from("entry-photos").upload(path, file, { upsert: true, contentType: file.type || undefined });
+      const { error } = await r2Storage.from("entry-photos").upload(path, file, { upsert: true, contentType: file.type || undefined });
       if (error) throw error;
-      const { data } = supabase.storage.from("entry-photos").getPublicUrl(path);
+      const { data } = r2Storage.from("entry-photos").getPublicUrl(path);
       updateStep(index, isVideoFile(file)
         ? { video_url: data.publicUrl, image_url: null, focus: null }
         : { image_url: data.publicUrl, video_url: null });

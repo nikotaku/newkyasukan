@@ -1,3 +1,4 @@
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { workerFailureSafety, workerPhotoCount } from "./photo-count.ts";
@@ -116,7 +117,7 @@ async function createTherapistPost(req: Request, admin: ReturnType<typeof create
   if (!cast?.id || !cast.store_id) return json(req, { error: "無効またはアーカイブ済みのリンクです" }, 401);
 
   const path = `posts/${cast.id}/${crypto.randomUUID()}-600x600.jpg`;
-  const { error: uploadError } = await admin.storage.from("cast-photos").upload(path, imageBytes, {
+  const { error: uploadError } = await r2Storage.from("cast-photos").upload(path, imageBytes, {
     cacheControl: "31536000",
     contentType: "image/jpeg",
     upsert: false,
@@ -125,7 +126,7 @@ async function createTherapistPost(req: Request, admin: ReturnType<typeof create
 
   let created = false;
   try {
-    const imageUrl = admin.storage.from("cast-photos").getPublicUrl(path).data.publicUrl;
+    const imageUrl = r2Storage.from("cast-photos").getPublicUrl(path).data.publicUrl;
     const { data: postId, error: postError } = await admin.rpc("create_therapist_post", {
       p_token: accessToken,
       p_title: title || null,
@@ -139,7 +140,7 @@ async function createTherapistPost(req: Request, admin: ReturnType<typeof create
     if (!created) {
       let cleanupError: unknown = null;
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const result = await admin.storage.from("cast-photos").remove([path]);
+        const result = await r2Storage.from("cast-photos").remove([path]);
         cleanupError = result.error;
         if (!result.error) break;
       }

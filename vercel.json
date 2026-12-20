@@ -93,6 +93,10 @@
       "destination": "/api/sitemap?image=1"
     },
     {
+      "source": "/api/r2",
+      "destination": "/api/sitemap?r2=1"
+    },
+    {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
     },

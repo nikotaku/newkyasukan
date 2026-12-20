@@ -82,3 +82,23 @@ test("パストラバーサルを含む保存先URLは削除対象にしない",
     `${origin}/storage/v1/object/public/cast-photos/posts/cast-1/%2E%2E/profile.jpg`,
   ], origin, "store-1", "cast-1"), []);
 });
+
+test("Cloudflare R2 の公開URL（media.enka-salon.jp/cast-photos/…）からも保存パスを取り出す", () => {
+  const origin = "https://project.supabase.co";
+  const storeId = "store-1";
+  const castId = "cast-1";
+  const result = castPostImagePaths([
+    `https://media.enka-salon.jp/cast-photos/admin-posts/${storeId}/${castId}/admin.jpg`,
+    "https://media.enka-salon.jp/cast-photos/posts/cast-1/therapist.jpg",
+    "https://media.enka-salon.jp/cast-photos/posts/cast-1/%E5%AE%A3%E4%BC%9D%201.jpg",
+    "https://media.enka-salon.jp/cast-photos/posts/other-cast/other.jpg",
+    "https://media.enka-salon.jp/banner-images/posts/cast-1/x.jpg",
+    "https://example.com/external.jpg",
+  ], origin, storeId, castId);
+
+  assert.deepEqual(result, [
+    `admin-posts/${storeId}/${castId}/admin.jpg`,
+    "posts/cast-1/therapist.jpg",
+    "posts/cast-1/宣伝 1.jpg",
+  ]);
+});

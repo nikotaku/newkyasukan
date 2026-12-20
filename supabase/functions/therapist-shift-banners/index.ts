@@ -1,6 +1,7 @@
 // 確定シフトの告知バナー：マイページ（本人のトークン）から、作ったバナー（HP用・スクエアのJPEG）を置く・一覧・消す。
 // 画像は banner-images（公開）の shift-banners/<store_id>/<cast_id>/<id>-hp.jpg / -square.jpg。
 // 表 therapist_shift_banners に1件残し、管理画面の HPダッシュボード「出勤告知バナー」から店長・オーナーが見る。
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -61,7 +62,7 @@ serve(async (req) => {
     if (error) throw error;
     if (!cast) return json({ error: "無効またはアーカイブ済みのリンクです" }, 401);
 
-    const publicUrl = (path: string) => admin.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    const publicUrl = (path: string) => r2Storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
     const withUrls = (row: Row) => ({ ...row, hp_url: publicUrl(row.hp_path), square_url: publicUrl(row.square_path) });
     const list = async () => {
       const { data, error: listError } = await admin.from("therapist_shift_banners")
@@ -100,9 +101,9 @@ serve(async (req) => {
       const hpPath = `${dir}/${id}-hp.jpg`;
       const squarePath = `${dir}/${id}-square.jpg`;
       for (const [path, bytes] of [[hpPath, hp], [squarePath, square]] as const) {
-        const { error: uploadError } = await admin.storage.from(BUCKET).upload(path, bytes, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" });
+        const { error: uploadError } = await r2Storage.from(BUCKET).upload(path, bytes, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" });
         if (uploadError) {
-          await admin.storage.from(BUCKET).remove([hpPath, squarePath]);
+          await r2Storage.from(BUCKET).remove([hpPath, squarePath]);
           throw new Error("バナーを保存できませんでした");
         }
       }
@@ -111,7 +112,7 @@ serve(async (req) => {
         period_label: periodLabel, theme, shift_count: shiftCount, hp_path: hpPath, square_path: squarePath,
       });
       if (insertError) {
-        await admin.storage.from(BUCKET).remove([hpPath, squarePath]);
+        await r2Storage.from(BUCKET).remove([hpPath, squarePath]);
         throw insertError;
       }
 
@@ -122,7 +123,7 @@ serve(async (req) => {
         .order("created_at", { ascending: false })
         .range(KEEP_PER_CAST, KEEP_PER_CAST + 50);
       if (old && old.length > 0) {
-        await admin.storage.from(BUCKET).remove(old.flatMap((row) => [row.hp_path, row.square_path]));
+        await r2Storage.from(BUCKET).remove(old.flatMap((row) => [row.hp_path, row.square_path]));
         await admin.from("therapist_shift_banners").delete().in("id", old.map((row) => row.id));
       }
       return json({ saved: withUrls({ id, period_start: periodStart, period_end: periodEnd, period_label: periodLabel, theme, shift_count: shiftCount, hp_path: hpPath, square_path: squarePath, created_at: new Date().toISOString() }), banners: await list() });
@@ -138,7 +139,7 @@ serve(async (req) => {
         .maybeSingle();
       if (findError) throw findError;
       if (!row) return json({ error: "このバナーは消せません" }, 404);
-      await admin.storage.from(BUCKET).remove([row.hp_path, row.square_path]);
+      await r2Storage.from(BUCKET).remove([row.hp_path, row.square_path]);
       const { error: deleteError } = await admin.from("therapist_shift_banners").delete().eq("id", id);
       if (deleteError) throw deleteError;
       return json({ banners: await list() });

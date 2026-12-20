@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { format } from "date-fns";
@@ -247,7 +248,7 @@ export default function CastPostManagement() {
     if (!paths.length) return true;
     let lastError: unknown = null;
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const { error } = await supabase.storage.from("cast-photos").remove(paths);
+      const { error } = await r2Storage.from("cast-photos").remove(paths);
       if (!error) return true;
       lastError = error;
     }
@@ -260,7 +261,7 @@ export default function CastPostManagement() {
     const urls: string[] = [];
     for (const image of images) {
       const path = `admin-posts/${storeId}/${form.castId}/${crypto.randomUUID()}-600x600.jpg`;
-      const { error } = await supabase.storage.from("cast-photos").upload(path, image.file, {
+      const { error } = await r2Storage.from("cast-photos").upload(path, image.file, {
         cacheControl: "31536000",
         contentType: "image/jpeg",
         upsert: false,
@@ -272,7 +273,7 @@ export default function CastPostManagement() {
           : "画像をアップロードできず、途中画像の削除にも失敗しました");
       }
       paths.push(path);
-      urls.push(supabase.storage.from("cast-photos").getPublicUrl(path).data.publicUrl);
+      urls.push(r2Storage.from("cast-photos").getPublicUrl(path).data.publicUrl);
     }
     return { paths, urls };
   };

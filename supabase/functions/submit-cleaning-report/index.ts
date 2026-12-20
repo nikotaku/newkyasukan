@@ -1,3 +1,4 @@
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { loadLineBookingChannel } from "../_shared/lineBookingChannel.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -104,7 +105,7 @@ function validateVideo(value: FormDataEntryValue | null): File | null {
 
 async function uploadPhoto(admin: SupabaseAdmin, path: string, file: File) {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const { error } = await admin.storage.from(BUCKET).upload(path, bytes, {
+  const { error } = await r2Storage.from(BUCKET).upload(path, bytes, {
     contentType: file.type,
     cacheControl: "3600",
     upsert: false,
@@ -140,7 +141,7 @@ async function notifyLine(
       .eq("store_id", report.store_id)
       .eq("destination_key", "operations")
       .maybeSingle(),
-    admin.storage.from(BUCKET).createSignedUrls(
+    r2Storage.from(BUCKET).createSignedUrls(
       [report.room_photo_path, report.water_area_photo_path],
       SIGNED_URL_TTL_SECONDS,
     ),
@@ -159,7 +160,7 @@ async function notifyLine(
 
   let videoUrl: string | null = null;
   if (report.deposit_video_path) {
-    const { data, error } = await admin.storage.from(BUCKET).createSignedUrl(report.deposit_video_path, SIGNED_URL_TTL_SECONDS);
+    const { data, error } = await r2Storage.from(BUCKET).createSignedUrl(report.deposit_video_path, SIGNED_URL_TTL_SECONDS);
     if (error || !data?.signedUrl) return { ok: false, errorCode: "deposit_video_signed_url_failed" };
     videoUrl = data.signedUrl;
   }
@@ -349,7 +350,7 @@ Deno.serve(async (req: Request) => {
           uploadedPaths.push(videoPath);
         }
       } catch {
-        if (uploadedPaths.length > 0) await admin.storage.from(BUCKET).remove(uploadedPaths);
+        if (uploadedPaths.length > 0) await r2Storage.from(BUCKET).remove(uploadedPaths);
         return jsonResponse({ error: "画像または動画を保存できませんでした。もう一度お試しください" }, 500);
       }
 
@@ -378,7 +379,7 @@ Deno.serve(async (req: Request) => {
         .select("id,cast_id,store_id,date,room_name,room_photo_path,water_area_photo_path,deposit_video_path,notification_status,notes")
         .single();
       if (insertError || !insertedData) {
-        await admin.storage.from(BUCKET).remove(uploadedPaths);
+        await r2Storage.from(BUCKET).remove(uploadedPaths);
         console.error("Cleaning report insert failed", { reportId, code: insertError?.code });
         return jsonResponse({ error: "清掃報告を保存できませんでした" }, 500);
       }

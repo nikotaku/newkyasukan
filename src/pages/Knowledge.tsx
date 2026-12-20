@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
@@ -177,11 +178,11 @@ export default function Knowledge({ embedded = false, initialArticleId = null }:
       const ext = file.name.split(".").pop() || "bin";
       const randomId = Math.random().toString(36).slice(2, 9);
       const path = `${Date.now()}-${randomId}.${ext}`;
-      const { error: uploadError } = await supabase.storage
+      const { error: uploadError } = await r2Storage
         .from("knowledge-files")
         .upload(path, file, { contentType: file.type || "application/octet-stream" });
       if (uploadError) throw uploadError;
-      const { data: { publicUrl } } = supabase.storage
+      const { data: { publicUrl } } = r2Storage
         .from("knowledge-files")
         .getPublicUrl(path);
       if (file.type.startsWith("image/")) {

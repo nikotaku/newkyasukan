@@ -1,6 +1,7 @@
 // エステ魂のセラピストプロフィールページから写メ日記カードを取り込み、
 // 画像を自社ストレージへ保存して cast_diaries に登録する。
 // 管理画面の「写メ日記を取り込む」ボタンから cast_id を渡して呼び出す。
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   allowedEstamaUrl,
@@ -236,9 +237,9 @@ Deno.serve(async (req: Request) => {
             const buf = await readLimited(imgRes, MAX_IMAGE_BYTES);
             const ext = ct.includes("png") ? "png" : ct.includes("webp") ? "webp" : "jpg";
             const path = `estama-diary/${cast_id}/${i}.${ext}`;
-            const up = await sb.storage.from(bucket).upload(path, buf, { contentType: ct, upsert: true });
+            const up = await r2Storage.from(bucket).upload(path, buf, { contentType: ct, upsert: true });
             if (!up.error) {
-              publicUrl = sb.storage.from(bucket).getPublicUrl(path).data.publicUrl;
+              publicUrl = r2Storage.from(bucket).getPublicUrl(path).data.publicUrl;
             }
           }
         } catch (_e) { /* 画像失敗はスキップ */ }

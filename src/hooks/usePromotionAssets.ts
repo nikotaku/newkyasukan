@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -29,7 +30,7 @@ export function usePromotionAssets(storeId: string | null, planIds: string[]) {
       const urls: Record<string, string> = {};
       for (let i = 0; i < assets.length; i += 100) {
         const paths = assets.slice(i, i + 100).map((asset) => asset.storage_path);
-        const { data } = await supabase.storage.from(PROMOTION_ASSET_BUCKET).createSignedUrls(paths, 3600);
+        const { data } = await r2Storage.from(PROMOTION_ASSET_BUCKET).createSignedUrls(paths, 3600);
         for (const row of data ?? []) if (row.path && row.signedUrl) urls[row.path] = row.signedUrl;
       }
       return { byTask: groupAssetsByTask(assets), urls };

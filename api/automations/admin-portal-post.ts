@@ -1,3 +1,4 @@
+import { r2Storage } from "../_lib/r2.js";
 import {
   assertStoreManager,
   authenticateUser,
@@ -28,7 +29,7 @@ const removeStoredImages = async (paths: string[]) => {
   try {
     const service = getAdminClient();
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const { error } = await service.storage.from("cast-photos").remove(paths);
+      const { error } = await r2Storage.from("cast-photos").remove(paths);
       if (!error) return true;
     }
   } catch {

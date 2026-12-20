@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useState, useEffect, useRef, useCallback, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { DashboardHeader } from "@/components/DashboardHeader";
@@ -63,7 +64,7 @@ function SectionImages({ prefix }: { prefix: string }) {
   const dir = `estama-guide/${prefix}`;
 
   const fetchImages = useCallback(async () => {
-    const { data } = await supabase.storage
+    const { data } = await r2Storage
       .from(BUCKET)
       .list(dir, { limit: 100, sortBy: { column: "created_at", order: "asc" } });
     setImages(
@@ -71,7 +72,7 @@ function SectionImages({ prefix }: { prefix: string }) {
         .filter((f) => f.name && !f.name.startsWith("."))
         .map((f) => ({
           name: f.name,
-          url: supabase.storage.from(BUCKET).getPublicUrl(`${dir}/${f.name}`).data.publicUrl,
+          url: r2Storage.from(BUCKET).getPublicUrl(`${dir}/${f.name}`).data.publicUrl,
         })),
     );
   }, [dir]);
@@ -87,7 +88,7 @@ function SectionImages({ prefix }: { prefix: string }) {
       for (const file of Array.from(files)) {
         const ext = file.name.split(".").pop() || "png";
         const name = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        const { error } = await supabase.storage.from(BUCKET).upload(`${dir}/${name}`, file, { cacheControl: "31536000", contentType: file.type || undefined });
+        const { error } = await r2Storage.from(BUCKET).upload(`${dir}/${name}`, file, { cacheControl: "31536000", contentType: file.type || undefined });
         if (error) { console.error(error); continue; }
         ok++;
       }
@@ -101,7 +102,7 @@ function SectionImages({ prefix }: { prefix: string }) {
 
   const handleDelete = async (img: StockImage) => {
     if (!confirm("この画像を削除しますか？")) return;
-    const { error } = await supabase.storage.from(BUCKET).remove([`${dir}/${img.name}`]);
+    const { error } = await r2Storage.from(BUCKET).remove([`${dir}/${img.name}`]);
     if (error) { toast.error("削除に失敗しました"); return; }
     setImages((prev) => prev.filter((i) => i.name !== img.name));
     if (preview?.name === img.name) setPreview(null);

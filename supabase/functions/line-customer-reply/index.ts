@@ -8,6 +8,7 @@
 //  - { action: "send", threadId, text } … 管理画面から返信（ログイン中のスタッフ・その店舗だけ）
 //  - { action: "draft", threadId } … 返信の下書きをAIで作る（送らない）
 //  - { action: "verify", storeId } … LINEにつながるか確かめる（店長・オーナー）
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { type ConversationLine } from "../_shared/lineCustomerReply.ts";
 import {
@@ -534,13 +535,13 @@ Deno.serve(async (req) => {
         const token = await issueLineToken(channel.channelId!, channel.channelSecret!);
         const image = await fetchLineImage(token, message.line_message_id);
         path = `${message.store_id}/${message.thread_id}/in-${message.line_message_id}.${image.extension}`;
-        const { error } = await sb.storage.from(LINE_MEDIA_BUCKET).upload(path, image.bytes, { contentType: image.contentType, upsert: true });
+        const { error } = await r2Storage.from(LINE_MEDIA_BUCKET).upload(path, image.bytes, { contentType: image.contentType, upsert: true });
         if (error) throw new Error("画像を保存できません");
         const { error: updateError } = await sb.from("line_customer_messages").update({ media_path: path }).eq("id", message.id).eq("message_type", "image");
         if (updateError) throw new Error("画像の記録を更新できません");
       }
       if (!path) return json({ error: "画像を読み込めません" }, 404);
-      const { data, error } = await sb.storage.from(LINE_MEDIA_BUCKET).createSignedUrl(path, 3600);
+      const { data, error } = await r2Storage.from(LINE_MEDIA_BUCKET).createSignedUrl(path, 3600);
       if (error) throw new Error("画像を表示できません");
       return json({ url: data.signedUrl });
     }
@@ -588,10 +589,10 @@ Deno.serve(async (req) => {
         if (image && path) {
           // 内容のハッシュを照合済み。同じパスに同じ画像を保存する。
           {
-            const { error } = await sb.storage.from(LINE_MEDIA_BUCKET).upload(path, image.bytes, { contentType: image.contentType, upsert: true });
+            const { error } = await r2Storage.from(LINE_MEDIA_BUCKET).upload(path, image.bytes, { contentType: image.contentType, upsert: true });
             if (error) throw new Error("画像を保存できませんでした");
           }
-          const { data: signed, error } = await sb.storage.from(LINE_MEDIA_BUCKET).createSignedUrl(path, 3600);
+          const { data: signed, error } = await r2Storage.from(LINE_MEDIA_BUCKET).createSignedUrl(path, 3600);
           if (error || !signed) throw new Error("画像を送信できませんでした");
           outgoing.push({ type: "image", originalContentUrl: signed.signedUrl, previewImageUrl: signed.signedUrl });
         }

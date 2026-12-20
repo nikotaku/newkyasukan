@@ -12,7 +12,8 @@ function isAllowedHost(host: string): boolean {
     h.endsWith("caskan.com") ||
     h === "drive.google.com" ||
     h.endsWith(".googleusercontent.com") ||
-    h.endsWith(".supabase.co")
+    h.endsWith(".supabase.co") ||
+    h === "media.enka-salon.jp"
   );
 }
 

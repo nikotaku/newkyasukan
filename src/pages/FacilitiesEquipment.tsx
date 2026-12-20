@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import FacilitiesRooms from "./FacilitiesRooms";
 import { equipmentCategories as ITEM_TYPES, equipmentCategory } from "@/lib/equipmentCategory";
 import { useState, useEffect, useMemo } from "react";
@@ -338,14 +339,14 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
     for (const file of Array.from(files)) {
       const ext = file.name.split(".").pop();
       const path = `equipment/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-      const { error } = await supabase.storage.from("facility-manuals").upload(path, file);
+      const { error } = await r2Storage.from("facility-manuals").upload(path, file);
       if (error) {
         toast.error(`アップロード失敗: ${file.name}`);
         continue;
       }
       const {
         data: { publicUrl },
-      } = supabase.storage.from("facility-manuals").getPublicUrl(path);
+      } = r2Storage.from("facility-manuals").getPublicUrl(path);
       uploaded.push(publicUrl);
     }
     setFormData((f) => ({ ...f, manualImages: [...f.manualImages, ...uploaded] }));

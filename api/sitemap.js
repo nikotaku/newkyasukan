@@ -58,6 +58,11 @@ export default async function handler(req, res) {
     const { default: handleImage } = await import("./_lib/imageProxy.js");
     return handleImage(req, res);
   }
+  // /api/r2（Cloudflare R2 の署名付きURL発行・削除・一覧）も同じ関数で受ける
+  if (req.query?.r2) {
+    const { default: handleR2 } = await import("./_lib/r2.js");
+    return handleR2(req, res);
+  }
   const baseUrl = "https://enka-salon.jp";
   const lastModified = new Date().toISOString().slice(0, 10);
   const articles = await publishedBlogArticles();

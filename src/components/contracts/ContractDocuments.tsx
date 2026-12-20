@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useState } from "react";
 import { Download, FileText, Loader2, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
@@ -46,7 +47,7 @@ export function ContractDocuments({ contractId, storeId, documents, onChange }: 
       for (const file of Array.from(files)) {
         if (file.size > MAX_BYTES) { toast.error(`${file.name} は20MBを超えています`); continue; }
         const path = `${storeId}/${contractId}/${Date.now()}_${safeStorageName(file.name)}`;
-        const { error } = await supabase.storage.from(CONTRACT_DOCUMENT_BUCKET).upload(path, file, {
+        const { error } = await r2Storage.from(CONTRACT_DOCUMENT_BUCKET).upload(path, file, {
           upsert: false, contentType: file.type || undefined,
         });
         if (error) { toast.error(`${file.name} を上げられませんでした`); continue; }
@@ -59,7 +60,7 @@ export function ContractDocuments({ contractId, storeId, documents, onChange }: 
     } catch (error) {
       console.error(error);
       toast.error("契約書を保存できませんでした");
-      if (added.length) await supabase.storage.from(CONTRACT_DOCUMENT_BUCKET).remove(added.map((doc) => doc.path));
+      if (added.length) await r2Storage.from(CONTRACT_DOCUMENT_BUCKET).remove(added.map((doc) => doc.path));
     } finally {
       setUploading(false);
     }
@@ -67,7 +68,7 @@ export function ContractDocuments({ contractId, storeId, documents, onChange }: 
 
   const open = async (doc: ContractDocument) => {
     setBusyPath(doc.path);
-    const { data, error } = await supabase.storage.from(CONTRACT_DOCUMENT_BUCKET).createSignedUrl(doc.path, 600);
+    const { data, error } = await r2Storage.from(CONTRACT_DOCUMENT_BUCKET).createSignedUrl(doc.path, 600);
     setBusyPath(null);
     if (error || !data?.signedUrl) { toast.error("開けませんでした"); return; }
     window.open(data.signedUrl, "_blank", "noopener");
@@ -78,7 +79,7 @@ export function ContractDocuments({ contractId, storeId, documents, onChange }: 
     setBusyPath(doc.path);
     try {
       await save((current) => current.filter((item) => item.path !== doc.path));
-      await supabase.storage.from(CONTRACT_DOCUMENT_BUCKET).remove([doc.path]);
+      await r2Storage.from(CONTRACT_DOCUMENT_BUCKET).remove([doc.path]);
       toast.success("消しました");
     } catch (error) {
       console.error(error);

@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { RoomSupplyInventory } from "@/components/RoomSupplyInventory";
 import { useState, useEffect, useRef } from "react";
 import { AdminPageShell } from "@/components/AdminPageShell";
@@ -196,9 +197,9 @@ export default function FacilitiesRooms({ embedded = false }: { embedded?: boole
       for (const file of Array.from(e.target.files)) {
         const ext = file.name.split(".").pop();
         const path = `${draft.id}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-        const { error: upErr } = await supabase.storage.from("entry-photos").upload(path, file, { upsert: true });
+        const { error: upErr } = await r2Storage.from("entry-photos").upload(path, file, { upsert: true });
         if (upErr) throw upErr;
-        const { data: urlData } = supabase.storage.from("entry-photos").getPublicUrl(path);
+        const { data: urlData } = r2Storage.from("entry-photos").getPublicUrl(path);
         uploaded.push(urlData.publicUrl);
       }
       setDraft({ ...draft, entry_photos: [...(draft.entry_photos || []), ...uploaded] });
@@ -229,9 +230,9 @@ export default function FacilitiesRooms({ embedded = false }: { embedded?: boole
     try {
       const ext = file.name.split(".").pop();
       const path = `guide/${draft.id}/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-      const { error: upErr } = await supabase.storage.from("entry-photos").upload(path, file, { upsert: true });
+      const { error: upErr } = await r2Storage.from("entry-photos").upload(path, file, { upsert: true });
       if (upErr) throw upErr;
-      const { data: urlData } = supabase.storage.from("entry-photos").getPublicUrl(path);
+      const { data: urlData } = r2Storage.from("entry-photos").getPublicUrl(path);
       setGuideSteps(guideSteps.map((step, i) => (i === index ? { ...step, image_url: urlData.publicUrl } : step)));
     } catch (err) {
       console.error(err);

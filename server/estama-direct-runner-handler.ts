@@ -1,3 +1,4 @@
+import { r2Storage } from "../api/_lib/r2.js";
 import { createHash, randomBytes } from 'node:crypto';
 import { getAdminClient, authenticateUser, assertStoreManager, requireSingleDiaryImageUrls, prepareShiftJob, finishShiftJob, prepareProfileJob, finishProfileJob, recordProfileJobFailure, EstamaSubmissionUncertainError, type ShiftPageOutcome, type ProfileJobPlan } from './estama-automation.js';
 import { scrubSecrets } from './estama-relogin-result.js';
@@ -283,7 +284,7 @@ export default async function handler(req: Request, res: Response) {
       const image = Buffer.from(raw, 'base64');
       if (image.length < 4 || image[0] !== 0xff || image[1] !== 0xd8) return;
       const path = `${STORE_ID}/${jobId}.jpg`;
-      const { error } = await admin.storage.from('estama-job-screenshots').upload(path, image, { contentType:'image/jpeg', upsert:true });
+      const { error } = await r2Storage.from('estama-job-screenshots').upload(path, image, { contentType:'image/jpeg', upsert:true });
       if (!error) await admin.from('automation_jobs').update({ screenshot_path: path, screenshot_at: new Date().toISOString() }).eq('id', jobId);
     }
     async function claimProfile(job: any) {
