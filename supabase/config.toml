@@ -68,6 +68,10 @@ verify_jwt = false
 # セラピストポータルの長いアクセストークンを関数内で検証する。
 verify_jwt = false
 
+[functions.submit-drain-check]
+# セラピストポータルの長いアクセストークンを関数内で検証する（退勤前の排水口写真1枚）。
+verify_jwt = false
+
 [functions.public-kpi-summary]
 # Modern publishable keyを関数内で検証し、個人情報を含まない集計値だけを返す。
 verify_jwt = false

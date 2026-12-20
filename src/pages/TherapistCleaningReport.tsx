@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Camera,
@@ -145,6 +145,8 @@ export default function TherapistCleaningReport() {
   const [submitting, setSubmitting] = useState(false);
   const [reportSaved, setReportSaved] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  // 退勤前の排水口チェック（お風呂の排水口写真1枚）。未提出のうちは清掃完了報告＝退勤完了できない
+  const [drainSubmitted, setDrainSubmitted] = useState<boolean | null>(null);
   const reportIdRef = useRef(crypto.randomUUID());
   const roomPhotoRef = useRef<PreparedPhoto | null>(null);
   const waterPhotoRef = useRef<PreparedPhoto | null>(null);
@@ -174,10 +176,13 @@ export default function TherapistCleaningReport() {
         if (!active) return;
         if (result.error || !result.data?.success) {
           setLoadError("清掃報告の状態を確認できませんでした。ページを開き直してください");
-        } else if (result.data.report) {
-          reportIdRef.current = result.data.report.id;
-          setReportSaved(true);
-          setSubmitted(result.data.report.notification_status === "sent");
+        } else {
+          setDrainSubmitted(Boolean(result.data.drain_submitted));
+          if (result.data.report) {
+            reportIdRef.current = result.data.report.id;
+            setReportSaved(true);
+            setSubmitted(result.data.report.notification_status === "sent");
+          }
         }
       }
       setLoading(false);
@@ -237,7 +242,8 @@ export default function TherapistCleaningReport() {
     + Number(laundryStarted)
     + Number(trashTakenOut)
     + Number(drainCleaned) + Number(floorWiped) + Number(bathDrainNetReplaced);
-  const ready = reportSaved || completedCount === 7;
+  const ready = reportSaved || (completedCount === 7 && drainSubmitted === true);
+  const drainMissing = !reportSaved && drainSubmitted === false;
 
   const submitReport = async () => {
     if (!token || !ready || submitting) return;
@@ -331,6 +337,16 @@ export default function TherapistCleaningReport() {
           <h1 className="text-xl font-bold leading-8">清掃が終わったら報告してください</h1>
           <p className="mt-1 text-sm leading-6 text-muted-foreground">画像2枚とチェック5項目がそろうと、清掃完了を報告できます。</p>
         </section>
+
+        {drainMissing && (
+          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 space-y-2 dark:bg-amber-950/20">
+            <p className="text-sm font-bold text-amber-900 dark:text-amber-100">先に「退勤前 排水口チェック」の写真を送信してください</p>
+            <p className="text-xs leading-5 text-amber-900/80 dark:text-amber-100/80">お風呂の排水ネット交換後の排水口写真（1枚）を送るまで、清掃完了報告（退勤完了）はできません。</p>
+            <Button asChild className="w-full border-amber-400 bg-amber-500 text-white hover:bg-amber-600" size="sm">
+              <Link to={`/therapist/${token}/drain-check`}>排水口チェックへ進む</Link>
+            </Button>
+          </div>
+        )}
 
         {!reportSaved && <>
         <PhotoUploadCard
@@ -443,7 +459,11 @@ export default function TherapistCleaningReport() {
             {submitting && <Loader2 size={18} className="mr-2 animate-spin" />}
             {submitting ? "送信中..." : reportSaved ? "通知を再送" : "清掃完了報告"}
           </Button>
-          {!ready && <p className="mt-1.5 text-center text-[11px] text-muted-foreground">未完了の項目があるため、まだ送信できません</p>}
+          {!ready && (
+            <p className="mt-1.5 text-center text-[11px] text-muted-foreground">
+              {drainMissing ? "先に「排水口チェック」で排水口の写真を送信してください" : "未完了の項目があるため、まだ送信できません"}
+            </p>
+          )}
         </div>
       </div>
     </div>
