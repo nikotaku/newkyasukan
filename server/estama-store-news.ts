@@ -46,8 +46,10 @@ async function firstVisible(locator: Locator) {
 
 async function downloadNewsImage(rawUrl: string) {
   const url = new URL(rawUrl);
+  const r2Host = process.env.R2_PUBLIC_URL ? new URL(process.env.R2_PUBLIC_URL).hostname : "media.enka-salon.jp";
   const allowed = url.protocol === "https:" && (
     url.hostname.endsWith(".supabase.co")
+    || url.hostname === r2Host
     || url.hostname === "drive.google.com"
     || url.hostname === "storage.googleapis.com"
   );

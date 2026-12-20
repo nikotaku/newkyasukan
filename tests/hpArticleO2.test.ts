@@ -24,3 +24,9 @@ test("画像は記事の1枚目、無ければお店の画像。許可されて�
 test("本文の記号を外す", () => {
   assert.equal(plainArticleText("[予約](https://x) ![img](y)\n\n\n\n#見出し"), "予約\n\n見出し");
 });
+
+test("Cloudflare R2（media.enka-salon.jp）の画像も O2 に送れる", () => {
+  const store = "https://media.enka-salon.jp/cast-photos/image-stock/hero.jpg";
+  assert.equal(pickO2NewsImage([], [store]), store);
+  assert.equal(pickO2NewsImage(["https://media.enka-salon.jp/article-images/a.jpg"], [store]), "https://media.enka-salon.jp/article-images/a.jpg");
+});

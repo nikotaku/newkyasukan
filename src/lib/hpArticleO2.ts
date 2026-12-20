@@ -35,8 +35,9 @@ export function isO2ImageUrl(value: unknown): value is string {
   if (typeof value !== "string") return false;
   try {
     const url = new URL(value);
+    const r2Host = ((import.meta.env?.VITE_R2_PUBLIC_URL as string | undefined) || "https://media.enka-salon.jp").replace(/^https?:\/\//, "").split("/")[0];
     return url.protocol === "https:"
-      && (url.hostname.endsWith(".supabase.co") || url.hostname === "drive.google.com" || url.hostname === "storage.googleapis.com");
+      && (url.hostname.endsWith(".supabase.co") || url.hostname === r2Host || url.hostname === "drive.google.com" || url.hostname === "storage.googleapis.com");
   } catch {
     return false;
   }
