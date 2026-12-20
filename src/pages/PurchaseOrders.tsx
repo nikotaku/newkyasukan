@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useState, useEffect } from "react";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Sidebar } from "@/components/Sidebar";
@@ -111,13 +112,13 @@ export default function PurchaseOrders({ embedded = false }: { embedded?: boolea
     setUploadingImage(true);
     const ext = file.name.split(".").pop();
     const path = `purchase-orders/${Date.now()}_${Math.random().toString(36).slice(2)}.${ext}`;
-    const { error } = await supabase.storage.from("facility-manuals").upload(path, file);
+    const { error } = await r2Storage.from("facility-manuals").upload(path, file);
     if (error) {
       toast.error("画像のアップロードに失敗しました");
       setUploadingImage(false);
       return;
     }
-    const { data: { publicUrl } } = supabase.storage.from("facility-manuals").getPublicUrl(path);
+    const { data: { publicUrl } } = r2Storage.from("facility-manuals").getPublicUrl(path);
     setFormData((f) => ({ ...f, image_url: publicUrl }));
     setUploadingImage(false);
   };

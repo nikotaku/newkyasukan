@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useState, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { addMonths, format } from "date-fns";
@@ -1562,9 +1563,9 @@ export default function Staff() {
     try {
       const fileExt = file.name.split(".").pop();
       const fileName = `interview-sheets/${crypto.randomUUID()}.${fileExt}`;
-      const { error: uploadError } = await supabase.storage.from("cast-photos").upload(fileName, file);
+      const { error: uploadError } = await r2Storage.from("cast-photos").upload(fileName, file);
       if (uploadError) throw uploadError;
-      const { data: { publicUrl } } = supabase.storage.from("cast-photos").getPublicUrl(fileName);
+      const { data: { publicUrl } } = r2Storage.from("cast-photos").getPublicUrl(fileName);
       setEditingCast({ ...editingCast, interview_sheet_url: publicUrl });
       toast({ title: "アップロード完了", description: "面談シートをアップロードしました" });
     } catch (error: any) {

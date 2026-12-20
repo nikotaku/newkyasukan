@@ -1,3 +1,4 @@
+import { r2Storage } from "../api/_lib/r2.js";
 import Browserbase from "@browserbasehq/sdk";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { chromium, type Browser, type Dialog, type Locator, type Page, type Response } from "playwright-core";
@@ -4487,7 +4488,7 @@ async function saveJobScreenshot(admin: AdminClient, job: AutomationJob, page: P
     if (!fullPage) await page.evaluate(() => window.scrollTo(0, 0)).catch(() => null);
     const image = await page.screenshot({ type: "jpeg", quality: fullPage ? 50 : 60, fullPage, timeout: 15_000 });
     const path = `${job.store_id}/${job.id}.jpg`;
-    const { error } = await admin.storage.from(JOB_SCREENSHOT_BUCKET).upload(path, image, {
+    const { error } = await r2Storage.from(JOB_SCREENSHOT_BUCKET).upload(path, image, {
       contentType: "image/jpeg",
       upsert: true,
     });
@@ -4511,7 +4512,7 @@ async function pruneOldJobScreenshots(admin: AdminClient, storeId: string) {
       .limit(100);
     const rows = (data || []) as Array<{ id: string; screenshot_path: string }>;
     if (!rows.length) return;
-    const { error } = await admin.storage.from(JOB_SCREENSHOT_BUCKET).remove(rows.map((row) => row.screenshot_path));
+    const { error } = await r2Storage.from(JOB_SCREENSHOT_BUCKET).remove(rows.map((row) => row.screenshot_path));
     if (error) throw error;
     await admin.from("automation_jobs").update({ screenshot_path: null }).in("id", rows.map((row) => row.id));
   } catch (error) {

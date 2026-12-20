@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -162,13 +163,13 @@ export default function HpBlogManagement({ embedded = false }: { embedded?: bool
       for (const file of files.slice(0, Math.max(0, 8 - form.image_urls.length))) {
         const extension = file.name.split(".").pop()?.toLowerCase() || "jpg";
         const path = `blog/${storeId}/${Date.now()}-${crypto.randomUUID()}.${extension}`;
-        const { error } = await supabase.storage.from("article-images").upload(path, file, {
+        const { error } = await r2Storage.from("article-images").upload(path, file, {
           cacheControl: "31536000",
           contentType: file.type,
           upsert: false,
         });
         if (error) throw error;
-        uploadedUrls.push(supabase.storage.from("article-images").getPublicUrl(path).data.publicUrl);
+        uploadedUrls.push(r2Storage.from("article-images").getPublicUrl(path).data.publicUrl);
       }
       setForm((current) => ({ ...current, image_urls: [...current.image_urls, ...uploadedUrls] }));
       toast.success(`${uploadedUrls.length}枚の画像を追加しました`);

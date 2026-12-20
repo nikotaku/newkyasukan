@@ -1,9 +1,9 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { Sidebar } from "@/components/Sidebar";
 import { useAuth } from "@/hooks/useAuth";
-import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { Loader2, Upload, Download, Trash2, Images, X } from "lucide-react";
@@ -43,7 +43,7 @@ export default function ImageStock({ embedded = false }: { embedded?: boolean } 
   const fetchImages = useCallback(async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase.storage
+      const { data, error } = await r2Storage
         .from(BUCKET)
         .list(PREFIX, { limit: 1000, sortBy: { column: "created_at", order: "desc" } });
       if (error) throw error;
@@ -51,7 +51,7 @@ export default function ImageStock({ embedded = false }: { embedded?: boolean } 
         .filter((f) => f.name && !f.name.startsWith("."))
         .map((f) => ({
           name: f.name,
-          url: supabase.storage.from(BUCKET).getPublicUrl(`${PREFIX}/${f.name}`).data.publicUrl,
+          url: r2Storage.from(BUCKET).getPublicUrl(`${PREFIX}/${f.name}`).data.publicUrl,
           createdAt: f.created_at ?? null,
           size: (f.metadata as { size?: number } | null)?.size ?? null,
         }));
@@ -79,7 +79,7 @@ export default function ImageStock({ embedded = false }: { embedded?: boolean } 
         // 元のファイル名を残しつつ重複を避ける
         const base = file.name.replace(/\.[^.]+$/, "").replace(/[^\w\-ぁ-んァ-ヶ一-龠ー]/g, "_").slice(0, 40);
         const name = `${Date.now()}_${base}.${ext}`;
-        const { error } = await supabase.storage.from(BUCKET).upload(`${PREFIX}/${name}`, file, { cacheControl: "31536000", contentType: file.type || undefined });
+        const { error } = await r2Storage.from(BUCKET).upload(`${PREFIX}/${name}`, file, { cacheControl: "31536000", contentType: file.type || undefined });
         if (error) { console.error(error); continue; }
         ok++;
       }
@@ -97,7 +97,7 @@ export default function ImageStock({ embedded = false }: { embedded?: boolean } 
 
   const handleDownload = async (img: StockImage) => {
     try {
-      const { data, error } = await supabase.storage.from(BUCKET).download(`${PREFIX}/${img.name}`);
+      const { data, error } = await r2Storage.from(BUCKET).download(`${PREFIX}/${img.name}`);
       if (error || !data) throw error;
       const url = URL.createObjectURL(data);
       const a = document.createElement("a");
@@ -116,7 +116,7 @@ export default function ImageStock({ embedded = false }: { embedded?: boolean } 
 
   const handleDelete = async (img: StockImage) => {
     if (!confirm("この画像を削除しますか？")) return;
-    const { error } = await supabase.storage.from(BUCKET).remove([`${PREFIX}/${img.name}`]);
+    const { error } = await r2Storage.from(BUCKET).remove([`${PREFIX}/${img.name}`]);
     if (error) {
       toast.error("削除に失敗しました");
       return;

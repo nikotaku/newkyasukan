@@ -1,5 +1,6 @@
 // 管理画面：セラピストがマイページで作った「出勤告知バナー」の一覧（HPダッシュボードの「出勤告知バナー」タブ）。
 // 新しい順。開いた時点でまだ見ていないものに NEW を付け、見たことを残す（admin_seen_at）。30秒ごと・画面に戻ったときに読み直す。
+import { r2Storage } from "@/lib/r2Storage";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,7 @@ interface BannerRow {
   casts: { name: string } | null;
 }
 
-const publicUrl = (path: string) => supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+const publicUrl = (path: string) => r2Storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
 const table = () => (supabase as unknown as { from: (t: string) => ReturnType<typeof supabase.from> }).from("therapist_shift_banners");
 
 export function ShiftBannerList() {
@@ -78,7 +79,7 @@ export function ShiftBannerList() {
 
   const remove = async (row: BannerRow) => {
     if (!window.confirm(`${row.casts?.name ?? ""}さんの「${row.period_label}」のバナーを消しますか？（本人のマイページからも消えます）`)) return;
-    await supabase.storage.from(BUCKET).remove([row.hp_path, row.square_path]);
+    await r2Storage.from(BUCKET).remove([row.hp_path, row.square_path]);
     const { error } = await table().delete().eq("id", row.id);
     if (error) {
       toast.error("消せませんでした");

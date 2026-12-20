@@ -1,6 +1,7 @@
 // セラピストのマイページ「交通費申請」の領収書：本人のトークンで、自分の申請に領収書の写真を付ける・見る。
 // 写真は非公開バケット transport-receipts の <store_id>/<cast_id>/<申請ID>-<時刻>.<拡張子>。
 // お店は管理画面（支払い管理の「交通費の申請」）から、ログイン中のスタッフとして自分の店舗の分だけ見られる（storage のポリシー）。
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
@@ -65,7 +66,7 @@ serve(async (req) => {
 
     if (action === "view") {
       if (!expense.receipt_path) return json({ url: null });
-      const { data, error } = await admin.storage.from(BUCKET).createSignedUrl(expense.receipt_path, 60 * 10);
+      const { data, error } = await r2Storage.from(BUCKET).createSignedUrl(expense.receipt_path, 60 * 10);
       if (error) throw error;
       return json({ url: data.signedUrl });
     }
@@ -74,7 +75,7 @@ serve(async (req) => {
       if (expense.status === "approved") return json({ error: "承認済みの申請の領収書は変えられません" }, 400);
       const image = decodeImage(body.image);
       const path = `${cast.store_id}/${cast.id}/${expense.id}-${Date.now()}.${image.ext}`;
-      const { error: uploadError } = await admin.storage.from(BUCKET).upload(path, image.bytes, {
+      const { error: uploadError } = await r2Storage.from(BUCKET).upload(path, image.bytes, {
         contentType: image.type, upsert: false, cacheControl: "3600",
       });
       if (uploadError) throw new Error("領収書をアップロードできませんでした");
@@ -82,10 +83,10 @@ serve(async (req) => {
         .update({ receipt_path: path })
         .eq("id", expense.id);
       if (updateError) {
-        await admin.storage.from(BUCKET).remove([path]);
+        await r2Storage.from(BUCKET).remove([path]);
         throw updateError;
       }
-      if (expense.receipt_path) await admin.storage.from(BUCKET).remove([expense.receipt_path]);
+      if (expense.receipt_path) await r2Storage.from(BUCKET).remove([expense.receipt_path]);
       return json({ ok: true });
     }
 

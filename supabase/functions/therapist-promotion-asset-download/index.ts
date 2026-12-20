@@ -3,6 +3,7 @@
 //      画面に出すための署名付きURL（previewUrl・10分）
 //  - { accessToken, operation: "download", assetId } … 保存用の署名付きURL（60秒・ファイル名つき。RPC authorize_therapist_promotion_asset）
 // 2026-08 に本番だけで作られていたものをリポジトリに入れ、list に previewUrl を足した（2026-12-08）。verify_jwt なし（本人のトークンで確認）。
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.75.0";
 
@@ -89,7 +90,7 @@ serve(async (req) => {
         if (pathError) throw pathError;
         const byPath = new Map((paths ?? []).map((row) => [row.storage_path as string, row.id as string]));
         if (byPath.size) {
-          const { data: signed } = await admin.storage.from(BUCKET).createSignedUrls([...byPath.keys()], PREVIEW_URL_TTL_SECONDS);
+          const { data: signed } = await r2Storage.from(BUCKET).createSignedUrls([...byPath.keys()], PREVIEW_URL_TTL_SECONDS);
           for (const item of signed ?? []) {
             const id = item.path ? byPath.get(item.path) : undefined;
             if (id && item.signedUrl) previews.set(id, item.signedUrl);
@@ -114,7 +115,7 @@ serve(async (req) => {
       return json(req, { error: "成果物が見つかりません" }, 404);
     }
 
-    const { data: signed, error: signedError } = await admin.storage
+    const { data: signed, error: signedError } = await r2Storage
       .from(BUCKET)
       .createSignedUrl(asset.storage_path, SIGNED_URL_TTL_SECONDS, {
         download: asset.original_name,

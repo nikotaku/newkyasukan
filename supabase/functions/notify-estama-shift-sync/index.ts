@@ -1,3 +1,4 @@
+import { r2Storage } from "../_shared/r2Storage.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.75.0";
 
@@ -269,13 +270,13 @@ Deno.serve(async (request: Request) => {
       const externalId = compact(item.externalId, 32).replace(/[^a-zA-Z0-9_-]/g, "") || "cast";
       const weekStart = compact(item.weekStart, 10).replace(/[^0-9-]/g, "") || "week";
       const path = `${day}/${batchId}/${String(index + 1).padStart(2, "0")}-${externalId}-${weekStart}.jpg`;
-      const { error: uploadError } = await admin.storage.from(evidenceBucket).upload(path, bytes, {
+      const { error: uploadError } = await r2Storage.from(evidenceBucket).upload(path, bytes, {
         contentType: "image/jpeg",
         cacheControl: "86400",
         upsert: true,
       });
       if (uploadError) throw uploadError;
-      const { data } = admin.storage.from(evidenceBucket).getPublicUrl(path);
+      const { data } = r2Storage.from(evidenceBucket).getPublicUrl(path);
       const publicUrl = data.publicUrl;
       if (!publicUrl.startsWith("https://")) throw new Error("証跡画像URLを発行できませんでした");
       const rangeEnd = /^\d{4}-\d{2}-\d{2}$/.test(weekStart) ? addDateDays(weekStart, 6) : "";

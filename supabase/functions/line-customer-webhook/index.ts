@@ -3,6 +3,7 @@
 // オーナーが個人LINEから「通知登録 123456」（管理画面で出したコード）を送ると、そのLINEをオーナーの通知先に登録する（会話には残さない）。
 // お客様（1対1のトーク）から届いたメッセージを記録して返事待ちにし、スマホ通知はDBトリガー（push-notify の line_inbox）が送る。
 // 返事はしない（LINE公式アカウントの管理画面のチャット・自動応答はそのまま使える）。5分たっても返事が無ければ line-customer-reply が一次対応する。
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { messageToText, postbackToText, verifyLineSignature } from "../_shared/lineCustomerReply.ts";
 import { getLineProfile, issueLineToken, isHarnessRelay, replyLineMessage } from "../_shared/lineCustomerApi.ts";
@@ -69,7 +70,7 @@ Deno.serve(async (req) => {
         if (message) {
           const { error } = await sb.from("line_customer_messages").update({ text: "[送信が取り消されました]", message_type: "unsent", media_path: null }).eq("id", message.id);
           if (error) failed = true;
-          else if (message.media_path) await sb.storage.from(LINE_MEDIA_BUCKET).remove([message.media_path]);
+          else if (message.media_path) await r2Storage.from(LINE_MEDIA_BUCKET).remove([message.media_path]);
           await sb.from("line_customer_threads").update({ last_message_text: "[送信が取り消されました]" })
             .eq("id", thread.id).eq("last_message_text", message.text?.slice(0, 500) ?? "");
         }
@@ -133,11 +134,11 @@ Deno.serve(async (req) => {
         if (!message || message.media_path || message.message_type !== "image") return;
         const image = await fetchLineImage(imageToken, messageId);
         const path = `${channel.storeId}/${message.thread_id}/in-${messageId}.${image.extension}`;
-        const { error } = await sb.storage.from(LINE_MEDIA_BUCKET).upload(path, image.bytes, { contentType: image.contentType, upsert: true });
+        const { error } = await r2Storage.from(LINE_MEDIA_BUCKET).upload(path, image.bytes, { contentType: image.contentType, upsert: true });
         if (error) throw error;
         const { data: updated, error: updateError } = await sb.from("line_customer_messages").update({ media_path: path })
           .eq("id", message.id).eq("message_type", "image").select("id").maybeSingle();
-        if (updateError || !updated) await sb.storage.from(LINE_MEDIA_BUCKET).remove([path]);
+        if (updateError || !updated) await r2Storage.from(LINE_MEDIA_BUCKET).remove([path]);
       };
       const task = saveImage().catch((err) => console.error("LINE画像保存", err instanceof Error ? err.message : "failed"));
       if (typeof EdgeRuntime !== "undefined") EdgeRuntime.waitUntil(task);

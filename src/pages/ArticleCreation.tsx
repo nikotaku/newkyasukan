@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { MobileNewsForm } from "@/components/MobileNewsForm";
 import { ENKA_STORE_ID } from "@/lib/storeSwitch";
 import { editorDb, type EditorRow } from "@/lib/aiEditor";
@@ -398,12 +399,12 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
       for (const file of Array.from(files)) {
         const ext = file.name.split(".").pop() || "jpg";
         const path = `${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-        const { error } = await supabase.storage.from("article-images").upload(path, file, {
+        const { error } = await r2Storage.from("article-images").upload(path, file, {
           cacheControl: "31536000",
           upsert: false,
         });
         if (error) throw error;
-        const { data: pub } = supabase.storage.from("article-images").getPublicUrl(path);
+        const { data: pub } = r2Storage.from("article-images").getPublicUrl(path);
         uploaded.push(pub.publicUrl);
       }
       setFormData((prev) => ({ ...prev, image_urls: [...prev.image_urls, ...uploaded] }));
@@ -458,7 +459,7 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
           if (!url) {
             const ext = file.name.match(/\.([a-z0-9]{1,8})$/i)?.[1] || "jpg";
             const path = articleId + "/" + crypto.randomUUID() + "." + ext;
-            const bucket = supabase.storage.from("article-images");
+            const bucket = r2Storage.from("article-images");
             const result = await bucket.upload(path, file);
             if (result.error) throw result.error;
             url = bucket.getPublicUrl(path).data.publicUrl;
@@ -468,12 +469,12 @@ export default function ArticleCreation({ embedded = false }: { embedded?: boole
         }
       }
       if (editorSource?.document.image) {
-        const file = await supabase.storage.from("ai-editor-images").download(editorSource.document.image);
+        const file = await r2Storage.from("ai-editor-images").download(editorSource.document.image);
         if (file.error) throw file.error;
         const path = crypto.randomUUID()+"."+file.data.type.split("/")[1];
-        const uploaded=await supabase.storage.from("article-images").upload(path,file.data);
+        const uploaded=await r2Storage.from("article-images").upload(path,file.data);
         if(uploaded.error) throw uploaded.error;
-        images.push(supabase.storage.from("article-images").getPublicUrl(path).data.publicUrl);
+        images.push(r2Storage.from("article-images").getPublicUrl(path).data.publicUrl);
       }
       const { data: insertedArticle, error } = await supabase.from("hp_articles").insert([
         {

@@ -1,3 +1,4 @@
+import { r2Storage } from "../_shared/r2Storage.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { DOMParser } from "https://deno.land/x/deno_dom@v0.1.38/deno-dom-wasm.ts";
@@ -276,7 +277,7 @@ serve(async (req) => {
         const filePath = `${fileName}`;
         
         // Supabaseストレージにアップロード
-        const { data: uploadData, error: uploadError } = await supabase.storage
+        const { data: uploadData, error: uploadError } = await r2Storage
           .from('cast-photos')
           .upload(filePath, photoBlob, {
             contentType: `image/${fileExtension}`,
@@ -289,7 +290,7 @@ serve(async (req) => {
         }
         
         // 公開URLを取得
-        const { data: publicUrlData } = supabase.storage
+        const { data: publicUrlData } = r2Storage
           .from('cast-photos')
           .getPublicUrl(filePath);
         

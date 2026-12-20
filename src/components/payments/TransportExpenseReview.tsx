@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useCallback, useEffect, useState } from "react";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
@@ -61,7 +62,7 @@ export function TransportExpenseReview({ storeId }: { storeId: string | null }) 
   const openReceipt = async (row: Expense) => {
     if (!row.receipt_path) return;
     setBusyId(row.id);
-    const { data, error } = await supabase.storage.from("transport-receipts").createSignedUrl(row.receipt_path, 600);
+    const { data, error } = await r2Storage.from("transport-receipts").createSignedUrl(row.receipt_path, 600);
     setBusyId(null);
     if (error || !data?.signedUrl) { toast.error("領収書を開けませんでした"); return; }
     window.open(data.signedUrl, "_blank", "noopener");

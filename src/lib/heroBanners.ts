@@ -1,5 +1,5 @@
 export const ENKA_FALLBACK_HERO_BANNER =
-  "https://imrxzkivwrkqbhqfbbes.supabase.co/storage/v1/object/public/cast-photos/image-stock/1784811500002_enka-hero-open.jpg";
+  "https://media.enka-salon.jp/cast-photos/image-stock/1784811500002_enka-hero-open.jpg";
 
 export function normalizeHeroBanners(value: unknown): string[] {
   if (!Array.isArray(value)) return [];

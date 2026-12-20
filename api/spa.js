@@ -6,7 +6,7 @@
 const ENKA = {
   author: "艶華",
   image:
-    "https://imrxzkivwrkqbhqfbbes.supabase.co/storage/v1/object/public/cast-photos/image-stock/1784811500002_enka-hero-open.jpg",
+    "https://media.enka-salon.jp/cast-photos/image-stock/1784811500002_enka-hero-open.jpg",
 };
 const SUPABASE_URL = "https://imrxzkivwrkqbhqfbbes.supabase.co";
 // 公開してよいキー（HPの画面にも入っている）。Vercel に環境変数が無くても読めるよう予備を置く

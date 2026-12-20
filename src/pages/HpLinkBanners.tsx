@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ArrowDown, ArrowUp, Copy, ExternalLink, ImagePlus, Link2, Loader2, Plus, Save, Trash2, Upload } from "lucide-react";
@@ -131,9 +132,9 @@ export default function HpLinkBanners({ embedded = false }: { embedded?: boolean
     try {
       const extension = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
       const path = `link-banners/${storeId}/${Date.now()}-${crypto.randomUUID()}.${extension}`;
-      const { error } = await supabase.storage.from(BUCKET).upload(path, file, { cacheControl: "31536000", upsert: false, contentType: file.type });
+      const { error } = await r2Storage.from(BUCKET).upload(path, file, { cacheControl: "31536000", upsert: false, contentType: file.type });
       if (error) throw error;
-      const url = supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+      const url = r2Storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
       if (key === "own") {
         setOwnBanner(url);
         setDirty(true);

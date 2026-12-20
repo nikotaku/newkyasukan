@@ -1,3 +1,4 @@
+import { r2Storage } from "@/lib/r2Storage";
 import { useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { createPortal } from "react-dom";
@@ -136,7 +137,7 @@ export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: 
     } catch (error) {
       console.error("promotion photo save failed", error);
       // フォルダに記録できなかった写真は置いたままにしない
-      await supabase.storage.from(PROMOTION_PHOTO_BUCKET).remove(uploaded.map((item) => item.path));
+      await r2Storage.from(PROMOTION_PHOTO_BUCKET).remove(uploaded.map((item) => item.path));
       toast.error("写真は置けましたが、フォルダに記録できませんでした。もう一度お試しください");
     }
   };
@@ -147,7 +148,7 @@ export function CastPromotionPhotosPanel({ castId, castName, photos, onSaved }: 
     try {
       await savePhotos(items.filter((item) => item !== url));
       const path = promotionPhotoStoragePath(url);
-      if (path) await supabase.storage.from(PROMOTION_PHOTO_BUCKET).remove([path]);
+      if (path) await r2Storage.from(PROMOTION_PHOTO_BUCKET).remove([path]);
       if (preview !== null) setPreview(null);
       toast.success("宣伝用写真を削除しました");
     } catch (error) {

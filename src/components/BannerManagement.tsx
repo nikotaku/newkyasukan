@@ -1,3 +1,4 @@
+import { parseR2PublicUrl, r2Storage } from "@/lib/r2Storage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -65,9 +66,9 @@ export function BannerManagement() {
     try {
       const fileExt = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
       const path = `campaign-banners/${storeId}/${Date.now()}-${crypto.randomUUID()}.${fileExt}`;
-      const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type, cacheControl: "31536000" });
+      const { error: uploadError } = await r2Storage.from(BUCKET).upload(path, file, { contentType: file.type, cacheControl: "31536000" });
       if (uploadError) throw uploadError;
-      const { data: { publicUrl } } = supabase.storage.from(BUCKET).getPublicUrl(path);
+      const { data: { publicUrl } } = r2Storage.from(BUCKET).getPublicUrl(path);
       setNewBanner((b) => ({ ...b, image_url: publicUrl }));
       toast({ title: "画像を入れました。「追加」を押すと公開されます" });
     } catch (err) {
@@ -122,7 +123,10 @@ export function BannerManagement() {
     const marker = `/${BUCKET}/`;
     const at = banner.image_url.indexOf(marker);
     if (at >= 0 && banner.image_url.includes("/storage/v1/object/public/")) {
-      await supabase.storage.from(BUCKET).remove([banner.image_url.slice(at + marker.length)]);
+      await r2Storage.from(BUCKET).remove([banner.image_url.slice(at + marker.length)]);
+    } else {
+      const r2 = parseR2PublicUrl(banner.image_url);
+      if (r2 && r2.bucket === BUCKET) await r2Storage.from(BUCKET).remove([r2.path]);
     }
     toast({ title: "消しました" });
     void fetchBanners();

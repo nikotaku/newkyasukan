@@ -4,7 +4,7 @@
 //  - 表示は /api/img が画面に合った幅に縮めて配る（src/lib/storageImage.ts）
 // 写真は端末の外へ出さない（canvas で描くだけ）。
 
-import { supabase } from "@/integrations/supabase/client";
+import { r2Storage } from "@/lib/r2Storage";
 import { STORAGE_CACHE_CONTROL } from "./storageImage";
 
 const IMAGE_TYPE_PATTERN = /^image\/(jpeg|jpg|png|webp)$/i;
@@ -116,11 +116,11 @@ export async function uploadImageWithVariants(
     }
   }
 
-  const { error: uploadError } = await supabase.storage
+  const { error: uploadError } = await r2Storage
     .from(bucket)
     .upload(targetPath, body, { cacheControl: STORAGE_CACHE_CONTROL, contentType, upsert: options.upsert ?? false });
   if (uploadError) throw uploadError;
 
-  const { data: { publicUrl } } = supabase.storage.from(bucket).getPublicUrl(targetPath);
+  const { data: { publicUrl } } = r2Storage.from(bucket).getPublicUrl(targetPath);
   return { publicUrl, path: targetPath };
 }
