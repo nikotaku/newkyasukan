@@ -128,6 +128,7 @@ import SurveysAdmin from "./pages/SurveysAdmin";
 import ReviewsAdmin from "./pages/ReviewsAdmin";
 import Campaigns from "./pages/public/Campaigns";
 import DispatchRegistration from "./pages/public/DispatchRegistration";
+import CastContract from "./pages/CastContract";
 import NewsletterUnsubscribe from "./pages/public/NewsletterUnsubscribe";
 import DispatchRegistrationAdmin from "./pages/DispatchRegistrationAdmin";
 import { PublicSeo } from "@/components/public/PublicSeo";
@@ -180,6 +181,8 @@ const App = () => {
           <Route path="/voice" element={<Voice />} />
           <Route path="/newsletter/unsubscribe" element={<NewsletterUnsubscribe />} />
           <Route path="/dispatch-registration/:token" element={<DispatchRegistration />} />
+          {/* 業務委託契約書の電子署名（キャスト用・未ログイン。UUIDトークンは Edge Function cast-contract で確かめる） */}
+          <Route path="/cast-contract/:token" element={<CastContract />} />
           
           {/* Admin/Staff Pages */}
           <Route path="/login" element={<Auth />} />
