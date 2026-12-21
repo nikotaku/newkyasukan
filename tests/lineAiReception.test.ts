@@ -85,16 +85,20 @@ test("「場所どの辺でしょう？」は空き状況テンプレートで�
   assert.equal(result.reply, STORE_LOCATION_REPLY);
   assert.match(result.reply, /二日町のパラディソの向かい/);
   assert.match(result.reply, /春日町のせんだいメディアテーク裏あたり/);
+  assert.match(result.reply, /大町の仙台市戦災復興記念館の隣/);
   assert.equal(result.intent, "faq");
   assert.equal(result.reservationReady, false);
   assert.equal(result.offer, null);
   const system = buildReceptionPrompt(facts, []).system;
   assert.match(system, /春日町のせんだいメディアテーク裏あたり/);
   assert.match(system, /二日町のパラディソの向かい/);
+  assert.match(system, /大町の仙台市戦災復興記念館の隣/);
+  assert.match(system, /例文の「春日町のメディアテーク裏あたり」に引っ張られて、朧月・艶月の担当を春日町と案内しない/);
   // 担当のルームが分かっていればその目印だけを案内する
   assert.match(storeLocationReceptionResult("華月").reply, /^春日町のせんだいメディアテーク裏あたり/);
   assert.match(storeLocationReceptionResult("艶月").reply, /^二日町のパラディソの向かい/);
-  assert.equal(storeLocationReceptionResult("朧月").reply, STORE_LOCATION_REPLY);
+  assert.match(storeLocationReceptionResult("朧月").reply, /^大町の仙台市戦災復興記念館の隣/);
+  assert.doesNotMatch(storeLocationReceptionResult("朧月").reply, /メディアテーク|パラディソ/);
 });
 
 test("FAQは登録済みナレッジからLINEのタップ式質問候補になり、未登録時は基本項目を出す", () => {
@@ -281,15 +285,18 @@ const offerFacts: ReceptionFacts = {
   paymentFees: [{ method: "クレジットカード", feePct: 10 }, { method: "PayPay", feePct: 10 }],
 };
 
-test("場所の目安はルームで切り替わる（華月＝メディアテーク裏、艶月＝パラディソの向かい）", () => {
+test("場所の目安はルームで切り替わる（華月＝メディアテーク裏、艶月＝パラディソの向かい、朧月＝戦災復興記念館の隣）", () => {
   assert.equal(locationHintForRoom("華月"), "春日町のせんだいメディアテーク裏あたり");
   assert.equal(locationHintForRoom("艶月"), "二日町のパラディソの向かい");
+  assert.equal(locationHintForRoom("朧月"), "大町の仙台市戦災復興記念館の隣");
   assert.equal(locationHintForRoom("春日町11-12 ラジュール仙台"), "春日町のせんだいメディアテーク裏あたり");
   assert.equal(locationHintForRoom("二日町11-15 In-Towner"), "二日町のパラディソの向かい");
-  assert.equal(locationHintForRoom("朧月"), null);
+  assert.equal(locationHintForRoom("仙台市青葉区大町2丁目13-12 グランカーサ広瀬通706"), "大町の仙台市戦災復興記念館の隣");
   assert.match(locationReplyForRoom("華月"), /春日町のせんだいメディアテーク裏あたり/);
-  assert.doesNotMatch(locationReplyForRoom("華月"), /パラディソ/);
+  assert.doesNotMatch(locationReplyForRoom("華月"), /パラディソ|戦災復興記念館/);
   assert.match(locationReplyForRoom("艶月"), /二日町のパラディソの向かい/);
+  assert.match(locationReplyForRoom("朧月"), /^大町の仙台市戦災復興記念館の隣になります！/);
+  assert.doesNotMatch(locationReplyForRoom("朧月"), /メディアテーク|パラディソ/);
   assert.equal(locationReplyForRoom(null), STORE_LOCATION_REPLY);
   // 会話に名前が出ていたセラピストのルームを拾う（カードの要約文だけでも拾える）
   const room = guessRoomFromConversation(offerFacts, [
@@ -298,12 +305,28 @@ test("場所の目安はルームで切り替わる（華月＝メディアテ�
   ]);
   assert.equal(room, "華月");
   assert.equal(guessRoomFromConversation(offerFacts, [{ direction: "in", text: "場所どこ？", created_at: "2026-12-19T07:55:00Z" }]), null);
+  // 飾り付きの名前（蛯原ゆき🔰）でも、お客様が「蛯原ゆき」と書けば朧月を拾う
+  const oboroFacts: ReceptionFacts = {
+    ...offerFacts,
+    availability: [
+      ...offerFacts.availability,
+      { date: "2026-12-21", name: "蛯原ゆき🔰", start: "14:00", end: "24:00", earliest: "18:00", room: "朧月", courses: { "80": [{ from: "18:00", to: "23:00" }] } },
+    ],
+  };
+  assert.equal(guessRoomFromConversation(oboroFacts, [{ direction: "in", text: "蛯原ゆきの場所はどこですか？", created_at: "2026-12-21T12:00:00Z" }]), "朧月");
+  assert.equal(guessRoomFromConversation(oboroFacts, [{ direction: "in", text: "蛯原ゆき🔰のルームは？", created_at: "2026-12-21T12:00:00Z" }]), "朧月");
+  assert.match(locationReplyForRoom(guessRoomFromConversation(oboroFacts, [{ direction: "in", text: "蛯原ゆきの場所はどこですか？", created_at: "2026-12-21T12:00:00Z" }])), /大町の仙台市戦災復興記念館の隣/);
 });
 
-test("参照データにルームと場所の目安・決済手数料が入る", () => {
+test("参照データにルームと場所の目安・決済手数料が入る（朧月も）", () => {
   const text = formatReceptionFacts(offerFacts);
   assert.match(text, /本日 白石もえ（華月：春日町のせんだいメディアテーク裏あたり） 出勤13:30〜24:00/);
   assert.match(text, /早川みな（艶月：二日町のパラディソの向かい）/);
+  const oboroText = formatReceptionFacts({
+    ...offerFacts,
+    availability: [{ date: "2026-12-19", name: "蛯原ゆき🔰", start: "14:00", end: "24:00", earliest: "18:00", room: "朧月", courses: { "80": [{ from: "18:00", to: "23:00" }] } }],
+  });
+  assert.match(oboroText, /蛯原ゆき🔰（朧月：大町の仙台市戦災復興記念館の隣） 出勤14:00〜24:00/);
   assert.match(text, /決済手数料（現金は手数料なし）: クレジットカード 10% \/ PayPay 10%/);
 });
 
@@ -692,5 +715,29 @@ test("「ご予約確定後にお伝えします」は確定の決まり文に�
   assert.ok(combined);
   assert.equal(combined.reply, `${ARRIVAL_LATE_REPLY}\n${location}`);
   assert.equal(combined.handoff, false);
+});
+
+test("朧月の担当のおすすめ枠は場所の目安が大町の仙台市戦災復興記念館の隣になり、フリーは3ルームの目安を出す", () => {
+  const oboroFacts: ReceptionFacts = {
+    ...offerFacts,
+    availability: [{ date: "2026-12-19", name: "蛯原ゆき🔰", start: "14:00", end: "24:00", earliest: "18:00", room: "朧月", courses: { "80": [{ from: "18:00", to: "23:00" }] } }],
+  };
+  const offer = normalizeOffer({ date: "2026-12-19", time: "18:00", cast: "蛯原ゆき", free: false, courseMinutes: 80, course: "艶華" }, oboroFacts);
+  assert.equal(offer.ok, true);
+  if (offer.ok) {
+    assert.equal(offer.value.room, "朧月");
+    assert.equal(offer.value.landmark, "大町の仙台市戦災復興記念館の隣");
+    const card = buildOfferFlexMessage(offer.value, oboroFacts);
+    assert.match(card.altText, /大町の仙台市戦災復興記念館の隣/);
+    assert.doesNotMatch(card.altText, /メディアテーク|パラディソ/);
+  }
+  const free = normalizeOffer({ date: "2026-12-19", time: "18:00", cast: null, free: true, courseMinutes: 80, course: "艶華" }, oboroFacts);
+  assert.equal(free.ok, true);
+  if (free.ok) {
+    const json = JSON.stringify(buildOfferFlexMessage(free.value, oboroFacts).contents);
+    assert.match(json, /春日町のせんだいメディアテーク裏あたり/);
+    assert.match(json, /二日町のパラディソの向かい/);
+    assert.match(json, /大町の仙台市戦災復興記念館の隣/);
+  }
 });
 

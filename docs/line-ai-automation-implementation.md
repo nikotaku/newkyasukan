@@ -147,3 +147,25 @@ supabase functions deploy phone-ai --project-ref <project-ref>
 - `line-customer-reply` の `runReception` は、到着時間の連絡だけのメッセージならAIを呼ばず `arrivalNoticeReceptionResult` で即答する。場所など別の質問が一緒のときはAIの返事を使い、`applyArrivalNotice` が即答文に続けてその答えを残す（別の質問が引き継ぎ向きなら引き継ぎも残す）。
 - `phone-ai` も `buildPhonePrompt` に同じ即答ルールを入れ、`decidePhoneTurn` が最後のお客様の発言（`lastCallerText`）を見て同じガードをかける。
 - プロンプト（LINE・電話）と Obsidian の「艶華 公式LINE応対マニュアル」§1・§9 にも同じ文面を明記。`dry_run` は `arrivalKind` と差し替え後の `reply`・`handoff` を返す。
+
+## 場所の目安に第3ルーム「朧月」を追加（2026-12-21）
+
+農さん指示「これの隣って言って」（仙台市戦災復興記念館の場所リンク）により、3ルームの予約確定前の場所目印をそろえた。
+
+| ルーム | 場所の目印 |
+| --- | --- |
+| 華月 | 春日町のせんだいメディアテーク裏あたり |
+| 艶月 | 二日町のパラディソの向かい |
+| 朧月 | 大町の仙台市戦災復興記念館の隣 |
+
+- `supabase/functions/_shared/lineAiReception.ts`
+  - `ROOM_LANDMARKS` に `朧月: "大町の仙台市戦災復興記念館の隣"` を追加。
+  - `canonicalLocationRoom` が「朧月」および「大町」「戦災復興記念館」を含むルーム名（住所入り）を `朧月` にそろえる。
+  - `STORE_LOCATION_REPLY`（担当が分からないときの案内）と `offerPlaceLabel`（フリー枠カードの場所）を3ルームの目安に変更。
+  - `buildReceptionPrompt` の場所ルール・例文・提案ルールを3ルーム対応にし、「例文の『春日町のメディアテーク裏あたり』に引っ張られて朧月・艶月の担当を春日町と案内しない」注意を明記。
+  - `guessRoomFromConversation` は飾り付きの名前（例：`蛯原ゆき🔰`）でも「蛯原ゆき」で拾えるよう、記号を除いた名前で照合（長い名前を優先）。
+- `supabase/functions/_shared/phoneAiReception.ts`
+  - 電話AIの場所ルールを3ルーム対応（目印を読み上げ、出勤欄のルームと一致させる。番地・建物名・部屋番号・暗証番号は確定後にSMS）。
+- `supabase/functions/_shared/receptionAvailability.ts`・`line-customer-reply/index.ts` のルームの注記を3ルームに更新。
+- Obsidian `業務コンテキスト/艶華_公式LINE応対マニュアル.md`・`02_艶華（ENKA）サロン運用ルール.md` にも朧月の目印を追記（正本はObsidian。push後最大10分のキャッシュで反映）。
+- `_shared` を共有するため `line-customer-reply` と `phone-ai` の両方を再配備する。

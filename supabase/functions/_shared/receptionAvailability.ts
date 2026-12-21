@@ -60,7 +60,7 @@ export interface AvailabilityShiftInput {
   endTime: string | null;
   breakStart?: string | null;
   breakEnd?: string | null;
-  /** その日の出勤のルーム（艶月・華月 など）。場所の目安の切り替えに使う */
+  /** その日の出勤のルーム（艶月・華月・朧月 など）。場所の目安の切り替えに使う */
   room?: string | null;
 }
 
