@@ -35,6 +35,7 @@ interface CleaningReportRecord {
   room_name: string | null;
   room_photo_path: string | null;
   water_area_photo_path: string | null;
+  drain_photo_path?: string | null;
   deposit_video_path: string | null;
   notification_status: string;
   notes?: string | null;
@@ -124,6 +125,58 @@ async function markNotificationFailed(admin: SupabaseAdmin, reportId: string, er
   if (error) console.error("Cleaning notification failure state could not be saved", { reportId, code: error.code });
 }
 
+async function recordDrainPhotoCheck(
+  admin: SupabaseAdmin,
+  params: { reportId: string; storeId: string; castId: string; businessDate: string; roomName: string | null; photoPath: string },
+) {
+  // 管理画面の「排水口チェック」一覧・通知ベルは drain_photo_checks を見るため、清掃完了報告と一緒に届いた
+  // お風呂の排水口写真を互換記録としても残す（1人・1営業日1行）。失敗しても清掃報告自体は保存済みのままにする。
+  const { data: existingDrain, error: existingDrainError } = await admin
+    .from("drain_photo_checks")
+    .select("id,photo_path")
+    .eq("cast_id", params.castId)
+    .eq("business_date", params.businessDate)
+    .maybeSingle();
+  if (existingDrainError) {
+    console.error("Drain photo check lookup failed", { reportId: params.reportId, code: existingDrainError.code });
+    return;
+  }
+  const now = new Date().toISOString();
+  if (existingDrain) {
+    const { error } = await admin
+      .from("drain_photo_checks")
+      .update({
+        photo_path: params.photoPath,
+        room_name: params.roomName,
+        status: "submitted",
+        submitted_at: now,
+        checked_at: null,
+      })
+      .eq("id", existingDrain.id);
+    if (error) {
+      console.error("Drain photo check update failed", { reportId: params.reportId, code: error.code });
+      return;
+    }
+    if (existingDrain.photo_path && existingDrain.photo_path !== params.photoPath) {
+      await r2Storage.from(BUCKET).remove([existingDrain.photo_path]);
+    }
+  } else {
+    const { error } = await admin
+      .from("drain_photo_checks")
+      .insert({
+        id: params.reportId,
+        store_id: params.storeId,
+        cast_id: params.castId,
+        business_date: params.businessDate,
+        room_name: params.roomName,
+        photo_path: params.photoPath,
+        status: "submitted",
+        submitted_at: now,
+      });
+    if (error) console.error("Drain photo check insert failed", { reportId: params.reportId, code: error.code });
+  }
+}
+
 async function notifyLine(
   admin: SupabaseAdmin,
   report: CleaningReportRecord,
@@ -134,6 +187,12 @@ async function notifyLine(
     return { ok: false, errorCode: "cleaning_photo_path_missing" };
   }
 
+  const photoPaths = [
+    report.room_photo_path,
+    report.water_area_photo_path,
+    ...(report.drain_photo_path ? [report.drain_photo_path] : []),
+  ];
+
   const [destinationResult, signedUrlsResult] = await Promise.all([
     admin
       .from("line_notification_destinations")
@@ -142,7 +201,7 @@ async function notifyLine(
       .eq("destination_key", "operations")
       .maybeSingle(),
     r2Storage.from(BUCKET).createSignedUrls(
-      [report.room_photo_path, report.water_area_photo_path],
+      photoPaths,
       SIGNED_URL_TTL_SECONDS,
     ),
   ]);
@@ -156,7 +215,7 @@ async function notifyLine(
   }
 
   const signedUrls = (signedUrlsResult.data || []).map((item) => item.signedUrl).filter(Boolean);
-  if (signedUrls.length !== 2) return { ok: false, errorCode: "cleaning_signed_url_missing" };
+  if (signedUrls.length !== photoPaths.length) return { ok: false, errorCode: "cleaning_signed_url_missing" };
 
   let videoUrl: string | null = null;
   if (report.deposit_video_path) {
@@ -176,14 +235,14 @@ async function notifyLine(
     "✅ 洗濯機を回した",
     "✅ ゴミ捨て",
     ...(report.notes?.includes("洗面所の排水口を掃除した") ? ["✅ 洗面所の排水口を掃除した"] : []),
+    ...(report.notes?.includes("お風呂の排水口を掃除した") ? ["✅ お風呂の排水口を掃除した"] : []),
     ...(report.notes?.includes("風呂場の排水ネットを交換した") ? ["✅ 風呂場の排水ネットを交換した"] : []),
     ...(report.notes?.includes("クイックルワイパーがけ") ? ["✅ クイックルワイパーがけ"] : []),
-    "📷 ルーム・水回り画像を確認してください",
+    signedUrls.length >= 3 ? "📷 ルーム・水回り・お風呂の排水口画像を確認してください" : "📷 ルーム・水回り画像を確認してください",
   ];
   const messages: unknown[] = [
     { type: "text", text: lines.join("\n") },
-    { type: "image", originalContentUrl: signedUrls[0], previewImageUrl: signedUrls[0] },
-    { type: "image", originalContentUrl: signedUrls[1], previewImageUrl: signedUrls[1] },
+    ...signedUrls.map((url) => ({ type: "image", originalContentUrl: url, previewImageUrl: url })),
   ];
   if (videoUrl) messages.push({ type: "text", text: `【精算投函動画】\n${videoUrl}\n（30日間視聴可能）` });
 
@@ -273,34 +332,21 @@ Deno.serve(async (req: Request) => {
     if (formData.get("action") === "status") {
       const { data: settings } = await admin.from("shop_settings").select("business_day_start")
         .eq("store_id", cast.store_id).limit(1).maybeSingle();
-      const statusBusinessDate = currentBusinessDate(settings?.business_day_start || null);
-      const [{ data, error }, { data: drainCheck }] = await Promise.all([
-        admin.from("cleaning_checklists")
-          .select("id,date,notification_status,completed_at")
-          .eq("cast_id", cast.id).eq("store_id", cast.store_id)
-          .eq("date", statusBusinessDate)
-          .not("room_photo_path", "is", null).not("completed_at", "is", null)
-          .order("completed_at", { ascending: false }).limit(1).maybeSingle(),
-        // 退勤前の排水口チェック（写真1枚）。無いと清掃完了報告は送れない
-        admin.from("drain_photo_checks")
-          .select("id,submitted_at")
-          .eq("cast_id", cast.id).eq("business_date", statusBusinessDate)
-          .maybeSingle(),
-      ]);
+      const { data, error } = await admin.from("cleaning_checklists")
+        .select("id,date,notification_status,completed_at")
+        .eq("cast_id", cast.id).eq("store_id", cast.store_id)
+        .eq("date", currentBusinessDate(settings?.business_day_start || null))
+        .not("room_photo_path", "is", null).not("completed_at", "is", null)
+        .order("completed_at", { ascending: false }).limit(1).maybeSingle();
       if (error) return jsonResponse({ error: "清掃報告の状態を確認できませんでした" }, 500);
-      return jsonResponse({
-        success: true,
-        report: data,
-        drain_submitted: Boolean(drainCheck),
-        drain_submitted_at: drainCheck?.submitted_at ?? null,
-      });
+      return jsonResponse({ success: true, report: data });
     }
     if (!UUID_V4_PATTERN.test(reportId)) return jsonResponse({ error: "無効な報告番号です" }, 400);
 
 
     const { data: existingData, error: existingError } = await admin
       .from("cleaning_checklists")
-      .select("id,cast_id,store_id,date,room_name,room_photo_path,water_area_photo_path,deposit_video_path,notification_status,notes")
+      .select("id,cast_id,store_id,date,room_name,room_photo_path,water_area_photo_path,drain_photo_path,deposit_video_path,notification_status,notes")
       .eq("id", reportId)
       .maybeSingle();
     if (existingError) {
@@ -320,31 +366,19 @@ Deno.serve(async (req: Request) => {
 
     let report = existingData as CleaningReportRecord | null;
     if (!report) {
-      // 退勤前の排水口チェック（お風呂の排水口の写真1枚）が済んでいないと清掃完了報告＝退勤完了できない
-      const { data: drainCheck, error: drainCheckError } = await admin
-        .from("drain_photo_checks")
-        .select("id")
-        .eq("cast_id", cast.id)
-        .eq("business_date", businessDate)
-        .maybeSingle();
-      if (drainCheckError) {
-        console.error("Drain check lookup failed", { code: drainCheckError.code });
-        return jsonResponse({ error: "排水口チェックの状態を確認できませんでした" }, 500);
-      }
-      if (!drainCheck) {
-        return jsonResponse({ error: "退勤前に「排水口チェック」の写真を送信してください", code: "drain_check_required" }, 400);
-      }
       if (formData.get("laundry_started") !== "true" || formData.get("trash_taken_out") !== "true"
         || formData.get("floor_wiped") !== "true" || formData.get("drain_cleaned") !== "true"
-        || formData.get("bath_drain_net_replaced") !== "true") {
-        return jsonResponse({ error: "クイックルワイパーがけ・洗濯・ゴミ捨て・洗面所の排水口の掃除・風呂場の排水ネット交換を確認してください" }, 400);
+        || formData.get("bath_drain_cleaned") !== "true" || formData.get("bath_drain_net_replaced") !== "true") {
+        return jsonResponse({ error: "クイックルワイパーがけ・洗濯・ゴミ捨て・洗面所の排水口の掃除・お風呂の排水口の掃除・風呂場の排水ネット交換を確認してください" }, 400);
       }
       let roomImage: File;
       let waterImage: File;
+      let drainImage: File;
       let depositVideo: File | null;
       try {
         roomImage = validatePhoto(formData.get("room_image"), "ルーム画像");
         waterImage = validatePhoto(formData.get("water_image"), "水回り画像");
+        drainImage = validatePhoto(formData.get("drain_image"), "お風呂の排水口の画像");
         depositVideo = validateVideo(formData.get("deposit_video"));
       } catch (error) {
         return jsonResponse({ error: error instanceof Error ? error.message : "画像を確認してください" }, 400);
@@ -364,6 +398,7 @@ Deno.serve(async (req: Request) => {
       const prefix = `${cast.store_id}/${businessDate}/${cast.id}/${reportId}`;
       const roomPath = `${prefix}/room.${CONTENT_TYPES.get(roomImage.type)}`;
       const waterPath = `${prefix}/water.${CONTENT_TYPES.get(waterImage.type)}`;
+      const drainPath = `${prefix}/drain.${CONTENT_TYPES.get(drainImage.type)}`;
       const videoPath = depositVideo ? `${prefix}/deposit.${VIDEO_TYPES.get(depositVideo.type)}` : null;
       const uploadedPaths: string[] = [];
 
@@ -372,6 +407,8 @@ Deno.serve(async (req: Request) => {
         uploadedPaths.push(roomPath);
         await uploadPhoto(admin, waterPath, waterImage);
         uploadedPaths.push(waterPath);
+        await uploadPhoto(admin, drainPath, drainImage);
+        uploadedPaths.push(drainPath);
         if (depositVideo && videoPath) {
           await uploadPhoto(admin, videoPath, depositVideo);
           uploadedPaths.push(videoPath);
@@ -392,10 +429,11 @@ Deno.serve(async (req: Request) => {
           room_name: roomName,
           room_photo_path: roomPath,
           water_area_photo_path: waterPath,
+          drain_photo_path: drainPath,
           deposit_video_path: videoPath,
           laundry_started: true,
           trash_taken_out: true,
-          notes: "洗面所の排水口を掃除した、クイックルワイパーがけ、風呂場の排水ネットを交換した",
+          notes: "洗面所の排水口を掃除した、お風呂の排水口を掃除した、クイックルワイパーがけ、風呂場の排水ネットを交換した",
           room_cleaned: true,
           equipment_checked: true,
           status: "pending",
@@ -403,7 +441,7 @@ Deno.serve(async (req: Request) => {
           notification_status: "sending",
           notification_last_error: null,
         })
-        .select("id,cast_id,store_id,date,room_name,room_photo_path,water_area_photo_path,deposit_video_path,notification_status,notes")
+        .select("id,cast_id,store_id,date,room_name,room_photo_path,water_area_photo_path,drain_photo_path,deposit_video_path,notification_status,notes")
         .single();
       if (insertError || !insertedData) {
         await r2Storage.from(BUCKET).remove(uploadedPaths);
@@ -411,6 +449,15 @@ Deno.serve(async (req: Request) => {
         return jsonResponse({ error: "清掃報告を保存できませんでした" }, 500);
       }
       report = insertedData as CleaningReportRecord;
+
+      await recordDrainPhotoCheck(admin, {
+        reportId,
+        storeId: cast.store_id,
+        castId: cast.id,
+        businessDate,
+        roomName,
+        photoPath: drainPath,
+      });
 
     } else {
       const { error: sendingError } = await admin

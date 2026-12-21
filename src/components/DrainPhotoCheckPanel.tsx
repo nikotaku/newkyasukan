@@ -79,8 +79,8 @@ export function DrainPhotoCheckPanel({ storeId }: { storeId: string | undefined 
         </div>
       </div>
       <p className="text-xs leading-5 text-muted-foreground">
-        お風呂の排水ネットを交換したあと、排水口の写真を1枚送る「退勤前 排水口チェック」の提出状況です。
-        写真を送るまで、セラピストは清掃完了報告（退勤完了）をできません。
+        清掃完了報告（清掃チェックシート）と一緒に送られる、お風呂の排水ネット交換後の排水口写真です。
+        写真を送り、チェック項目がそろうと清掃完了報告（退勤完了）を送れます。
       </p>
 
       {isError ? (

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Camera,
@@ -22,7 +22,7 @@ type PreparedPhoto = {
   previewUrl: string;
 };
 
-type PhotoKind = "room" | "water";
+type PhotoKind = "room" | "water" | "drain";
 
 interface PhotoUploadCardProps {
   id: string;
@@ -134,22 +134,24 @@ export default function TherapistCleaningReport() {
   const [castName, setCastName] = useState("");
   const [roomPhoto, setRoomPhoto] = useState<PreparedPhoto | null>(null);
   const [waterPhoto, setWaterPhoto] = useState<PreparedPhoto | null>(null);
+  // お風呂の排水口（排水ネット交換後）の写真。ルーム・水回りと同じく清掃完了報告で一緒に送る
+  const [drainPhoto, setDrainPhoto] = useState<PreparedPhoto | null>(null);
   const [depositVideo, setDepositVideo] = useState<File | null>(null);
   const videoInputRef = useRef<HTMLInputElement>(null);
   const [preparing, setPreparing] = useState<PhotoKind | null>(null);
   const [laundryStarted, setLaundryStarted] = useState(false);
   const [floorWiped, setFloorWiped] = useState(false);
   const [drainCleaned, setDrainCleaned] = useState(false);
+  const [bathDrainCleaned, setBathDrainCleaned] = useState(false);
   const [bathDrainNetReplaced, setBathDrainNetReplaced] = useState(false);
   const [trashTakenOut, setTrashTakenOut] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [reportSaved, setReportSaved] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  // 退勤前の排水口チェック（お風呂の排水口写真1枚）。未提出のうちは清掃完了報告＝退勤完了できない
-  const [drainSubmitted, setDrainSubmitted] = useState<boolean | null>(null);
   const reportIdRef = useRef(crypto.randomUUID());
   const roomPhotoRef = useRef<PreparedPhoto | null>(null);
   const waterPhotoRef = useRef<PreparedPhoto | null>(null);
+  const drainPhotoRef = useRef<PreparedPhoto | null>(null);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -176,13 +178,10 @@ export default function TherapistCleaningReport() {
         if (!active) return;
         if (result.error || !result.data?.success) {
           setLoadError("清掃報告の状態を確認できませんでした。ページを開き直してください");
-        } else {
-          setDrainSubmitted(Boolean(result.data.drain_submitted));
-          if (result.data.report) {
-            reportIdRef.current = result.data.report.id;
-            setReportSaved(true);
-            setSubmitted(result.data.report.notification_status === "sent");
-          }
+        } else if (result.data.report) {
+          reportIdRef.current = result.data.report.id;
+          setReportSaved(true);
+          setSubmitted(result.data.report.notification_status === "sent");
         }
       }
       setLoading(false);
@@ -193,9 +192,11 @@ export default function TherapistCleaningReport() {
 
   useEffect(() => { roomPhotoRef.current = roomPhoto; }, [roomPhoto]);
   useEffect(() => { waterPhotoRef.current = waterPhoto; }, [waterPhoto]);
+  useEffect(() => { drainPhotoRef.current = drainPhoto; }, [drainPhoto]);
   useEffect(() => () => {
     if (roomPhotoRef.current) URL.revokeObjectURL(roomPhotoRef.current.previewUrl);
     if (waterPhotoRef.current) URL.revokeObjectURL(waterPhotoRef.current.previewUrl);
+    if (drainPhotoRef.current) URL.revokeObjectURL(drainPhotoRef.current.previewUrl);
   }, []);
 
   const replacePhoto = async (kind: PhotoKind, sourceFile: File) => {
@@ -209,8 +210,13 @@ export default function TherapistCleaningReport() {
           if (current) URL.revokeObjectURL(current.previewUrl);
           return next;
         });
-      } else {
+      } else if (kind === "water") {
         setWaterPhoto((current) => {
+          if (current) URL.revokeObjectURL(current.previewUrl);
+          return next;
+        });
+      } else {
+        setDrainPhoto((current) => {
           if (current) URL.revokeObjectURL(current.previewUrl);
           return next;
         });
@@ -229,8 +235,13 @@ export default function TherapistCleaningReport() {
         if (current) URL.revokeObjectURL(current.previewUrl);
         return null;
       });
-    } else {
+    } else if (kind === "water") {
       setWaterPhoto((current) => {
+        if (current) URL.revokeObjectURL(current.previewUrl);
+        return null;
+      });
+    } else {
+      setDrainPhoto((current) => {
         if (current) URL.revokeObjectURL(current.previewUrl);
         return null;
       });
@@ -239,11 +250,11 @@ export default function TherapistCleaningReport() {
 
   const completedCount = Number(Boolean(roomPhoto))
     + Number(Boolean(waterPhoto))
+    + Number(Boolean(drainPhoto))
     + Number(laundryStarted)
     + Number(trashTakenOut)
-    + Number(drainCleaned) + Number(floorWiped) + Number(bathDrainNetReplaced);
-  const ready = reportSaved || (completedCount === 7 && drainSubmitted === true);
-  const drainMissing = !reportSaved && drainSubmitted === false;
+    + Number(drainCleaned) + Number(floorWiped) + Number(bathDrainCleaned) + Number(bathDrainNetReplaced);
+  const ready = reportSaved || completedCount === 9;
 
   const submitReport = async () => {
     if (!token || !ready || submitting) return;
@@ -254,9 +265,11 @@ export default function TherapistCleaningReport() {
       formData.append("report_id", reportIdRef.current);
       if (roomPhoto) formData.append("room_image", roomPhoto.file);
       if (waterPhoto) formData.append("water_image", waterPhoto.file);
+      if (drainPhoto) formData.append("drain_image", drainPhoto.file);
       if (depositVideo && !reportSaved) formData.append("deposit_video", depositVideo);
       formData.append("floor_wiped", String(floorWiped));
       formData.append("drain_cleaned", String(drainCleaned));
+      formData.append("bath_drain_cleaned", String(bathDrainCleaned));
       formData.append("bath_drain_net_replaced", String(bathDrainNetReplaced));
       formData.append("laundry_started", String(laundryStarted));
       formData.append("trash_taken_out", String(trashTakenOut));
@@ -328,25 +341,15 @@ export default function TherapistCleaningReport() {
             <p className="truncate text-sm font-bold">清掃完了報告</p>
             <p className="truncate text-[11px] text-muted-foreground">{castName} 様</p>
           </div>
-          <span className="ml-auto rounded-full bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary">{reportSaved ? "保存済み" : `${completedCount}/6 完了`}</span>
+          <span className="ml-auto rounded-full bg-primary/10 px-2.5 py-1 text-xs font-bold text-primary">{reportSaved ? "保存済み" : `${completedCount}/9 完了`}</span>
         </div>
       </header>
 
       <main className="mx-auto max-w-lg space-y-5 px-4 py-5">
         <section>
           <h1 className="text-xl font-bold leading-8">清掃が終わったら報告してください</h1>
-          <p className="mt-1 text-sm leading-6 text-muted-foreground">画像2枚とチェック5項目がそろうと、清掃完了を報告できます。</p>
+          <p className="mt-1 text-sm leading-6 text-muted-foreground">画像3枚とチェック6項目がそろうと、清掃完了を報告できます。</p>
         </section>
-
-        {drainMissing && (
-          <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 space-y-2 dark:bg-amber-950/20">
-            <p className="text-sm font-bold text-amber-900 dark:text-amber-100">先に「退勤前 排水口チェック」の写真を送信してください</p>
-            <p className="text-xs leading-5 text-amber-900/80 dark:text-amber-100/80">お風呂の排水ネット交換後の排水口写真（1枚）を送るまで、清掃完了報告（退勤完了）はできません。</p>
-            <Button asChild className="w-full border-amber-400 bg-amber-500 text-white hover:bg-amber-600" size="sm">
-              <Link to={`/therapist/${token}/drain-check`}>排水口チェックへ進む</Link>
-            </Button>
-          </div>
-        )}
 
         {!reportSaved && <>
         <PhotoUploadCard
@@ -369,6 +372,17 @@ export default function TherapistCleaningReport() {
           disabled={submitting || reportSaved}
           onSelect={(file) => void replacePhoto("water", file)}
           onClear={() => clearPhoto("water")}
+        />
+
+        <PhotoUploadCard
+          id="cleaning-drain-photo"
+          label="お風呂の排水口の画像をアップロード"
+          description="排水ネットを交換したあとの排水口が写るように、真上から撮影"
+          photo={drainPhoto}
+          preparing={preparing === "drain"}
+          disabled={submitting || reportSaved}
+          onSelect={(file) => void replacePhoto("drain", file)}
+          onClear={() => clearPhoto("drain")}
         />
 
         <Card className="p-4 space-y-3">
@@ -415,6 +429,11 @@ export default function TherapistCleaningReport() {
               <span className="flex-1 font-semibold">洗面所の排水口を掃除した</span>
               {drainCleaned && <CheckCircle2 size={19} className="text-emerald-600" />}
             </label>
+            <label htmlFor="bath-drain-cleaned" className="flex cursor-pointer items-center gap-3 px-4 py-4">
+              <Checkbox id="bath-drain-cleaned" checked={bathDrainCleaned} onCheckedChange={(checked) => setBathDrainCleaned(checked === true)} disabled={submitting || reportSaved} />
+              <span className="flex-1 font-semibold">お風呂の排水口を掃除した</span>
+              {bathDrainCleaned && <CheckCircle2 size={19} className="text-emerald-600" />}
+            </label>
             <label htmlFor="bath-drain-net-replaced" className="flex cursor-pointer items-center gap-3 px-4 py-4">
               <Checkbox id="bath-drain-net-replaced" checked={bathDrainNetReplaced} onCheckedChange={(checked) => setBathDrainNetReplaced(checked === true)} disabled={submitting || reportSaved} />
               <span className="flex-1 font-semibold">風呂場の排水ネットを交換した</span>
@@ -459,11 +478,7 @@ export default function TherapistCleaningReport() {
             {submitting && <Loader2 size={18} className="mr-2 animate-spin" />}
             {submitting ? "送信中..." : reportSaved ? "通知を再送" : "清掃完了報告"}
           </Button>
-          {!ready && (
-            <p className="mt-1.5 text-center text-[11px] text-muted-foreground">
-              {drainMissing ? "先に「排水口チェック」で排水口の写真を送信してください" : "未完了の項目があるため、まだ送信できません"}
-            </p>
-          )}
+          {!ready && <p className="mt-1.5 text-center text-[11px] text-muted-foreground">未完了の項目があるため、まだ送信できません</p>}
         </div>
       </div>
     </div>
