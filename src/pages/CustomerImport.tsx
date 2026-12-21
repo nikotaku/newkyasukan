@@ -4,10 +4,12 @@ import { Sidebar } from "@/components/Sidebar";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
+import { useAdminStore } from "@/hooks/useAdminStore";
 import { useNavigate } from "react-router-dom";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Upload, Loader2, CheckCircle, FileText } from "lucide-react";
+import { normalizeCustomerPhone } from "@/lib/customerPhone";
+import { importCustomersDeduped } from "@/lib/importMappers";
 
 interface ParsedCustomer {
   name: string;
@@ -56,6 +58,7 @@ export default function CustomerImport() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const { user, loading: authLoading } = useAuth();
+  const { storeId } = useAdminStore();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -78,7 +81,7 @@ export default function CustomerImport() {
         const row = rows[i];
         if (row.every((c) => !c.trim())) continue;
 
-        const phone = get(row, "電話番号").replace(/^'/, "").replace(/[^\d]/g, "");
+        const phone = normalizeCustomerPhone(get(row, "電話番号").replace(/^'/, ""));
         if (!phone) continue;
 
         const visitRaw = get(row, "利用回数");
@@ -106,32 +109,20 @@ export default function CustomerImport() {
   const handleImport = async () => {
     setImporting(true);
     setImportedCount(0);
-    let count = 0;
     try {
-      const BATCH = 100;
-      for (let i = 0; i < parsed.length; i += BATCH) {
-        const batch = parsed.slice(i, i + BATCH).map((r) => ({
-          name: r.name,
-          phone: r.phone,
-          email: r.email,
-          visit_count: r.visit_count,
-          status: r.status,
-          notes: r.notes,
-        }));
-        const { error } = await supabase.from("customers" as any).insert(batch);
-        if (error) {
-          console.error("Batch error:", error);
-          if (error.message.includes("relation") && error.message.includes("does not exist")) {
-            toast.error("customersテーブルがまだ作成されていません。Supabaseダッシュボードでマイグレーションを実行してください。");
-          } else {
-            toast.error(`エラー: ${error.message}`);
-          }
-          break;
-        }
-        count += batch.length;
-        setImportedCount(count);
+      // 電話番号を正規化し、既存顧客は統合・新規だけ追加する（重複を作らない）
+      const result = await importCustomersDeduped(storeId, parsed, (n) => setImportedCount(n));
+      toast.success(
+        `${result.inserted}件を追加・${result.updated}件を既存顧客へ統合${result.skipped ? `・${result.skipped}件をスキップ` : ""}しました`,
+      );
+    } catch (error) {
+      console.error("Import error:", error);
+      const message = error instanceof Error ? error.message : String(error);
+      if (message.includes("relation") && message.includes("does not exist")) {
+        toast.error("customersテーブルがまだ作成されていません。Supabaseダッシュボードでマイグレーションを実行してください。");
+      } else {
+        toast.error(`エラー: ${message}`);
       }
-      if (count === parsed.length) toast.success(`${count}件をインポートしました`);
     } finally {
       setImporting(false);
     }

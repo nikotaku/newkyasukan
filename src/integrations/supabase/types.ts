@@ -6566,6 +6566,85 @@ export type Database = {
         Args: { p_phone: string }
         Returns: { visit_date: string; course: string; therapist: string }[]
       }
+
+      find_customer_by_phone: {
+        Args: { p_phone: string; p_store: string | null }
+        Returns: {
+          ban_reason: string | null
+          created_at: string
+          email: string | null
+          id: string
+          is_banned: boolean | null
+          kana: string | null
+          last_cast_id: string | null
+          last_visited: string | null
+          name: string
+          newsletter_opt_in: boolean
+          notes: string | null
+          phone: string
+          status: string
+          store_id: string
+          tags: string[] | null
+          total_spent: number
+          updated_at: string
+          visit_count: number | null
+        }[]
+      }
+      find_or_create_customer_by_phone: {
+        Args: { p_email?: string | null; p_name?: string | null; p_phone: string; p_store: string | null }
+        Returns: string
+      }
+      get_customer_reservations_by_phone: {
+        Args: { p_limit?: number; p_phone: string; p_store: string | null }
+        Returns: {
+          cast_id: string | null
+          course_name: string
+          customer_name: string
+          id: string
+          price: number
+          reservation_date: string
+          start_time: string
+          status: string
+        }[]
+      }
+      get_customer_visits_by_phone: {
+        Args: { p_limit?: number; p_phone: string; p_store: string | null }
+        Returns: {
+          cast_id: string | null
+          course_name: string
+          customer_name: string
+          price: number
+          reservation_date: string
+          status: string
+        }[]
+      }
+      import_customers: {
+        Args: { p_rows: Json; p_store: string | null }
+        Returns: Json
+      }
+      search_customers_by_phone: {
+        Args: { p_limit?: number; p_query: string; p_store: string | null }
+        Returns: {
+          ban_reason: string | null
+          created_at: string
+          email: string | null
+          id: string
+          is_banned: boolean | null
+          kana: string | null
+          last_cast_id: string | null
+          last_visited: string | null
+          name: string
+          newsletter_opt_in: boolean
+          notes: string | null
+          phone: string
+          status: string
+          store_id: string
+          tags: string[] | null
+          total_spent: number
+          updated_at: string
+          visit_count: number | null
+        }[]
+      }
       get_customer_reservations: {
         Args: { p_customer_id: string }
         Returns: {

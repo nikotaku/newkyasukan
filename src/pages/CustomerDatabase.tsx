@@ -12,13 +12,15 @@ import {
 import type { Property, DatabaseRecord } from "@/components/database/types";
 import { toast } from "sonner";
 import { isValidEmail } from "@/lib/email";
+import { normalizeCustomerPhone } from "@/lib/customerPhone";
+import { mergeCustomerNotes, mergeCustomerTags } from "@/lib/customerMerge";
 import { postToSheet } from "@/lib/sheetWebhook";
 import { ImportModal } from "@/components/ImportModal";
 import { FileUp, Table2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GoogleSheetPanel } from "@/components/GoogleSheetPanel";
-import { mapCustomerRows, batchInsert } from "@/lib/importMappers";
+import { mapCustomerRows, importCustomersDeduped } from "@/lib/importMappers";
 import { CustomerPreferencesTab } from "@/components/customers/CustomerPreferencesTab";
 import { CustomerSalesTab } from "@/components/customers/CustomerSalesTab";
 import { NewsletterCampaignsTab } from "@/components/customers/NewsletterCampaignsTab";
@@ -308,7 +310,7 @@ export default function CustomerDatabase() {
 
   const handleAdd = async (data: Record<string, unknown>) => {
     const name = typeof data.name === "string" ? data.name.trim() : "";
-    const phone = typeof data.phone === "string" ? data.phone.trim() : "";
+    const phone = normalizeCustomerPhone(typeof data.phone === "string" ? data.phone : "");
     const notes = typeof data.notes === "string" ? data.notes : null;
     const email = typeof data.email === "string" ? data.email : null;
     const tags = Array.isArray(data.tags)
@@ -319,11 +321,39 @@ export default function CustomerDatabase() {
       toast.error("名前と電話番号を入力してください");
       return;
     }
+    if (!/^0\d{9,10}$/.test(phone)) {
+      toast.error("電話番号の形式が正しくありません（例: 090-1234-5678）");
+      return;
+    }
     if (email?.trim() && !isValidEmail(email)) {
       toast.error("メールアドレスの形式が正しくありません（例: example@email.com）");
       return;
     }
     try {
+      // ハイフン・空白・+81 を正規化した番号で既存顧客を探し、いれば名寄せする
+      const { data: existingRows, error: findError } = await supabase.rpc("find_customer_by_phone", {
+        p_store: storeId,
+        p_phone: phone,
+      });
+      if (findError) throw findError;
+      const existing = ((existingRows as CustomerRow[] | null) || [])[0];
+      if (existing) {
+        const { error } = await supabase
+          .from("customers")
+          .update({
+            phone,
+            email: existing.email?.trim() ? existing.email : email,
+            notes: mergeCustomerNotes(existing.notes, notes),
+            tags: mergeCustomerTags(existing.tags, tags),
+            newsletter_opt_in: Boolean(existing.newsletter_opt_in || newsletterOptIn),
+          })
+          .eq("id", existing.id)
+          .eq("store_id", storeId);
+        if (error) throw error;
+        toast.success(`同じ電話番号の既存顧客「${existing.name}」に情報を統合しました`);
+        await fetchCustomers();
+        return;
+      }
       const { error } = await supabase.from("customers").insert([{
         name,
         phone,
@@ -458,10 +488,10 @@ export default function CustomerDatabase() {
             <GoogleSheetPanel
               source="customers"
               onImport={async (headers, rows) => {
-                const mapped = mapCustomerRows(headers, rows).map((row) => ({ ...row, store_id: storeId }));
-                const count = await batchInsert("customers", mapped);
+                const mapped = mapCustomerRows(headers, rows);
+                const result = await importCustomersDeduped(storeId, mapped);
                 await fetchCustomers();
-                return count;
+                return result.processed;
               }}
             />
           </TabsContent>

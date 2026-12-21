@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { Upload, Loader2, CheckCircle, AlertCircle, FileText, RefreshCw } from "lucide-react";
-import { parseCSVText, mapCustomerRows, mapReservationRows, batchInsert } from "@/lib/importMappers";
+import { parseCSVText, mapCustomerRows, mapReservationRows, batchInsert, importCustomersDeduped } from "@/lib/importMappers";
 
 function parseCastCSV(text: string): { name: string; is_active: boolean }[] {
   const rows = parseCSVText(text);
@@ -101,6 +101,15 @@ export function ImportModal({ open, onClose, type, storeId, onSuccess }: ImportM
           const { error } = await query;
           if (error) throw new Error(`削除失敗 (${date}): ${error.message}`);
         }
+      }
+      if (type === "customers") {
+        const result = await importCustomersDeduped(storeId, parsed, setProgress);
+        toast.success(
+          `${result.inserted}件を追加・${result.updated}件を既存顧客へ統合${result.skipped ? `・${result.skipped}件をスキップ` : ""}しました`,
+        );
+        setDone(true);
+        onSuccess?.();
+        return;
       }
       const rows = storeId ? parsed.map((row) => ({ ...row, store_id: storeId })) : parsed;
       const count = await batchInsert(type, rows, setProgress);

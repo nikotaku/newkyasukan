@@ -24,6 +24,7 @@ import {
 import { CONVERSATION_OPTIONS } from "@/lib/customerRank";
 import { castAdminLabel } from "@/lib/castProfileCompletion";
 import { canonicalRoomName } from "@/lib/storeRooms";
+import { normalizeCustomerPhone } from "@/lib/customerPhone";
 import {
   isWCourseType,
   optionNamesForCourse,
@@ -126,6 +127,21 @@ interface CustomerInfo {
   is_banned: boolean;
   ban_reason: string | null;
   ng_casts: NgCast[];
+}
+
+interface CustomerLookupRow {
+  id: string;
+  name: string;
+  visit_count: number | null;
+  last_visited: string | null;
+  is_banned: boolean | null;
+  ban_reason: string | null;
+}
+
+interface NgLookupRow {
+  cast_id: string;
+  reason: string | null;
+  casts?: { name?: string } | null;
 }
 
 interface RecentReservation {
@@ -356,7 +372,7 @@ export function ReservationForm({
   }, [formData.start_time, formData.duration]);
 
   useEffect(() => {
-    const phone = formData.customer_phone.replace(/[-\s]/g, "");
+    const phone = normalizeCustomerPhone(formData.customer_phone);
     let active = true;
     setArchiveSummary("");
     if (phone.length < 10) {
@@ -367,25 +383,12 @@ export function ReservationForm({
     setSearchingCustomer(true);
     const timer = setTimeout(async () => {
       setSearchingCustomer(true);
-      // この店舗のお客様だけを見る。オーナーは2店舗（艶華・全力エステ）に入っているので、
-      // 店舗で絞らないと同じ番号のお客様が2人返り、1人に決められずに照合が失敗していた
-      let customerQuery = supabase
-        .from("customers")
-        .select("id, name, visit_count, last_visited, is_banned, ban_reason, customer_ng_casts(cast_id, reason, casts(name))")
-        .or(`phone.eq.${phone},phone.eq.${formData.customer_phone}`);
-      // 直近の来店＝実際に来店（完了）した予約のみ。未来のWEB予約は含めない
-      let visitQuery = supabase
-        .from("reservations")
-        .select("reservation_date, course_name, price, status, customer_name, cast_id")
-        .or(`customer_phone.eq.${phone},customer_phone.eq.${formData.customer_phone}`)
-        .eq("status", "completed");
-      if (storeId) {
-        customerQuery = customerQuery.eq("store_id", storeId);
-        visitQuery = visitQuery.eq("store_id", storeId);
-      }
+      // ハイフン・空白・+81 などの表記ゆれを正規化した番号で照合する（DB側の一意制約と同じ基準）。
+      // 店舗で絞ってお客様を1人に決める。
       const [custRes, resRes, archive] = await Promise.all([
-        customerQuery.order("visit_count", { ascending: false, nullsFirst: false }).limit(1),
-        visitQuery.order("reservation_date", { ascending: false }).limit(5),
+        supabase.rpc("find_customer_by_phone", { p_store: storeId ?? null, p_phone: phone }),
+        // 直近の来店＝実際に来店（完了）した予約のみ。未来のWEB予約は含めない
+        supabase.rpc("get_customer_visits_by_phone", { p_store: storeId ?? null, p_phone: phone, p_limit: 5 }),
         supabase.rpc("enka_archived_visits", { p_phone: phone }),
       ]);
       if (!active) return;
@@ -395,10 +398,15 @@ export function ReservationForm({
       }
       setArchiveSummary(archive.error || custRes.error || resRes.error ? "顧客履歴の照合に失敗しました" : visits.length ? `全力エステで来店${visits.length}回（最終 ${visits[0].visit_date}）` : "");
       setSearchingCustomer(false);
-      const customerRow = custRes.data?.[0];
+      const customerRow = (custRes.data as CustomerLookupRow[] | null)?.[0];
       if (customerRow) {
-        const raw = customerRow as any;
-        const ngCasts: NgCast[] = (raw.customer_ng_casts || []).map((n: any) => ({
+        const raw = customerRow;
+        const { data: ngRows } = await supabase
+          .from("customer_ng_casts")
+          .select("cast_id, reason, casts(name)")
+          .eq("customer_id", raw.id);
+        if (!active) return;
+        const ngCasts: NgCast[] = ((ngRows || []) as unknown as NgLookupRow[]).map((n) => ({
           cast_id: n.cast_id,
           cast_name: n.casts?.name ?? "",
           reason: n.reason,
@@ -458,18 +466,14 @@ export function ReservationForm({
       return;
     }
     if (!formData.cast_id || !formData.customer_phone) return;
-    const phone = formData.customer_phone.replace(/[-\s]/g, "");
+    const phone = normalizeCustomerPhone(formData.customer_phone);
     if (phone.length < 10) return;
 
     supabase
-      .from("reservations")
-      .select("id")
-      .eq("cast_id", formData.cast_id)
-      .or(`customer_phone.eq.${phone},customer_phone.eq.${formData.customer_phone}`)
-      .neq("status", "cancelled")
-      .limit(1)
+      .rpc("get_customer_reservations_by_phone", { p_store: storeId ?? null, p_phone: phone, p_limit: 100 })
       .then(({ data }) => {
-        if (data && data.length > 0) {
+        const rows = (data || []) as { cast_id: string | null; status: string }[];
+        if (rows.some((r) => r.cast_id === formData.cast_id && r.status !== "cancelled")) {
           const honshimei = nominationRates.find(r => r.nomination_type === "本指名");
           if (honshimei) {
             setFormData({ ...formData, nomination_type: "本指名" });
@@ -539,19 +543,17 @@ export function ReservationForm({
     try {
       let customerId = customerInfo?.id;
       if (!customerId) {
-        const phone = formData.customer_phone.trim();
+        const phone = normalizeCustomerPhone(formData.customer_phone);
         if (!phone || !formData.customer_name.trim()) return;
-        const { data, error } = await supabase
-          .from("customers")
-          .insert({
-            name: formData.customer_name.trim(),
-            phone,
-            email: formData.customer_email || null,
-          })
-          .select("id")
-          .single();
+        // 表記ゆれ（ハイフン・空白・+81）を正規化し、既存顧客があればその顧客に名寄せする
+        const { data, error } = await supabase.rpc("find_or_create_customer_by_phone", {
+          p_store: storeId ?? null,
+          p_phone: phone,
+          p_name: formData.customer_name.trim(),
+          p_email: formData.customer_email || null,
+        });
         if (error || !data) return;
-        customerId = data.id;
+        customerId = data as string;
       }
       await supabase.from("customer_profiles").upsert(
         {
