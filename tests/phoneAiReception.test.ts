@@ -64,6 +64,10 @@ test("電話向けの指示：基本ルール・読み上げの決まり・事�
   assert.match(system, /09012345678/);
   assert.match(system, /お電話いただいている番号でよろしいでしょうか/);
   assert.match(system, /"end_call"/);
+  assert.match(system, /艶月（二日町）は「二日町のパラディソの向かい」/);
+  assert.match(system, /朧月（大町）は「大町の仙台市戦災復興記念館の隣」/);
+  assert.match(system, /華月（春日町）は「春日町のせんだいメディアテーク裏あたり」/);
+  assert.match(system, /例文の春日町に引っ張られて、朧月・艶月の担当を春日町と言わない/);
   assert.match(user, /お客様: 今日空いてますか/);
   assert.match(user, /受付: お電話ありがとうございます/);
   // 番号が分からないときは数字を聞いて復唱

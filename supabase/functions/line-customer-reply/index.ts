@@ -155,7 +155,7 @@ async function runReception(threadId: string, storeId: string, channel: Channel,
     : realConversation;
   const lastIn = [...conversation].reverse().find((m) => m.direction === "in");
   if (isStoreLocationQuestion(lastIn?.text)) {
-    // 担当が会話に出ていればそのルームの目印（春日町のメディアテーク裏／二日町のパラディソの向かい）
+    // 担当が会話に出ていればそのルームの目印（華月＝春日町のメディアテーク裏／艶月＝二日町のパラディソの向かい／朧月＝大町の仙台市戦災復興記念館の隣）
     // 過去の別日のやりとりは見ない（12/19：12/8の古い会話で場所がずれないように）
     const room = guessRoomFromConversation(facts, recentConversation(conversation));
     return { facts, conversation, result: storeLocationReceptionResult(room), lastIn, ai: { provider: "rule-based" } as AiMeta };
