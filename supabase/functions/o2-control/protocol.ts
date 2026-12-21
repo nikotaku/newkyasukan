@@ -276,6 +276,29 @@ export function memberIds(html: string): Set<string> {
 }
 
 /**
+ * O2アカウントの自動作成を始める前の条件。写真の有無・HP公開（is_visible）は問わない。
+ * 足りない条件があれば理由を返し、すべて満たしていれば null。
+ */
+export function autoRegisterPrereqError(
+  cast:
+    | {
+        is_active?: boolean | null;
+        o2_created?: boolean | null;
+        age?: number | string | null;
+      }
+    | null
+    | undefined,
+): string | null {
+  if (!cast?.is_active) return "在籍中のセラピストが見つかりません";
+  if (cast.o2_created) return "02は作成済みです";
+  const raw = cast.age === null || cast.age === undefined ? "" : String(cast.age).trim();
+  const age = Number(raw);
+  if (!raw || !Number.isFinite(age) || age < 18)
+    return "18歳以上の年齢を先に登録してください";
+  return null;
+}
+
+/**
  * 02が登録を受け付けなかったときの、画面のエラー文（短く）。error / alert / danger / flash / invalid の付いた要素の文、
  * 無ければ「失敗・使用されています・正しくありません」などの文。送った値（パスワード・メール）は伏せる
  */
