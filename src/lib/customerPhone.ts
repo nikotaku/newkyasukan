@@ -11,7 +11,7 @@ export function normalizeCustomerPhone(input: string): string {
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
     .replace(/＋/g, "+")
     .trim();
-  digits = digits.replace(/^\+?81[\s\-－ー―‐()（）]*/, "0").replace(/\D/g, "");
+  digits = digits.replace(/^(?:\+|00)?81[\s\-－ー―‐()（）]*/, "0").replace(/\D/g, "");
   // +81 のあとに 0 を付けて入れた人（+81 090…）
   if (/^00[789]0\d{8}$/.test(digits)) digits = digits.slice(1);
   return digits;

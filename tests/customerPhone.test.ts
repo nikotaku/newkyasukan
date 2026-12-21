@@ -8,6 +8,9 @@ test("ハイフン・全角・空白・+81 を数字だけにそろえる", () =
   assert.equal(normalizeCustomerPhone(" 070 1234 5678 "), "07012345678");
   assert.equal(normalizeCustomerPhone("+81 90-1234-5678"), "09012345678");
   assert.equal(normalizeCustomerPhone("+81-090-1234-5678"), "09012345678");
+  assert.equal(normalizeCustomerPhone("0081 90 1234 5678"), "09012345678");
+  assert.equal(normalizeCustomerPhone("008109012345678"), "09012345678");
+  assert.equal(normalizeCustomerPhone("022-123-4567"), "0221234567");
 });
 
 test("携帯電話の11桁だけ通す", () => {

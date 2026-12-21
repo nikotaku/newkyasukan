@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { normalizeCustomerPhone } from "@/lib/customerPhone";
 
 export function parseCSVText(text: string): string[][] {
   const rows: string[][] = [];
@@ -36,7 +37,7 @@ export function mapCustomerRows(headers: string[], dataRows: string[][]) {
   return dataRows
     .filter((r) => r.some((c) => c.trim()))
     .map((r) => {
-      const phone = getCol(r, headers, "電話番号").replace(/^'/, "").replace(/[^\d]/g, "");
+      const phone = normalizeCustomerPhone(getCol(r, headers, "電話番号").replace(/^'/, ""));
       if (!phone) return null;
       const ng = getCol(r, headers, "NG");
       const memo = getCol(r, headers, "メモ");
@@ -127,6 +128,48 @@ export function mapReservationRows(headers: string[], dataRows: string[][], cast
       };
     })
     .filter((r) => r !== null) as any[];
+}
+
+type CustomerImportRow = {
+  name?: string | null;
+  kana?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  visit_count?: number | null;
+  status?: string | null;
+  notes?: string | null;
+};
+
+// 顧客CSVの取込。電話番号を正規化して既存顧客に名寄せし、新規だけ追加する（RPC import_customers）
+export async function importCustomersDeduped(
+  storeId: string | undefined,
+  rows: CustomerImportRow[],
+  onProgress?: (n: number) => void,
+) {
+  const BATCH = 100;
+  const total = { inserted: 0, updated: 0, skipped: 0 };
+  for (let i = 0; i < rows.length; i += BATCH) {
+    const batch = rows.slice(i, i + BATCH).map((row) => ({
+      name: row.name ?? null,
+      kana: row.kana ?? null,
+      phone: row.phone ?? "",
+      email: row.email ?? null,
+      visit_count: row.visit_count ?? null,
+      status: row.status ?? "active",
+      notes: row.notes ?? null,
+    }));
+    const { data, error } = await supabase.rpc("import_customers", {
+      p_store: storeId ?? null,
+      p_rows: batch,
+    });
+    if (error) throw error;
+    const result = (data || {}) as { inserted?: number; updated?: number; skipped?: number };
+    total.inserted += Number(result.inserted || 0);
+    total.updated += Number(result.updated || 0);
+    total.skipped += Number(result.skipped || 0);
+    onProgress?.(Math.min(rows.length, i + batch.length));
+  }
+  return { ...total, processed: total.inserted + total.updated + total.skipped };
 }
 
 export async function batchInsert(table: string, rows: any[], onProgress?: (n: number) => void) {

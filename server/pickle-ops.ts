@@ -20,6 +20,7 @@ import { DEFAULT_RESERVATION_INTERVAL_MINUTES, guideIntervalMinutes, isAvailabil
 import { shiftBreaks } from "../src/lib/shiftBreak.js";
 import { formatMinutes } from "../src/lib/shiftOpenSlots.js";
 import { canonicalRoomName } from "../src/lib/storeRooms.js";
+import { normalizeCustomerPhone } from "../src/lib/customerPhone.js";
 import { processO2StoreAvailabilityPost } from "./o2-store-availability.js";
 
 const API_VERSION = "1.0.0";
@@ -513,16 +514,6 @@ async function computePrice(masters: Masters, settings: PaymentSetting[], input:
 
 // ── 顧客 ───────────────────────────────────────────────────────────
 const phoneDigits = (value: string) => (value || "").replace(/\D/g, "");
-/** 国内表記の候補（customers.phone は 09012345678 / 090-1234-5678 のどちらかで入っている） */
-const phoneVariants = (value: string) => {
-  let digits = phoneDigits(value);
-  if (digits.startsWith("81") && digits.length >= 11) digits = `0${digits.slice(2)}`;
-  if (!digits) return [];
-  const variants = new Set<string>([digits, value.trim()]);
-  const match = /^(0\d{2})(\d{4})(\d{4})$/.exec(digits) || /^(0\d{1})(\d{3})(\d{4})$/.exec(digits);
-  if (match) variants.add(`${match[1]}-${match[2]}-${match[3]}`);
-  return [...variants].filter(Boolean);
-};
 /** 送信・受信ログは E.164（+81…）で入っている */
 const phoneE164 = (value: string) => {
   const digits = phoneDigits(value);
@@ -535,31 +526,48 @@ const phoneE164 = (value: string) => {
 const CUSTOMER_COLUMNS =
   "id, name, kana, phone, email, visit_count, total_spent, last_visited, last_cast_id, notes, tags, is_banned, status, created_at";
 
+const CUSTOMER_COLUMN_LIST = CUSTOMER_COLUMNS.split(",").map((column) => column.trim());
+/** RPCが返した顧客行から、このAPIで返してよい列だけを残す */
+const pickCustomerColumns = (row: Row): Row => {
+  const picked: Row = {};
+  for (const column of CUSTOMER_COLUMN_LIST) picked[column] = row[column] ?? null;
+  return picked;
+};
+
 async function findCustomer(storeId: string, phone: string) {
-  const variants = phoneVariants(phone);
-  if (!variants.length) return null;
-  const { data } = await admin().from("customers").select(CUSTOMER_COLUMNS).eq("store_id", storeId).in("phone", variants).limit(1);
-  return ((data || []) as Row[])[0] || null;
+  const normalized = normalizeCustomerPhone(phone);
+  if (!normalized) return null;
+  // ハイフン・空白・+81 を正規化した番号で既存顧客を照合する
+  const { data, error } = await admin().rpc("find_customer_by_phone", { p_store: storeId, p_phone: normalized });
+  if (error) return null;
+  const row = ((data || []) as Row[])[0];
+  return row ? pickCustomerColumns(row) : null;
 }
 
 async function customerHistory(phone: string, storeId: string, limit = 5) {
-  const variants = phoneVariants(phone);
-  if (!variants.length) return [];
-  const { data } = await admin()
-    .from("reservations")
-    .select("id, cast_id, customer_name, reservation_date, start_time, duration, course_name, price, status, casts(name)")
-    .eq("store_id", storeId)
-    .in("customer_phone", variants)
-    .order("reservation_date", { ascending: false })
-    .limit(limit);
-  return ((data || []) as Row[]).map((row) => ({
+  const normalized = normalizeCustomerPhone(phone);
+  if (!normalized) return [];
+  const { data, error } = await admin().rpc("get_customer_reservations_by_phone", {
+    p_store: storeId,
+    p_phone: normalized,
+    p_limit: limit,
+  });
+  if (error) return [];
+  const rows = (data || []) as Row[];
+  const castIds = [...new Set(rows.map((row) => row.cast_id).filter((id): id is string => typeof id === "string" && id.length > 0))];
+  const castNames = new Map<string, string>();
+  if (castIds.length) {
+    const { data: casts } = await admin().from("casts").select("id, name").in("id", castIds);
+    for (const cast of ((casts || []) as Row[])) castNames.set(cast.id, cast.name);
+  }
+  return rows.map((row) => ({
     id: row.id,
     business_date: businessDateOf(row),
     start: businessStartLabel(row),
     duration: row.duration,
     course_name: row.course_name,
     cast_id: row.cast_id,
-    cast_name: row.casts?.name ?? null,
+    cast_name: row.cast_id ? castNames.get(row.cast_id) ?? null : null,
     price: row.price,
     status: row.status,
   }));
@@ -1283,14 +1291,13 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
     const client = admin();
     let rows: Row[] = [];
     if (digits.length >= 4) {
-      const { data, error } = await client
-        .from("customers")
-        .select(CUSTOMER_COLUMNS)
-        .eq("store_id", store.id)
-        .in("phone", phoneVariants(query))
-        .limit(limit);
+      const { data, error } = await client.rpc("search_customers_by_phone", {
+        p_store: store.id,
+        p_query: query,
+        p_limit: limit,
+      });
       if (error) throw new ApiError(500, error.message, "customer_search_failed");
-      rows = (data || []) as Row[];
+      rows = ((data || []) as Row[]).map(pickCustomerColumns);
     }
     if (rows.length < limit) {
       const escaped = query.replace(/[%,()]/g, " ").trim();
