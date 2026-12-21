@@ -42,6 +42,7 @@ import { ENKA_ROOMS } from "@/lib/storeRooms";
 import { CastMissingFields } from "@/components/staff/CastMissingFields";
 import { CastProfileSubmissions } from "@/components/staff/CastProfileSubmissions";
 import { CastPhotoSubmissions } from "@/components/staff/CastPhotoSubmissions";
+import { CastContractsPanel } from "@/components/staff/CastContractsPanel";
 import { PHOTO_SUBMISSIONS_QUERY_KEY, usePendingPhotoSubmissions } from "@/hooks/usePendingPhotoSubmissions";
 import { CastTitlePicker } from "@/components/staff/CastTitlePicker";
 import { CAST_TITLE_PICKS_KEY, readTitlePicks, withTitlePicks } from "@/lib/castTitleIdeas";
@@ -1783,8 +1784,9 @@ export default function Staff() {
               </div>
             )}
             <Tabs defaultValue="management" className="w-full">
-              {isAdmin && <TabsList className="mb-3 grid w-full grid-cols-2"><TabsTrigger value="management">セラピスト一覧</TabsTrigger><TabsTrigger value="performance">成績</TabsTrigger></TabsList>}
+              {isAdmin && <TabsList className="mb-3 grid w-full grid-cols-3"><TabsTrigger value="management">セラピスト一覧</TabsTrigger><TabsTrigger value="performance">成績</TabsTrigger><TabsTrigger value="contracts">業務委託契約書</TabsTrigger></TabsList>}
               {isAdmin && <TabsContent value="performance"><CastPerformance casts={casts} activeIds={new Set(activeCasts.map(c => c.id))} storeId={storeId} /></TabsContent>}
+              {isAdmin && <TabsContent value="contracts"><CastContractsPanel storeId={storeId} casts={casts} /></TabsContent>}
                   {isAdmin && (
                     <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
                       <DialogTrigger asChild>

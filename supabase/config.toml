@@ -110,3 +110,7 @@ verify_jwt = false
 [functions.phone-ai]
 # 通話AI（Twilio）と内部の秘密ヘッダー（x-line-customer-secret）は関数内で確かめる
 verify_jwt = false
+
+[functions.cast-contract]
+# 業務委託契約書の署名リンク（UUIDのトークン）を関数内で確かめる。未ログインのキャストが開く
+verify_jwt = false

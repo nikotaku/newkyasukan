@@ -47,6 +47,7 @@
     "test:cast-profile": "node --experimental-strip-types --test tests/castProfileCompletion.test.ts tests/therapistProfileForm.test.ts tests/pendingProfileSubmissions.test.ts",
     "test:cast-photo-notifications": "node --experimental-strip-types --test tests/pendingPhotoSubmissions.test.ts",
     "test:drain-check": "node --experimental-strip-types --test tests/drainPhotoCheck.test.ts",
+    "test:cast-contract": "node --experimental-strip-types --test tests/castContract.test.ts",
     "test:cleaning-report": "node --experimental-strip-types --test tests/cleaningReport.test.mjs tests/drainPhotoCheck.test.ts",
     "test:therapist-monthly-count": "node --experimental-strip-types --test tests/therapistMonthlyCount.test.ts",
     "test:promotion-quota": "node --experimental-strip-types --test tests/promotionQuota.test.ts",
