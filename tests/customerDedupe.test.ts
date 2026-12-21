@@ -27,17 +27,20 @@ test("タグは和集合、ステータスは banned > caution > active の強�
 });
 
 test("再発防止マイグレーションは正規化・店舗またぎ照合・一意制約・RPCを持つ", async () => {
-  const sql = await read("supabase/migrations/20261221200000_customer_phone_dedupe_guard.sql");
-  // norm_phone が +81 / 全角数字に対応
-  assert.match(sql, /create or replace function public\.norm_phone/);
+  // 最終状態（20261221210000 が 20261221200000 の norm_phone 変更を訂正し、norm_phone_intl に分離）
+  const sql = await read("supabase/migrations/20261221210000_customer_phone_norm_compat.sql");
+  // CRM指標が使う norm_phone は高速な元のまま（数字以外を除去）
+  assert.match(sql, /create or replace function public\.norm_phone\(p text\)\s+returns text language sql immutable\s+as \$\$ select regexp_replace\(coalesce\(p, ''\), '\\D', '', 'g'\) \$\$/);
+  // +81 / 全角数字対応は norm_phone_intl に分離
+  assert.match(sql, /create or replace function public\.norm_phone_intl\(p text\)/);
   assert.match(sql, /translate\(coalesce\(p, ''\), '０１２３４５６７８９', '0123456789'\)/);
   assert.match(sql, /d like '81%'/);
   // sync_customer_stats_for は店舗で絞らず合算し、店舗をまたいで1人に照合する
-  assert.match(sql, /from public\.reservations\s+where public\.norm_phone\(customer_phone\) = v_phone and status = 'completed'/);
-  assert.doesNotMatch(sql, /where store_id = p_store and norm_phone\(customer_phone\) = v_phone/);
-  assert.match(sql, /from public\.customers\s+where public\.norm_phone\(phone\) = v_phone\s+and phone not ilike 'newsletter-%'/);
+  assert.match(sql, /from public\.reservations\s+where public\.norm_phone_intl\(customer_phone\) = v_phone and status = 'completed'/);
+  assert.doesNotMatch(sql, /where store_id = p_store and norm_phone_intl\(customer_phone\) = v_phone/);
+  assert.match(sql, /from public\.customers\s+where public\.norm_phone_intl\(phone\) = v_phone\s+and phone not ilike 'newsletter-%'/);
   // 有効な電話番号だけの一意インデックス（仮番号 newsletter-… は除外）
-  assert.match(sql, /create unique index if not exists uq_customers_norm_phone_valid\s+on public\.customers \(\(public\.norm_phone\(phone\)\)\)\s+where phone not ilike 'newsletter-%'\s+and public\.norm_phone\(phone\) ~ '\^0\[0-9\]\{9,10\}\$'/);
+  assert.match(sql, /create unique index uq_customers_norm_phone_valid\s+on public\.customers \(\(public\.norm_phone_intl\(phone\)\)\)\s+where phone not ilike 'newsletter-%'\s+and public\.norm_phone_intl\(phone\) ~ '\^0\[0-9\]\{9,10\}\$'/);
   // 名寄せ用RPC
   for (const fn of [
     "find_customer_by_phone",
