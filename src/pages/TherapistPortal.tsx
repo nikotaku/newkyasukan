@@ -134,6 +134,7 @@ interface UpcomingReservation {
   nomination_type: string | null;
   customer_name: string;
   status: string;
+  notes: string | null;
 }
 
 interface TherapistCustomer {
@@ -777,6 +778,9 @@ export default function TherapistPortal() {
                       {r.options && r.options.length > 0 && (
                         <p className="text-xs text-muted-foreground truncate">➕ {r.options.join("、")}</p>
                       )}
+                      {r.notes && (
+                        <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">📝 {r.notes}</p>
+                      )}
                       <Button
                         type="button"
                         variant="outline"
@@ -937,6 +941,9 @@ export default function TherapistPortal() {
                                 </div>
                                 {r.options && r.options.length > 0 && (
                                   <p className="mt-1 text-xs text-muted-foreground">➕ {r.options.join("、")}</p>
+                                )}
+                                {r.notes && (
+                                  <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">📝 {r.notes}</p>
                                 )}
                               </div>
                             ))}
