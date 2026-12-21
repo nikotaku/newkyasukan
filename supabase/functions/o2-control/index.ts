@@ -8,6 +8,7 @@ import {
   safeUrl,
   assertPage,
   parseVerificationMail,
+  autoRegisterPrereqError,
   relationRequests,
   relationShopId,
   memberIds,
@@ -514,7 +515,9 @@ async function syncCastProfile(
     fields.sub_area_id = attrs(option[1]).value;
   }
   if (!fields.area_id) fail("02の活動エリアを先に設定してください");
-  if (cast.photo) fields.profile_image_data = await profilePhoto(cast.photo);
+  // 写真が未登録のセラピストは写真の送信を飛ばす（ほかの項目だけで保存する）
+  const photo = typeof cast.photo === "string" ? cast.photo.trim() : "";
+  if (photo) fields.profile_image_data = await profilePhoto(photo);
   const result = await session.submit(form, fields);
   if (
     !/保存しました|更新しました|保存が完了|更新が完了/.test(text(result.html))
@@ -560,15 +563,13 @@ async function autoRegister(storeId: string, castId: string) {
   const cast = checked(
     await admin
       .from("casts")
-      .select("id,name,name_kana,name_en,is_active,is_visible,photo,age,o2_created,o2_login_email")
+      .select("id,name,name_kana,name_en,is_active,age,o2_created,o2_login_email")
       .eq("store_id", storeId)
       .eq("id", castId)
       .maybeSingle(),
   );
-  if (!cast?.is_active) fail("在籍中のセラピストが見つかりません");
-  if (cast.o2_created) fail("02は作成済みです");
-  if (!cast.is_visible || !cast.photo || !cast.age || Number(cast.age) < 18)
-    fail("HPで公開中・写真あり・18歳以上のプロフィールを先に用意してください");
+  const prereq = autoRegisterPrereqError(cast);
+  if (prereq) fail(prereq);
   const existing = checked(
     await admin
       .from("cast_site_credentials")
