@@ -15,6 +15,7 @@
     "test:payment": "node --experimental-strip-types --test tests/paymentFee.test.ts",
     "test:public-copy": "node --experimental-strip-types --test tests/publicCourseNames.test.ts",
     "test:booking-promotion": "node --experimental-strip-types --test tests/castBookingPromotion.test.ts",
+    "test:booking-trainee": "node --experimental-strip-types --test tests/castBookingTrainee.test.ts",
     "test:booking-time": "node --experimental-strip-types --test tests/bookingSlotTime.test.ts",
     "test:promotion-casts": "node --experimental-strip-types --test tests/promotionScheduleCasts.test.ts",
     "test:promotion-create": "node --experimental-strip-types --test tests/promotionCreationError.test.ts tests/promotionScheduleCasts.test.ts tests/standardPromotionSchedule.test.ts",

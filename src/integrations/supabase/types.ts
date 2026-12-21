@@ -6893,6 +6893,7 @@ export type Database = {
           duration: number
           id: string
           nomination_type: string
+          notes: string | null
           options: string[]
           payment_details: Json
           payment_fee: number
@@ -7019,6 +7020,7 @@ export type Database = {
           duration: number
           id: string
           nomination_type: string
+          notes: string | null
           options: string[]
           reservation_date: string
           room: string

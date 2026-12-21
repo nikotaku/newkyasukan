@@ -22,6 +22,15 @@ import {
   KAYAMA_NOA_BOOKING_PROMOTION,
 } from "@/lib/castBookingPromotion";
 import {
+  buildCastBookingNotes,
+  calcTraineeDiscount,
+  hasMoeTraineeDiscount,
+  isTraineeAnswerComplete,
+  MOE_TRAINEE_DISCOUNT_ID,
+  MOE_TRAINEE_DISCOUNT_LABEL,
+  traineeAnswerError,
+} from "@/lib/castBookingTrainee";
+import {
   isRirikaMomokaCampaign,
   RIRIKA_MOMOKA_CAMPAIGN,
   RIRIKA_MOMOKA_HP_BANNER,
@@ -125,6 +134,8 @@ export default function CastBooking() {
 
   const [date, setDate] = useState(format(addDays(new Date(), 1), "yyyy-MM-dd"));
   const [useDecemberCoupon, setUseDecemberCoupon] = useState(false);
+  const [favoriteBodyPart, setFavoriteBodyPart] = useState("");
+  const [favoriteWorkout, setFavoriteWorkout] = useState("");
   const [time, setTime] = useState("");
   const [courseType, setCourseType] = useState("");
   const [duration, setDuration] = useState(0);
@@ -147,6 +158,7 @@ export default function CastBooking() {
   const pairOptionNames = isRirikaMomoka ? DOUBLE_OPTION_NAMES : W_OPTION_NAMES;
   const nominationType = isRirikaMomoka ? DOUBLE_NOMINATION_TYPE : "本指名";
   const showsKayamaNoaPromotion = hasKayamaNoaBookingPromotion(cast?.id);
+  const showsTraineeDiscount = hasMoeTraineeDiscount(cast?.id);
 
   useEffect(() => {
     if (!isRirikaMomoka) return;
@@ -280,7 +292,18 @@ export default function CastBooking() {
   const couponEligible = showDecemberCoupon && isDecemberVisit(date);
   const subtotal = coursePrice > 0 ? coursePrice + optionsTotal + nominationFee : 0;
 
-  const discount = couponEligible && useDecemberCoupon ? Math.min(2000, subtotal) : 0;
+  const couponDiscount = couponEligible && useDecemberCoupon ? Math.min(2000, subtotal) : 0;
+  // トレーニー割（白石もえ専用フォーム）。お気に入りの部位・好きな筋トレの両方を入力したら自動で1,000円オフ。
+  // 12月クーポンと併用にはならない想定だが、残額の範囲に収める。
+  const traineeAnswerComplete = showsTraineeDiscount && isTraineeAnswerComplete(favoriteBodyPart, favoriteWorkout);
+  const traineeDiscount = showsTraineeDiscount
+    ? calcTraineeDiscount(traineeAnswerComplete, subtotal - couponDiscount)
+    : 0;
+  const discount = couponDiscount + traineeDiscount;
+  const discountIds = [
+    ...(couponDiscount > 0 ? [SENA_DECEMBER_COUPON_ID] : []),
+    ...(traineeDiscount > 0 ? [MOE_TRAINEE_DISCOUNT_ID] : []),
+  ];
   const total = subtotal - discount;
 
   const selectedTime = availableTimeOptions.find((t) => t.value === time);
@@ -303,6 +326,10 @@ export default function CastBooking() {
       selectedOptions.some((name) => !optionRates.some((rate) => rate.option_name === name))) {
       setError("コースとオプションを選び直してね");
       return;
+    }
+    if (showsTraineeDiscount) {
+      const traineeError = traineeAnswerError(favoriteBodyPart, favoriteWorkout);
+      if (traineeError) { setError(traineeError); return; }
     }
 
     setSubmitting(true);
@@ -345,9 +372,14 @@ export default function CastBooking() {
         options: selectedOptions.length > 0 ? selectedOptions : null,
         nomination_type: nominationType,
         price: total,
-        ...(discount > 0 && { discount, discount_ids: [SENA_DECEMBER_COUPON_ID] }),
+        ...(discount > 0 && { discount, discount_ids: discountIds }),
         payment_method: "cash",
-        notes: notes.trim() || null,
+        notes: buildCastBookingNotes(
+          traineeAnswerComplete
+            ? { favoriteBodyPart, favoriteWorkout }
+            : null,
+          notes,
+        ) || null,
         referral_source: `${cast.name}専用フォーム`,
         is_off_shift_request: request,
         status: request ? "pending" : "confirmed",
@@ -412,7 +444,8 @@ export default function CastBooking() {
             <p>📅 {format(new Date(`${date}T00:00:00`), "M月d日(E)", { locale: ja })} {selectedTime?.label ?? time}〜</p>
             <p>💆 {courseType} {duration}分</p>
             {selectedOptions.length > 0 && <p>✨ {selectedOptions.map(getOptionDisplayName).join("・")}</p>}
-            {discount > 0 && <p>12月クーポン適用　−¥{discount.toLocaleString()}</p>}
+            {couponDiscount > 0 && <p>12月クーポン適用 −¥{couponDiscount.toLocaleString()}</p>}
+            {traineeDiscount > 0 && <p>トレーニー割適用 −¥{traineeDiscount.toLocaleString()}</p>}
             {subtotal > 0 && <p>💰 ¥{total.toLocaleString()}（目安）</p>}
           </div>
           <p className="text-xs text-gray-400">{offShiftRequest ? "出勤予定を確認後、店舗からご連絡します。" : "※ この時点ではまだ予約は確定していません。返信をもって確定となります。"}</p>
@@ -665,6 +698,67 @@ export default function CastBooking() {
             </div>
           )}
 
+          {showsTraineeDiscount && (
+            <section
+              aria-label={MOE_TRAINEE_DISCOUNT_LABEL}
+              className="rounded-2xl border-2 border-rose-200 bg-gradient-to-br from-rose-50 to-pink-50 p-4 space-y-3"
+            >
+              <div>
+                <p className="text-sm font-bold text-rose-700">{MOE_TRAINEE_DISCOUNT_LABEL}</p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-gray-600">
+                  トレーニーの方限定♡ 下の2つに答えると自動で1,000円オフになります。
+                </p>
+              </div>
+              <div className="space-y-3 rounded-xl border border-rose-200 bg-white/80 p-3">
+                <div>
+                  <label
+                    htmlFor="trainee-favorite-body-part"
+                    className="mb-1.5 block text-xs font-bold text-rose-500"
+                  >
+                    お気に入りの部位
+                  </label>
+                  <input
+                    id="trainee-favorite-body-part"
+                    type="text"
+                    value={favoriteBodyPart}
+                    onChange={(e) => setFavoriteBodyPart(e.target.value)}
+                    placeholder="例：肩、お尻、太もも"
+                    className="w-full rounded-2xl border-2 border-pink-100 focus:border-pink-300 bg-pink-50/50 px-4 py-3 text-sm focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="trainee-favorite-workout"
+                    className="mb-1.5 block text-xs font-bold text-rose-500"
+                  >
+                    好きな筋トレ
+                  </label>
+                  <input
+                    id="trainee-favorite-workout"
+                    type="text"
+                    value={favoriteWorkout}
+                    onChange={(e) => setFavoriteWorkout(e.target.value)}
+                    placeholder="例：スクワット、ベンチプレス"
+                    className="w-full rounded-2xl border-2 border-pink-100 focus:border-pink-300 bg-pink-50/50 px-4 py-3 text-sm focus:outline-none"
+                  />
+                </div>
+                {traineeDiscount > 0 ? (
+                  <p className="rounded-xl bg-rose-100 px-3 py-2 text-xs font-bold text-rose-700">
+                    ✓ 2つとも入力されたので1,000円オフが適用されます
+                  </p>
+                ) : (favoriteBodyPart.trim() || favoriteWorkout.trim()) ? (
+                  <p className="text-xs font-medium text-rose-500">
+                    あと1つ入力すると1,000円オフが適用されます
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-gray-500">
+                    両方入力すると自動で1,000円オフが適用されます。回答は{cast.name}とスタッフが予約メモで確認します♡
+                  </p>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* 希望時間 */}
           <div>
             <label className="flex items-center gap-1.5 text-sm font-bold text-rose-500 mb-2">
@@ -886,7 +980,8 @@ export default function CastBooking() {
               <span>
                 <span className="text-sm font-bold text-rose-500 block">ご料金（目安）</span>
                 <span className="text-[10px] text-gray-400">指名料2,000円込み</span>
-                {discount > 0 && <span className="block text-xs text-rose-700">クーポン −¥{discount.toLocaleString()}</span>}
+                {couponDiscount > 0 && <span className="block text-xs text-rose-700">12月クーポン −¥{couponDiscount.toLocaleString()}</span>}
+                {traineeDiscount > 0 && <span className="block text-xs text-rose-700">トレーニー割 −¥{traineeDiscount.toLocaleString()}</span>}
               </span>
               <span className="text-2xl font-bold text-rose-500">¥{total.toLocaleString()}</span>
             </div>
