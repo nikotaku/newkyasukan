@@ -9,6 +9,7 @@
 //  - { action: "draft", threadId } … 返信の下書きをAIで作る（送らない）
 //  - { action: "verify", storeId } … LINEにつながるか確かめる（店長・オーナー）
 import { r2Storage } from "../_shared/r2Storage.ts";
+import { extractOptionTextFromNote } from "../../../src/lib/estamaReservationRequests.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { type ConversationLine } from "../_shared/lineCustomerReply.ts";
 import {
@@ -236,6 +237,7 @@ async function autoReply(threadIds: string[]) {
             p_thread_id: threadId, p_dedupe: dedupeBase, p_hope_date: v.hopeDate, p_hope_time: v.hopeTime, p_is_free: v.isFree,
             p_cast_name: v.castName, p_course_label: v.courseLabel ?? `${v.courseMinutes}分`, p_course_minutes: v.courseMinutes,
             p_customer_name: v.name, p_customer_phone: v.phone, p_request_note: ["LINEのAI受付で聞き取り", v.note].filter(Boolean).join("：") || null,
+            p_option_label: extractOptionTextFromNote(v.note),
           });
           if (error) throw new Error(`仮予約を作れませんでした：${error.message}`);
           const req = created as { id: string | null; created: boolean; status: string; note: string | null };

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   catalogPrefill,
+  extractOptionTextFromNote,
   prefillFromRequest,
   requestIdFromSearch,
   sortRequests,
@@ -221,4 +222,182 @@ test("エステ魂のクーポンの文面から、同じ名前の割引を当�
     ),
     ["10k"],
   );
+});
+
+// ===== 2026-12-21：仮予約から予約表に登録するとき、オプションが自動で選ばれない修正 =====
+const optionCatalog = {
+  ...catalog,
+  optionRates: [
+    { option_name: "DR10" },
+    { option_name: "DR100" },
+    { option_name: "オプションパック -桜-" },
+    { option_name: "オプションパック -牡丹-" },
+    { option_name: "極液" },
+    { option_name: "延長20分" },
+  ],
+};
+
+test("LINE・電話AIの仮予約は、option_label が空でもご要望メモのオプションを当てる", () => {
+  const labeled = catalogPrefill(
+    {
+      ...base,
+      coupon: null,
+      option_label: null,
+      request_note:
+        "LINEのAI受付で聞き取り：オプション：オプションパック -牡丹-",
+    },
+    optionCatalog,
+  );
+  assert.deepEqual(labeled.selectedOptions, ["オプションパック -牡丹-"]);
+  assert.deepEqual(labeled.unmatched, []);
+
+  // 「オプション：」のラベルが無く、メモの文中に書かれている場合（12/13 田中様）
+  const noLabel = catalogPrefill(
+    {
+      ...base,
+      coupon: null,
+      option_label: null,
+      request_note:
+        "LINEのAI受付で聞き取り：オプションパック-牡丹-。お支払いはクレジットカード希望（手数料10%）。指名種別（ネット/本指名）は未確認",
+    },
+    optionCatalog,
+  );
+  assert.deepEqual(noLabel.selectedOptions, ["オプションパック -牡丹-"]);
+  assert.deepEqual(noLabel.unmatched, []);
+
+  // option_label があるときはそちらを優先する
+  const labeledFirst = catalogPrefill(
+    {
+      ...base,
+      coupon: null,
+      option_label: "オプションパック-桜-",
+      request_note:
+        "LINEのAI受付で聞き取り：オプション：オプションパック -牡丹-",
+    },
+    optionCatalog,
+  );
+  assert.deepEqual(labeledFirst.selectedOptions, ["オプションパック -桜-"]);
+});
+
+test("「桜」「牡丹」など短縮表記・表記ゆれでも正式名のオプションに当てる", () => {
+  const pick = (option_label: string) =>
+    catalogPrefill({ ...base, option_label }, optionCatalog).selectedOptions;
+  assert.deepEqual(pick("牡丹"), ["オプションパック -牡丹-"]);
+  assert.deepEqual(pick("桜"), ["オプションパック -桜-"]);
+  assert.deepEqual(pick("牡丹（10,000円）でお願いします"), ["オプションパック -牡丹-"]);
+  assert.deepEqual(pick("オプションパック桜"), ["オプションパック -桜-"]);
+  assert.deepEqual(
+    [...pick("牡丹・極液")].sort(),
+    ["オプションパック -牡丹-", "極液"].sort(),
+  );
+});
+
+test("DR10 と DR100 を取り違えず、短縮表記でも英数字の境目を守る", () => {
+  assert.deepEqual(
+    catalogPrefill({ ...base, option_label: "DR100" }, optionCatalog)
+      .selectedOptions,
+    ["DR100"],
+  );
+  assert.deepEqual(
+    [...catalogPrefill({ ...base, option_label: "DR10・DR100" }, optionCatalog).selectedOptions].sort(),
+    ["DR10", "DR100"].sort(),
+  );
+  // DR100 しか無い料金表に「DR100」が来ても、DR10 を拾わない
+  const onlyDr10 = catalogPrefill(
+    { ...base, coupon: null, option_label: "DR100" },
+    { ...catalog, optionRates: [{ option_name: "DR10" }] },
+  );
+  assert.deepEqual(onlyDr10.selectedOptions, []);
+  assert.equal(onlyDr10.unmatched.length, 1);
+});
+
+test("ご要望メモが「オプションなし」・記載なしなら、オプションを選ばず知らせも出さない", () => {
+  for (const note of [
+    null,
+    "LINEのAI受付で聞き取り",
+    "LINEのAI受付で聞き取り：オプションなし",
+    "LINEのAI受付で聞き取り：オプション：なし",
+    "LINEのAI受付で聞き取り：オプションは大丈夫です",
+  ]) {
+    const p = catalogPrefill(
+      { ...base, coupon: null, option_label: null, request_note: note },
+      optionCatalog,
+    );
+    assert.deepEqual(p.selectedOptions, [], String(note));
+    assert.deepEqual(p.unmatched, [], String(note));
+  }
+});
+
+test("extractOptionTextFromNote はオプションの記載だけを取り出す", () => {
+  assert.equal(
+    extractOptionTextFromNote(
+      "LINEのAI受付で聞き取り：オプション：オプションパック -牡丹-",
+    ),
+    "オプションパック -牡丹-",
+  );
+  assert.equal(
+    extractOptionTextFromNote(
+      "AI電話受付で聞き取り：オプション：牡丹",
+    ),
+    "牡丹",
+  );
+  assert.equal(
+    extractOptionTextFromNote(
+      "LINEのAI受付で聞き取り：オプションパック-牡丹-。お支払いはクレジットカード希望",
+    ),
+    "LINEのAI受付で聞き取り:オプションパック-牡丹-",
+  );
+  assert.equal(extractOptionTextFromNote("オプションなし"), null);
+  assert.equal(extractOptionTextFromNote("オプション：なし"), null);
+  assert.equal(extractOptionTextFromNote("SMSで連絡ください"), null);
+  assert.equal(extractOptionTextFromNote(null), null);
+});
+
+test("LINE・電話AIはオプションを option_label で渡し、RPCも option_label に保存する", () => {
+  const line = readFileSync(
+    new URL(
+      "../supabase/functions/line-customer-reply/index.ts",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  const phone = readFileSync(
+    new URL("../supabase/functions/phone-ai/index.ts", import.meta.url),
+    "utf8",
+  );
+  for (const src of [line, phone]) {
+    assert.match(src, /import \{ extractOptionTextFromNote \} from "\.\.\/\.\.\/\.\.\/src\/lib\/estamaReservationRequests\.ts"/);
+    assert.match(src, /p_option_label: extractOptionTextFromNote\(v\.note\)/);
+  }
+  const sql = readFileSync(
+    new URL(
+      "../supabase/migrations/20261221190000_reservation_request_option_label.sql",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(
+    sql,
+    /create function public\.create_line_reservation_request\([\s\S]*?p_option_label text default null/,
+  );
+  assert.match(
+    sql,
+    /create function public\.create_phone_reservation_request\([\s\S]*?p_option_label text default null/,
+  );
+  assert.match(sql, /nomination_label, course_label, course_minutes, option_label, customer_name/);
+  assert.match(sql, /left\(v_option, 300\)/);
+});
+
+test("LINE・電話のAIプロンプトは、選んだオプションを reservation.note に「オプション：…」で残す", () => {
+  const linePrompt = readFileSync(
+    new URL("../supabase/functions/_shared/lineAiReception.ts", import.meta.url),
+    "utf8",
+  );
+  const phonePrompt = readFileSync(
+    new URL("../supabase/functions/_shared/phoneAiReception.ts", import.meta.url),
+    "utf8",
+  );
+  for (const src of [linePrompt, phonePrompt]) {
+    assert.match(src, /reservation\.note に「オプション：オプションパック -牡丹-」の形で入れる/);
+  }
 });

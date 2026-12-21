@@ -37,6 +37,7 @@ import {
   waitTwiml,
 } from "../_shared/phoneAiReception.ts";
 import { OK_CHECKS } from "../_shared/lineAiReception.ts";
+import { extractOptionTextFromNote } from "../../../src/lib/estamaReservationRequests.ts";
 import { tokyoClock } from "../_shared/lineCustomerReply.ts";
 import { loadReceptionFacts } from "../_shared/receptionFacts.ts";
 import { type AiMeta, generateJson } from "../_shared/aiJson.ts";
@@ -163,6 +164,7 @@ async function runTurn(call: CallRow, settings: Settings, turnNo: number): Promi
         p_call_id: call.id, p_hope_date: v.hopeDate, p_hope_time: v.hopeTime, p_is_free: v.isFree, p_cast_name: v.castName,
         p_course_label: v.courseLabel ?? `${v.courseMinutes}分`, p_course_minutes: v.courseMinutes, p_customer_name: v.name,
         p_customer_phone: v.phone, p_request_note: ["AI電話受付で聞き取り", v.note].filter(Boolean).join("：") || null,
+        p_option_label: extractOptionTextFromNote(v.note),
       });
       if (error) throw new Error(`仮予約を作れませんでした：${error.message}`);
       const created = data as { status: string; note: string | null };

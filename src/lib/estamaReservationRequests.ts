@@ -150,6 +150,56 @@ export interface EstamaPrefillCatalog {
   discounts: { id: string; name: string; is_active?: boolean | null }[];
 }
 
+/** 「オプションなし」などを表す書き方 */
+const NO_OPTION_PATTERN =
+  /^(?:なし|無し|無|不要|大丈夫|特になし|なしで|いらない|要らない|つけない|付けない)|^[-ー―]+$/;
+
+/**
+ * 仮予約のご要望メモ（公式LINE・電話AI受付の聞き取り）から、オプションの記載を取り出す。
+ * - 「LINEのAI受付で聞き取り：オプション：オプションパック -牡丹-」→「オプションパック -牡丹-」
+ * - 「LINEのAI受付で聞き取り：オプションパック-牡丹-。お支払いは…」→「オプションパック-牡丹-」
+ * - 「オプションなし」「オプション：なし」や、オプションの記載が無いときは null
+ */
+export function extractOptionTextFromNote(
+  note: string | null | undefined,
+): string | null {
+  const text = (note ?? "").normalize("NFKC").replace(/\r\n?/g, "\n").trim();
+  if (!text) return null;
+  // 「オプション：」「オプション:」の後ろ（同じ行の残り）
+  const labeled = text.match(/オプション(?:パック)?\s*[:：]\s*([^\n]+)/);
+  if (labeled) {
+    const value = labeled[1].split(/[。\n]/)[0].trim();
+    const cleaned = value.replace(/^オプション(?:パック)?\s*[:：]?\s*/, "");
+    if (
+      !value ||
+      NO_OPTION_PATTERN.test(value) ||
+      NO_OPTION_PATTERN.test(cleaned) ||
+      /^オプション(?:パック)?\s*(?:なし|無し|不要|大丈夫|特になし|いらない|要らない|つけない|付けない)/.test(
+        value,
+      )
+    )
+      return null;
+    return value.slice(0, 200);
+  }
+  // ラベルが無くても、オプションパックやオプション名を含む文を拾う
+  const optionWord =
+    /(?:オプションパック|牡丹|桜|双艶|艶結|極液|衣装\s*MB|DR\s*\d+|延長\s*\d+\s*分)/i;
+  for (const sentence of text
+    .split(/[。\n]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)) {
+    if (!optionWord.test(sentence)) continue;
+    if (
+      /オプション[^。\n]{0,8}(?:なし|無し|不要|大丈夫|いらない|要らない|つけな|付けな)/.test(
+        sentence,
+      )
+    )
+      return null;
+    return sentence.slice(0, 200);
+  }
+  return null;
+}
+
 const normalize = (text: string) =>
   text
     .normalize("NFKC")
@@ -209,20 +259,49 @@ export function catalogPrefill(
     )?.nomination_type;
   }
 
-  // オプション：名前が入っているもの（長い名前から。DR10 と DR100 を取り違えない）
+  // オプション：名前が入っているもの（長い名前から。DR10 と DR100 を取り違えない）。
+  // 公式LINE・電話AI受付の仮予約は option_label が空で、ご要望メモに
+  // 「オプション：オプションパック -牡丹-」と入っていることがあるので、そこからも拾う。
   const options: string[] = [];
-  let rest = normalize(request.option_label ?? "");
-  for (const rate of [...catalog.optionRates].sort(
-    (a, b) => b.option_name.length - a.option_name.length,
-  )) {
-    const key = normalize(rate.option_name);
-    if (key && rest.includes(key)) {
-      options.push(rate.option_name);
+  const optionLabel = (request.option_label ?? "").trim();
+  const optionText =
+    optionLabel || extractOptionTextFromNote(request.request_note) || "";
+  let rest = normalize(optionText);
+  // 英数字の名前（DR10・DR100）の境目を見るための、区切りを残した文
+  let asciiRest = optionText.normalize("NFKC").toLowerCase();
+  const sortedOptionRates = [...catalog.optionRates].sort(
+    (a, b) => normalize(b.option_name).length - normalize(a.option_name).length,
+  );
+  // 当たった箇所を rest から取り除く。英数字だけの名前（DR10・DR100 など）は、
+  // 前後に英数字が続くところ（DR100 の中の DR10）では当てない
+  const takeKey = (key: string) => {
+    if (/^[a-z0-9]+$/.test(key)) {
+      // 英数字だけなので、正規表現の特殊文字は含まれない
+      const pattern = new RegExp(`(^|[^a-z0-9])${key}($|[^a-z0-9])`);
+      if (!pattern.test(asciiRest)) return false;
+      asciiRest = asciiRest.replace(pattern, "$1 $2");
       rest = rest.replace(key, "");
+      return true;
     }
+    if (!rest.includes(key)) return false;
+    rest = rest.replace(key, "");
+    return true;
+  };
+  // 正式名（「オプションパック -牡丹-」「DR100」など）で当てる
+  for (const rate of sortedOptionRates) {
+    const key = normalize(rate.option_name);
+    if (!key || options.includes(rate.option_name)) continue;
+    if (takeKey(key)) options.push(rate.option_name);
   }
-  if (request.option_label && options.length === 0)
-    unmatched.push(`オプション「${request.option_label}」`);
+  // 短縮表記・表記ゆれ（「牡丹」「桜」「双艶」など。正式名の「オプションパック」を外した呼び名）でも当てる
+  for (const rate of sortedOptionRates) {
+    if (options.includes(rate.option_name)) continue;
+    const short = normalize(rate.option_name).replace(/^オプションパック/, "");
+    if (!short) continue;
+    if (takeKey(short)) options.push(rate.option_name);
+  }
+  if (optionText && options.length === 0)
+    unmatched.push(`オプション「${(optionLabel || optionText).slice(0, 60)}」`);
 
   // クーポン：割引の名前が書いてあるもの（名前の後ろの（…）は補足なので外しても見る。例「予約時に使える¥10,000クーポン（総額10,000円クーポン）」）
   const coupon = normalize(request.coupon ?? "");
