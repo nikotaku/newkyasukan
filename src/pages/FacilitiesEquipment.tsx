@@ -1,6 +1,6 @@
 import { r2Storage } from "@/lib/r2Storage";
 import FacilitiesRooms from "./FacilitiesRooms";
-import { equipmentCategories as ITEM_TYPES, equipmentCategory } from "@/lib/equipmentCategory";
+import { equipmentCategories as ITEM_TYPES, equipmentCategory, legacyEquipmentCategory } from "@/lib/equipmentCategory";
 import { useState, useEffect, useMemo } from "react";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent } from "@/components/ui/card";
@@ -53,56 +53,54 @@ interface CustomField {
 
 // カテゴリ別クイックプリセット
 const QUICK_PRESETS: Record<string, Array<{ name: string; unit: string }>> = {
-  amenities: [
+  treatment_amenities: [
     { name: "オイル", unit: "リットル" },
     { name: "極液", unit: "個" },
     { name: "紙パンツ", unit: "個" },
     { name: "ボディスポンジ", unit: "個" },
-    { name: "トイレットペーパー", unit: "個" },
-    { name: "ハンドソープ", unit: "個" },
-    { name: "ハンドペーパー", unit: "個" },
     { name: "マウスウォッシュ", unit: "個" },
-    { name: "ティッシュ", unit: "箱" },
   ],
-  cleaning: [
-    { name: "クイックルワイパー", unit: "枚" },
-    { name: "コロコロ", unit: "個" },
-    { name: "カビキラー", unit: "本" },
-    { name: "スクラビングバブル", unit: "個" },
-    { name: "ジェルボール", unit: "袋" },
-    { name: "アルコール", unit: "L" },
-    { name: "防カビくん", unit: "個" },
-    { name: "ゴミ袋", unit: "枚" },
+  daily_amenities: [
+    { name: "ボディソープ", unit: "個" },
+    { name: "シャンプー", unit: "本" },
+    { name: "リンス", unit: "本" },
+    { name: "箱ティッシュ", unit: "箱" },
+    { name: "ハンドペーパー", unit: "個" },
+    { name: "ハンドソープ", unit: "個" },
+    { name: "トイレットペーパー", unit: "個" },
+    { name: "水", unit: "本" },
   ],
-  costumes: [
-    { name: "出迎え衣装", unit: "着" },
-    { name: "ベビードール", unit: "着" },
-    { name: "マイクロビキニ", unit: "着" },
-  ],
-  checkout: [
-    { name: "封筒", unit: "枚" },
-    { name: "領収書", unit: "冊" },
-    { name: "電卓", unit: "台" },
-  ],
-  appliances: [
+  equipment: [
     { name: "ドライヤー", unit: "台" },
     { name: "オイルウォーマー", unit: "個" },
     { name: "加湿器", unit: "台" },
     { name: "スピーカー", unit: "個" },
     { name: "iPadスタンド", unit: "個" },
-  ],
-  furnishings: [
     { name: "客用ソファ", unit: "個" },
     { name: "マットレス", unit: "台" },
     { name: "テーブル", unit: "台" },
     { name: "姿見鏡", unit: "枚" },
   ],
+  other: [
+    { name: "クイックルワイパー", unit: "枚" },
+    { name: "コロコロ", unit: "個" },
+    { name: "カビキラー", unit: "本" },
+    { name: "ジェルボール", unit: "袋" },
+    { name: "アルコール", unit: "L" },
+    { name: "ゴミ袋", unit: "枚" },
+    { name: "出迎え衣装", unit: "着" },
+    { name: "ベビードール", unit: "着" },
+    { name: "封筒", unit: "枚" },
+  ],
 };
 
 const COMMON_UNITS = ["個", "本", "枚", "リットル", "袋", "箱", "着", "台"];
 
-const isPerRoomSupplyCategory = (category: string): category is "amenities" | "cleaning" =>
-  category === "amenities" || category === "cleaning";
+// ルームごとの在庫カタログで管理する区分（施術アメニティ・日用アメニティ・その他）
+const isPerRoomSupplyCategory = (
+  category: string
+): category is "treatment_amenities" | "daily_amenities" | "other" =>
+  category === "treatment_amenities" || category === "daily_amenities" || category === "other";
 
 const emptyForm = () => ({
   category: "",
@@ -129,15 +127,11 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("type");
   const shopping = searchParams.get("shopping") === "1";
-  const activeTab = ITEM_TYPES.some((t) => t.key === requestedTab)
-    ? requestedTab!
-    : requestedTab === "consumables"
-    ? "amenities"
-    : requestedTab === "furniture"
-    ? "furnishings"
-    : "rooms";
+  const activeTab = legacyEquipmentCategory(requestedTab) ?? "rooms";
 
   const [rooms, setRooms] = useState<{ id: string; name: string }[]>([]);
+  // ルーム別在庫カタログ（room_supplies）に名前がある品目。設備一覧での二重表示を防ぐ
+  const [supplyNames, setSupplyNames] = useState<Set<string>>(new Set());
   const [roomFilter, setRoomFilter] = useState(searchParams.get("room") || "all");
   const [loadError, setLoadError] = useState(false);
   const [updatingQuantityId, setUpdatingQuantityId] = useState<string | null>(null);
@@ -169,7 +163,8 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
     Promise.all([
       supabase.from("facility_equipment").select("*").eq("store_id", storeId).order("name"),
       supabase.from("rooms").select("id,name").eq("store_id", storeId).order("name"),
-    ]).then(([equipment, roomList]) => {
+      supabase.from("room_supplies").select("name").eq("store_id", storeId),
+    ]).then(([equipment, roomList, supplyList]) => {
       if (!active) return;
       if (equipment.error || roomList.error) {
         setLoadError(true);
@@ -177,6 +172,9 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
       } else {
         setItems((equipment.data || []) as EquipmentItem[]);
         setRooms(roomList.data || []);
+        setSupplyNames(
+          new Set(((supplyList.data || []) as Array<{ name: string }>).map((row) => row.name.trim()))
+        );
       }
       setLoading(false);
     });
@@ -195,6 +193,13 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
       if (error && error.code !== "PGRST116") throw error;
       setItems((data || []) as EquipmentItem[]);
       setLoadError(false);
+      const { data: supplyList } = await supabase
+        .from("room_supplies")
+        .select("name")
+        .eq("store_id", storeId);
+      setSupplyNames(
+        new Set(((supplyList || []) as Array<{ name: string }>).map((row) => row.name.trim()))
+      );
     } catch (error) {
       console.error("Error:", error);
       setLoadError(true);
@@ -1177,7 +1182,8 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
           </TabsContent>
 
           {ITEM_TYPES.map(({ key, label }) => {
-            if (isPerRoomSupplyCategory(key)) {
+            // 施術アメニティ・日用アメニティは、ルーム別在庫カタログ（room_supplies）だけを表示
+            if (key === "treatment_amenities" || key === "daily_amenities") {
               return (
                 <TabsContent key={key} value={key} className="space-y-3">
                   <RoomSupplyCatalog
@@ -1192,11 +1198,15 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                 </TabsContent>
               );
             }
-            // 絞り込みアイテム（ルーム×種類）
+            const listLabel = key === "other" ? "その他の備品" : label;
+            const appliesRoomFilter = !isPerRoomSupplyCategory(key);
+            // 絞り込みアイテム（ルーム×種類）。「その他」はカタログ側と同じ品名を除いて二重表示を防ぐ
             const roomMatchedItems = items.filter(
               (i) =>
                 equipmentCategory(i.name, i.item_type) === key &&
-                (roomFilter === "all" ||
+                (key !== "other" || !supplyNames.has(i.name.trim())) &&
+                (!appliesRoomFilter ||
+                  roomFilter === "all" ||
                   (roomFilter === "unassigned"
                     ? !equipmentRoomId(i)
                     : equipmentRoomId(i) === roomFilter || sharedRooms(i).includes(roomFilter)))
@@ -1214,10 +1224,23 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
             );
             return (
               <TabsContent key={key} value={key} className="space-y-3">
+                {/* その他は、スリッパ・スリッパラック等をルーム別在庫カタログで管理する */}
+                {key === "other" && (
+                  <RoomSupplyCatalog
+                    storeId={storeId}
+                    rooms={rooms}
+                    category="other"
+                    label="その他"
+                    legacyInventory={items
+                      .filter(item => equipmentCategory(item.name, item.item_type) === "other")
+                      .map(({ name, quantity, unit }) => ({ name, quantity, unit }))}
+                  />
+                )}
+
                 {/* 追加ボタン */}
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-muted-foreground">
-                    {roomFilter === "all" ? "全ルーム" : rooms.find((r) => r.id === roomFilter)?.name || "共通"}の{label}：
+                    {roomFilter === "all" || !appliesRoomFilter ? "全ルーム" : rooms.find((r) => r.id === roomFilter)?.name || "共通"}の{listLabel}：
                     <strong className="text-foreground ml-1">{typeItems.length}件</strong>
                   </span>
                   <Button
@@ -1227,7 +1250,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                     onClick={() => openAdd(key)}
                   >
                     <Plus size={14} className="mr-1" />
-                    {label}を追加
+                    {listLabel}を追加
                   </Button>
                 </div>
 
@@ -1248,11 +1271,11 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                   <Card>
                     <CardContent className="py-10 text-center text-muted-foreground text-sm">
                       {kindFilter === "all"
-                        ? `登録されている${label}はありません`
-                        : `条件に合う${label}（${kindFilter === "consumable" ? "消耗品" : "常設品"}）はありません`}
+                        ? `登録されている${listLabel}はありません`
+                        : `条件に合う${listLabel}（${kindFilter === "consumable" ? "消耗品" : "常設品"}）はありません`}
                       <div className="mt-2">
                         <Button size="sm" variant="outline" onClick={() => openAdd(key)}>
-                          ＋ {label}を追加する
+                          ＋ {listLabel}を追加する
                         </Button>
                       </div>
                     </CardContent>
@@ -1265,7 +1288,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                 )}
 
                 {/* 4. 過去の在庫補充マニュアル・収納番号一覧（旧room_suppliesを折りたたみで格納） */}
-                {roomFilter !== "unassigned" && (
+                {key !== "other" && roomFilter !== "unassigned" && (
                   <details className="mt-6 rounded-lg border bg-muted/20 p-3 text-xs">
                     <summary className="font-semibold cursor-pointer text-muted-foreground hover:text-foreground">
                       ▼ 過去の在庫補充マニュアル・収納番号一覧（配置案）

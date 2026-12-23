@@ -39,7 +39,7 @@ interface LegacyInventoryItem {
 interface RoomSupplyCatalogProps {
   storeId: string | null;
   rooms: RoomOption[];
-  category: "amenities" | "cleaning";
+  category: "treatment_amenities" | "daily_amenities" | "other";
   label: string;
   legacyInventory?: LegacyInventoryItem[];
 }
