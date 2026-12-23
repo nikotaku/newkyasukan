@@ -35,9 +35,6 @@ function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: P
   const [amount, setAmount] = useState("");
   const [draft, setDraft] = useState(item);
   useEffect(() => setDraft(item), [item]);
-  const field = (label: string, key: "storage_location" | "storage_code" | "unit" | "notes") => (
-    <label className="text-sm space-y-1">{label}<Input value={draft[key] || ""} disabled={busy} onChange={e => setDraft({ ...draft, [key]: e.target.value })} /></label>
-  );
   return <div className="border rounded-lg p-3 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2"><strong>{item.name}</strong><span className="text-sm text-muted-foreground">{item.quantity_confirmed ? `${item.quantity}${item.unit || "個"}` : "個数未確認"}</span></div>
     {isBelowMinimum(item) && <p role="status" className="text-xs font-semibold text-destructive">在庫不足：下限 {item.minimum_quantity}{item.unit || "個"} を下回っています</p>}
@@ -55,7 +52,6 @@ function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: P
         </select>
         <span className="block text-xs text-muted-foreground">使用量がルームごとに異なる場合は、品目の単位・使用頻度を各ルームで設定してください。</span>
       </label>
-      {field("保管場所", "storage_location")}{field("収納番号", "storage_code")}
       <label className="text-sm space-y-1">個数（空欄は未確認）
         <div className="flex items-center gap-1">
           <Button type="button" size="icon" variant="outline" className="h-10 w-10 shrink-0" disabled={busy || !draft.quantity_confirmed || draft.quantity <= 0} aria-label={`${item.name}を1減らす`} onClick={() => setDraft({ ...draft, quantity_confirmed: true, quantity: Math.max(0, draft.quantity - 1) })}>−</Button>
@@ -64,13 +60,18 @@ function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: P
         </div>
       </label>
       <label className="text-sm space-y-1">最低在庫数（空欄は通知なし）<Input type="number" min="1" max="2147483647" step="1" value={draft.minimum_quantity ?? ""} disabled={busy} onChange={e => setDraft({ ...draft, minimum_quantity: e.target.value === "" ? null : Number(e.target.value) })} /><span className="block text-xs text-muted-foreground">この数を下回るとお知らせに表示</span></label>
-      {field("単位", "unit")}{field("メモ", "notes")}
+      <label className="text-sm space-y-1">単位<Input value={draft.unit || ""} disabled={busy} onChange={e => setDraft({ ...draft, unit: e.target.value })} /></label>
     </div>
-    <Button variant="outline" disabled={busy} onClick={() => {
-      if (!Number.isSafeInteger(draft.quantity) || draft.quantity < 0) { toast.error("個数は0以上の整数で入力してください"); return; }
-      if (draft.minimum_quantity !== null && (!Number.isInteger(draft.minimum_quantity) || draft.minimum_quantity < 1 || draft.minimum_quantity > 2147483647)) { toast.error("最低在庫数は1以上の整数、または空欄にしてください"); return; }
-      void save({ minimum_quantity: draft.minimum_quantity, quantity: draft.quantity, quantity_confirmed: draft.quantity_confirmed, consumption_frequency: draft.consumption_frequency, unit: draft.unit, storage_location: draft.storage_location, storage_code: draft.storage_code, notes: draft.notes });
-    }}>このルームの在庫数・下限・収納場所を保存</Button>
+    <Button
+      className="w-full bg-red-600 text-white hover:bg-red-700"
+      disabled={busy}
+      onClick={() => {
+        if (!Number.isSafeInteger(draft.quantity) || draft.quantity < 0) { toast.error("個数は0以上の整数で入力してください"); return; }
+        if (draft.minimum_quantity !== null && (!Number.isInteger(draft.minimum_quantity) || draft.minimum_quantity < 1 || draft.minimum_quantity > 2147483647)) { toast.error("最低在庫数は1以上の整数、または空欄にしてください"); return; }
+        // 保管場所・収納番号・メモは画面から外したので保存対象に含めない（DBの既存値をそのまま残す）
+        void save({ minimum_quantity: draft.minimum_quantity, quantity: draft.quantity, quantity_confirmed: draft.quantity_confirmed, consumption_frequency: draft.consumption_frequency, unit: draft.unit });
+      }}
+    >このルームの在庫数・下限を保存</Button>
   </div>;
 }
 
@@ -118,9 +119,8 @@ export function RoomSupplyInventory({ roomId, category, supplyName, compact = fa
   };
   const body = loading ? <p className="text-sm">在庫を読み込み中</p> : failed ? <p role="alert" className="text-sm">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <p className="text-sm text-muted-foreground">このルームには未登録です。画面を更新するか、管理者に確認してください。</p> : items.map(item => <ItemEditor key={item.id} item={item} busy={busy} restock={amount => restock(item, amount)} save={patch => save(item, patch)} />);
   if (compact) return <div className="space-y-3">{body}</div>;
-  return <Card id="supply-inventory"><CardHeader><CardTitle>備品の在庫・収納管理</CardTitle></CardHeader><CardContent className="space-y-4">
-    <p className="text-sm">トイレ用品はトイレ、その他はキッチン周り。収納番号は全ルーム共通の分類です。箱の配置は現地の寸法に合わせて調整してください。</p>
-    <p className="text-sm text-muted-foreground">K01：ゴミ袋 ／ K02：紙類 ／ K03：衛生用品 ／ K04：清掃用品 ／ K05：施術用品 ／ K06：水 ／ T01：トイレ用品。収納番号は配置案です。</p>
+  return <Card id="supply-inventory"><CardHeader><CardTitle>備品の在庫管理</CardTitle></CardHeader><CardContent className="space-y-4">
+    <p className="text-sm">ルームごとの在庫数・最低在庫を管理できます。</p>
     {body}
   </CardContent></Card>;
 }
