@@ -26,7 +26,7 @@ const json = (body: unknown, status = 200) =>
 
 const BLOCK_HOURS = 12;
 // FxTwitter を続けて叩かないよう、人と人の間に少しだけあける
-const FX_GAP_MS = 250;
+const FX_GAP_MS = 400;
 
 type ReadSource = "fxtwitter" | "x_api";
 

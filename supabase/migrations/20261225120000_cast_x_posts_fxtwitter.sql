@@ -9,13 +9,15 @@ alter table public.cast_x_posts add column if not exists has_media boolean not n
 -- 最後に読んだ経路（fxtwitter / x_api）
 alter table public.cast_x_read_status add column if not exists last_source text;
 
--- 読む時期が来た店舗：オンで、止めていなくて、前回から間隔が過ぎていて、XのIDがある在籍キャストがいる店舗
+-- 読む時期が来た店舗：読み取りの設定行があり（画面の「今すぐ読む」か間隔ボタンで作られる）、オンで、止めていなくて、
+-- 前回から間隔が過ぎていて、XのIDがある在籍キャストがいる店舗。
+-- （設定行が無い店舗を自動で読みに行かないので、過去データの店舗などは対象にならない）
 create or replace function public.cast_x_read_due_stores()
 returns setof uuid
 language sql stable security definer set search_path = '' as $$
   select st.id from public.stores st
-  left join public.cast_x_read_status rs on rs.store_id = st.id
-  where coalesce(rs.enabled, true)
+  join public.cast_x_read_status rs on rs.store_id = st.id
+  where rs.enabled
     and exists (
       select 1 from public.casts c
       where c.store_id = st.id and c.is_active = true

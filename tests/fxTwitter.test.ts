@@ -51,13 +51,15 @@ test("FxTwitter RSS が 500 のときは api.fxtwitter.com/2 に回し、返信�
     if (url.includes("fxtwitter.com/noa_enka01/feed.xml")) return new Response("", { status: 500 });
     return new Response(JSON.stringify(API_SAMPLE), { status: 200, headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
-  const result = await fxUserTweets("noa_enka01", { fetchImpl: fakeFetch });
+  const result = await fxUserTweets("noa_enka01", { fetchImpl: fakeFetch, retryDelayMs: 0 });
   assert.equal(result.ok, true);
   assert.equal(result.via, "api");
   assert.deepEqual(result.tweets.map((t) => t.id), ["900", "897"]);
   assert.equal(result.tweets[0].has_media, true);
   assert.equal(result.tweets[0].text, "本人の新しい投稿");
-  assert.ok(seen[1].startsWith("https://api.fxtwitter.com/2/profile/noa_enka01/statuses?count=100"));
+  assert.ok(seen[0].startsWith("https://fxtwitter.com/noa_enka01/feed.xml"));
+  assert.ok(seen[1].startsWith("https://fxtwitter.com/noa_enka01/feed.xml")); // 一時失敗は RSS をもう1回試す
+  assert.ok(seen[2].startsWith("https://api.fxtwitter.com/2/profile/noa_enka01/statuses?count=100"));
 });
 
 test("FxTwitter API の解析：created_timestamp を ISO にし、返信・リポストの印を付ける", () => {
@@ -74,7 +76,7 @@ test("FxTwitter が凍結・不明なら止める合図、5xx は一時的な不
     if (url.includes("feed.xml")) return new Response("", { status: 404 });
     return new Response(JSON.stringify({ code: 404, message: "User is suspended" }), { status: 404 });
   }) as typeof fetch;
-  const gone = await fxUserTweets("zr_rina2", { fetchImpl: suspended });
+  const gone = await fxUserTweets("zr_rina2", { fetchImpl: suspended, retryDelayMs: 0 });
   assert.equal(gone.ok, false);
   assert.equal(gone.needsAttention, true);
   assert.match(gone.error ?? "", /凍結/);
@@ -84,7 +86,7 @@ test("FxTwitter が凍結・不明なら止める合図、5xx は一時的な不
     if (url.includes("feed.xml")) return new Response("", { status: 404 });
     return new Response(JSON.stringify({ code: 404, message: "User not found" }), { status: 404 });
   }) as typeof fetch;
-  const unknown = await fxUserTweets("nobody_here", { fetchImpl: notFound });
+  const unknown = await fxUserTweets("nobody_here", { fetchImpl: notFound, retryDelayMs: 0 });
   assert.equal(unknown.ok, false);
   assert.equal(unknown.needsAttention, true);
   assert.match(unknown.error ?? "", /見つかりません/);
@@ -94,8 +96,21 @@ test("FxTwitter が凍結・不明なら止める合図、5xx は一時的な不
     if (url.includes("feed.xml")) return new Response("", { status: 500 });
     return new Response("", { status: 500 });
   }) as typeof fetch;
-  const retry = await fxUserTweets("noa_enka01", { fetchImpl: unstable });
+  const retry = await fxUserTweets("noa_enka01", { fetchImpl: unstable, retryDelayMs: 0 });
   assert.equal(retry.ok, false);
   assert.equal(retry.needsAttention, false);
   assert.match(retry.error ?? "", /一時的/);
+});
+
+test("FxTwitter：フィードと statuses が 404 でもプロフィールが生きていれば一時不調（アカウント削除とは言わない）", async () => {
+  const flaky = (async (input: string | URL) => {
+    const url = String(input);
+    if (url.includes("/feed.xml")) return new Response("", { status: 404 });
+    if (url.includes("/statuses")) return new Response(JSON.stringify({ code: 404, results: [] }), { status: 404 });
+    return new Response(JSON.stringify({ code: 200, message: "OK", user: { screen_name: "noa_enka01" } }), { status: 200 });
+  }) as typeof fetch;
+  const result = await fxUserTweets("noa_enka01", { fetchImpl: flaky, retryDelayMs: 0 });
+  assert.equal(result.ok, false);
+  assert.equal(result.needsAttention, false);
+  assert.match(result.error ?? "", /一時的/);
 });

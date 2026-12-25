@@ -143,42 +143,50 @@ function selectOwn(tweets: FxTweet[], handle: string, options: { sinceId?: strin
 
 function describeFailure(rssStatus: number, apiStatus: number, apiMessage: string) {
   if (/suspended/i.test(apiMessage)) return { error: "Xのアカウントが凍結されています", needsAttention: true };
-  if (apiStatus === 404 || rssStatus === 404) return { error: "Xにこのアカウントが見つかりません（削除・ID変更の可能性）", needsAttention: true };
+  if (/not found/i.test(apiMessage)) return { error: "Xにこのアカウントが見つかりません（削除・ID変更の可能性）", needsAttention: true };
   if (apiStatus === 429 || rssStatus === 429) return { error: "FxTwitterの読み取り上限に達しました。次の回に読み直します", needsAttention: false };
   const status = apiStatus >= 500 ? apiStatus : rssStatus;
-  return { error: `FxTwitterが一時的に応答しませんでした（HTTP ${status || 0}）`, needsAttention: false };
+  return { error: `FxTwitterが一時的に応答しませんでした（HTTP ${status || 0}）。次の回に読み直します`, needsAttention: false };
 }
 
 /**
  * 本人のXの投稿（リポスト・返信を除く）。since_id より新しいもの、なければ start_time 以降。新しい順。
- * RSS → だめなら FxTwitter API v2 の順に試す。どちらも APIキー不要・無料。
+ * RSS（一時的な失敗なら少し待って1回やり直す）→ だめなら FxTwitter API v2 の順に試す。どちらも APIキー不要・無料。
+ * どちらもだめなときは、プロフィール API で「アカウントが無い」のか「FxTwitter の一時不調」なのかを見分ける。
  */
 export async function fxUserTweets(
   username: string,
-  options: { sinceId?: string | null; startTime?: string; fetchImpl?: typeof fetch; feedBase?: string; apiBase?: string } = {},
+  options: { sinceId?: string | null; startTime?: string; fetchImpl?: typeof fetch; feedBase?: string; apiBase?: string; retryDelayMs?: number } = {},
 ): Promise<FxUserTweetsResult> {
   const handle = username.replace(/^@/, "").trim();
   if (!handle) return { ok: false, status: 0, tweets: [], via: null, error: "XのIDが空です" };
   const fetchImpl = options.fetchImpl ?? fetch;
-  const rssUrl = `${options.feedBase ?? FX_FEED_URL}/${encodeURIComponent(handle)}/feed.xml?count=${MAX_ITEMS}`;
-  const apiUrl = `${options.apiBase ?? FX_API_URL}/2/profile/${encodeURIComponent(handle)}/statuses?count=${MAX_ITEMS}`;
+  const feedBase = options.feedBase ?? FX_FEED_URL;
+  const apiBase = options.apiBase ?? FX_API_URL;
+  const rssUrl = `${feedBase}/${encodeURIComponent(handle)}/feed.xml?count=${MAX_ITEMS}`;
+  const apiUrl = `${apiBase}/2/profile/${encodeURIComponent(handle)}/statuses?count=${MAX_ITEMS}`;
+  const retryDelayMs = options.retryDelayMs ?? 500;
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   let rssStatus = 0;
-  try {
-    const response = await fetchImpl(rssUrl, {
-      headers: { Accept: "application/rss+xml, application/xml;q=0.9, */*;q=0.8", "User-Agent": "EnkaOS/1.0 (cast X reader)" },
-      signal: AbortSignal.timeout(15_000),
-    });
-    rssStatus = response.status;
-    if (response.ok) {
-      const xml = await response.text();
-      if (/<rss[\s>]/i.test(xml)) {
-        const tweets = selectOwn(parseFxRss(xml), handle, options);
-        return { ok: true, status: response.status, tweets, via: "rss" };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await fetchImpl(rssUrl, {
+        headers: { Accept: "application/rss+xml, application/xml;q=0.9, */*;q=0.8", "User-Agent": "EnkaOS/1.0 (cast X reader)" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      rssStatus = response.status;
+      if (response.ok) {
+        const xml = await response.text();
+        if (/<rss[\s>]/i.test(xml)) {
+          const tweets = selectOwn(parseFxRss(xml), handle, options);
+          return { ok: true, status: response.status, tweets, via: "rss" };
+        }
       }
+    } catch {
+      rssStatus = 0;
     }
-  } catch {
-    rssStatus = 0;
+    if (attempt === 0) await sleep(retryDelayMs);
   }
 
   let apiStatus = 0;
@@ -186,7 +194,7 @@ export async function fxUserTweets(
   try {
     const response = await fetchImpl(apiUrl, {
       headers: { Accept: "application/json", "User-Agent": "EnkaOS/1.0 (cast X reader)" },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(10_000),
     });
     apiStatus = response.status;
     const body = await response.json().catch(() => null) as { message?: unknown } | null;
@@ -199,5 +207,22 @@ export async function fxUserTweets(
     apiStatus = 0;
   }
 
-  return { ok: false, status: apiStatus || rssStatus, tweets: [], via: null, ...describeFailure(rssStatus, apiStatus, apiMessage) };
+  // アカウントが存在するかどうかをプロフィール API で確かめる（存在するなら一時不調として次の回に読み直す）
+  let profileMessage = apiMessage;
+  try {
+    const profile = await fetchImpl(`${apiBase}/${encodeURIComponent(handle)}`, {
+      headers: { Accept: "application/json", "User-Agent": "EnkaOS/1.0 (cast X reader)" },
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = await profile.json().catch(() => null) as { message?: unknown } | null;
+    const message = typeof body?.message === "string" ? body.message : "";
+    if (profile.ok) {
+      return { ok: false, status: apiStatus || rssStatus, tweets: [], via: null, error: "FxTwitterが一時的に応答しませんでした。次の回に読み直します", needsAttention: false };
+    }
+    if (message) profileMessage = message;
+  } catch {
+    // プロフィール API にも届かないときは、以下の判定に任せる
+  }
+
+  return { ok: false, status: apiStatus || rssStatus, tweets: [], via: null, ...describeFailure(rssStatus, apiStatus, profileMessage) };
 }
