@@ -4,6 +4,7 @@ import {
   processAvailableJobs,
 } from "../../server/estama-automation.js";
 import { processEnabledO2StoreAvailabilityPosts } from "../../server/o2-store-availability.js";
+import { publishStoreNewsToO2 } from "../../server/o2-store-news.js";
 
 export const config = { maxDuration: 300 };
 
@@ -77,6 +78,50 @@ const o2StoreRunToken = (body: RequestLike["body"]) => {
   const token = value.o2_store_availability_token;
   return typeof token === "string" ? token.trim() : "";
 };
+
+const o2StoreNewsToken = (body: RequestLike["body"]) => {
+  const value = typeof body === "string"
+    ? (() => {
+      try { return JSON.parse(body) as Record<string, unknown>; } catch { return {}; }
+    })()
+    : body || {};
+  const token = value.o2_store_news_token;
+  return typeof token === "string" ? token.trim() : "";
+};
+
+// HPのニュース（AI広報部の自動投稿を含む）のうち、O2（店舗アカウント）にまだ出していない記事を投稿する。
+// 結果は publishStoreNewsToO2 が hp_articles.o2_status に記録する（pending → posting → posted / failed）。
+const O2_STORE_NEWS_MAX_ATTEMPTS = 3;
+async function processPendingO2StoreNews(admin: ReturnType<typeof getAdminClient>) {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const { data, error } = await admin
+    .from("hp_articles")
+    .select("id,store_id,o2_status,o2_error,o2_attempts")
+    .eq("is_published", true)
+    .eq("post_to_o2", true)
+    .in("o2_status", ["pending", "failed"])
+    .lt("o2_attempts", O2_STORE_NEWS_MAX_ATTEMPTS)
+    .gte("created_at", since)
+    .order("created_at", { ascending: true })
+    .limit(5);
+  if (error) throw error;
+  const results: Array<{ articleId: string; storeId: string; status: string; statusCode: number }> = [];
+  for (const article of data || []) {
+    if (String(article.o2_error || "").startsWith("【要確認・再送停止】")) continue;
+    const result = await publishStoreNewsToO2(admin, article.store_id, article.id);
+    const body = (result.body || {}) as Record<string, unknown>;
+    const status = typeof body.status === "string" ? body.status : (result.statusCode < 300 ? "posted" : "failed");
+    results.push({ articleId: article.id, storeId: article.store_id, status, statusCode: result.statusCode });
+    console.log(JSON.stringify({
+      level: status === "posted" || status === "skipped" ? "info" : "warn",
+      msg: "o2_store_news_worker",
+      articleId: article.id,
+      statusCode: result.statusCode,
+      status,
+    }));
+  }
+  return results;
+}
 
 const dueLabel = (dueDate: string | null) => {
   if (!dueDate) return "期限なし";
@@ -219,6 +264,35 @@ async function countShiftJobs(
 export default async function handler(req: RequestLike, res: ResponseLike) {
   res.setHeader("Cache-Control", "private, no-store");
   if (req.method === "POST") {
+    const newsToken = o2StoreNewsToken(req.body);
+    if (/^[0-9a-f]{64}$/.test(newsToken)) {
+      try {
+        const admin = getAdminClient();
+        const { data: claimed, error: claimError } = await admin.rpc("claim_o2_store_news_run_token", {
+          p_token: newsToken,
+        });
+        if (claimError) throw claimError;
+        if (claimed !== true) {
+          res.status(401).json({ error: "Unauthorized" });
+          return;
+        }
+        const results = await processPendingO2StoreNews(admin);
+        const failed = results.filter((result) => result.status !== "posted" && result.status !== "skipped");
+        console.log(JSON.stringify({
+          level: failed.length ? "warn" : "info",
+          msg: "o2_store_news_cron_complete",
+          processed: results.length,
+          failed: failed.length,
+        }));
+        res.status(failed.length ? 207 : 200).json({ ok: failed.length === 0, processed: results.length, results });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(JSON.stringify({ level: "error", msg: "o2_store_news_cron_failed", error: message }));
+        res.status(500).json({ error: message });
+      }
+      return;
+    }
+
     const token = o2StoreRunToken(req.body);
     if (!/^[0-9a-f]{64}$/.test(token)) {
       res.status(401).json({ error: "Unauthorized" });

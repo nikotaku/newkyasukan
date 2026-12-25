@@ -1,7 +1,7 @@
 // HPのニュースをO2（店舗アカウント）へ出すときの本文と画像。サーバー（server/o2-store-news.ts）とテストで使う。
 
-/** O2の投稿本文の上限（空き状況の投稿と同じ） */
-export const O2_NEWS_MAX_LENGTH = 1000;
+/** O2の投稿本文の上限。O2の実際の上限は280文字（艶華OS側を1000にしていたため、長い記事は拒否されていた。2026-12-26に実測に合わせた） */
+export const O2_NEWS_MAX_LENGTH = 280;
 
 /** 記事本文の見出し記号・強調などを外して、O2でそのまま読める文にする */
 export function plainArticleText(content: string | null | undefined) {
@@ -16,6 +16,19 @@ export function plainArticleText(content: string | null | undefined) {
     .trim();
 }
 
+/** 上限を超える本文を、なるべく文の切れ目（。！？♡ など・改行）で切る。絵文字の途中では切らない */
+export function clipO2NewsText(text: string, max: number) {
+  if (text.length <= max) return text;
+  if (max <= 0) return "";
+  const cut = text.slice(0, max);
+  const boundary = cut.match(/^[\s\S]*[。！？!?♡❤✨♪…\n]/);
+  if (boundary && boundary[0].trim().length >= Math.floor(max / 2)) return boundary[0].trimEnd();
+  let end = max;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end).trimEnd();
+}
+
 /**
  * 【タイトル】＋本文。上限を超えるときは本文を切って「…」を付け、最後にHPへのリンクを付ける。
  * siteUrl が無いときはリンクを付けずに切るだけ。
@@ -26,8 +39,9 @@ export function buildO2NewsBody(title: string, content: string | null | undefine
   const full = text ? `${head}\n\n${text}` : head;
   if (full.length <= limit) return full;
   const tail = siteUrl ? `…\n\n続きはHPで👇\n${siteUrl}` : "…";
-  const room = Math.max(0, limit - tail.length);
-  return `${full.slice(0, room).trimEnd()}${tail}`;
+  const room = limit - tail.length;
+  if (room <= 0) return tail.slice(0, limit);
+  return `${clipO2NewsText(full, room)}${tail}`;
 }
 
 /** O2に送れる画像の置き場所（サーバーの downloadImage と同じ決まり） */
