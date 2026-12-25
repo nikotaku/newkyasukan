@@ -174,7 +174,7 @@ export async function postEstamaStoreNews(
 /** beforeSubmit は投稿ボタンを押す直前に呼ぶ（GitHub Actions の直接実行が「送信を始めた」印を付ける。押した後に結果が分からなければ再送しない） */
 export async function postEstamaStoreNewsOnPage(page: Page, article: EstamaStoreNewsArticle, publicUrl: string, beforeSubmit?: () => Promise<void>) {
   const body = article.content?.trim() || "";
-  // 今のプランは1日3回まで（朝6時にリセット。エステ魂の有料の「AI広報部」を付けると10回）。キャスカンのAI広報部が3本使う
+  // 今のプランは1日3回まで（朝6時にリセット。エステ魂の有料の「AI広報部」を付けると10回）。キャスカンのAI広報部の自動投稿は1日2回までで、残り1回は手動投稿用に残す（2026-12-26）
     await page.goto(ESTAMA_NEWS_LIST, { waitUntil: "domcontentloaded" });
     await ensureAdminLogin(page);
     const remaining = parseEstamaNewsRemaining(await page.locator("body").innerText().catch(() => ""));

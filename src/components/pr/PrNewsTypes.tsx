@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 
 // AI広報部のニュース自動配信（エステ魂の「AI広報部」と同じ4種類）。
 // セラピストの記事はそのセラピストのパネル写真（HPの1枚目）を自動で付ける。クーポンは画像を登録したものだけ紹介する。
-// 作った記事は HP のニュースに載り、同じ内容・画像でエステ魂のニュースにも出す（DB: private.pr_tick）。
+// 作った記事は HP のニュースに載り、同じ内容・画像でエステ魂・O2のニュースにも出す（DB: private.pr_tick）。
 
 const db: SupabaseClient = supabase;
 const BUCKET = "banner-images";
@@ -20,8 +20,8 @@ type Settings = Record<NewsKey, boolean> & { news_images: Record<string, string>
 
 const TYPES: Array<{ key: NewsKey; title: string; text: string; image: string; icon: typeof Clock }> = [
   { key: "news_attendance", title: "本日の出勤", text: "昼に1本。その日の全員を1つの記事にまとめ、年齢・カップ・タイプ・時間・今すぐ／最短を並べます", image: "いちばん早い出勤の人のパネル写真", icon: CalendarClock },
-  { key: "news_intro", title: "セラピスト紹介", text: "夕方に1本。3日以内に出勤がある人を先に、前に紹介してから長い順で、3サイズ・店長より・本人より・次回の出勤・その子の予約ページを載せます", image: "そのセラピストのパネル写真", icon: UserRound },
-  { key: "news_coupon", title: "クーポン紹介", text: "ほかの種類が出せなかった日に、夜遅くの枠で下で画像を登録したクーポンを紹介します", image: "登録したクーポンの画像", icon: Ticket },
+  { key: "news_intro", title: "セラピスト紹介", text: "本日の出勤が無かった日の夕方や、夜の案内を出せなかった日の代わりに1本。3日以内に出勤がある人を先に、前に紹介してから長い順で、3サイズ・店長より・本人より・次回の出勤・その子の予約ページを載せます", image: "そのセラピストのパネル写真", icon: UserRound },
+  { key: "news_coupon", title: "クーポン紹介", text: "ほかの種類が出せなかった日の代わりに、夜遅くの枠で下で画像を登録したクーポンを紹介します", image: "登録したクーポンの画像", icon: Ticket },
   { key: "news", title: "今すぐご案内", text: "夜に1本。いちばん早く案内できるセラピストの「今すぐ」「最短◯時から」を、プロフィールと予約ページ付きで記事にします", image: "そのセラピストのパネル写真", icon: Clock },
 ];
 
@@ -123,7 +123,7 @@ export function PrNewsTypes({ storeId }: { storeId: string }) {
       <input ref={fileRef} type="file" accept="image/jpeg,image/png" className="hidden" onChange={upload} />
       <div>
         <h3 className="font-bold">ニュースの自動投稿（画像付き）</h3>
-        <p className="text-xs text-muted-foreground">HPのニュースに載せ、同じ内容と画像でエステ魂のニュースにも出します。1日3本（昼・夕方・夜。エステ魂のニュースは今のプランで1日3回まで）。</p>
+        <p className="text-xs text-muted-foreground">HPのニュースに載せ、同じ内容と画像でエステ魂・O2（店舗アカウント）のニュースにも自動で出します。自動投稿は1日2回まで（昼・夜。エステ魂のニュースは今のプランで1日3回までなので、手動投稿用に1回分を残します）。O2は280文字に収まるよう整形して投稿します。</p>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {TYPES.map(type => {
