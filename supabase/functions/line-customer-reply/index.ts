@@ -35,6 +35,7 @@ import {
   nextRequestQuestion,
   nextReservationQuestion,
   normalizeOffer,
+  normalizePaymentTimingText,
   normalizeRequest,
   normalizeReservation,
   offerCardNote,
@@ -301,7 +302,7 @@ async function autoReply(threadIds: string[]) {
           }
         } else if (!/(手数料|決済リンク|10\s*%|10％)/.test(text)) {
           const { card, paypay } = paymentFeeRates(facts);
-          text = `${text}\nクレジットカードは決済手数料${card}%、PayPayは決済手数料${paypay}%で、事前に決済リンクをお送りします（現金は手数料なし）。`;
+          text = `${text}\nクレジットカードは決済手数料${card}%、PayPayは決済手数料${paypay}%で、来店前に事前の決済リンクで先払いです（現金は手数料なし・カウンセリング・着替え前に担当セラピストへ直接お支払い）。`;
         }
       }
       if (handoff && !text) text = DEFAULT_HANDOFF_REPLY;
@@ -335,6 +336,8 @@ async function autoReply(threadIds: string[]) {
       }
       // お客様向けの文に残ったセラピスト名の「さん」は外す
       text = stripTherapistHonorific(text, facts);
+      // 支払いタイミングは「カウンセリング・着替え前（前払い）」が正本。AIが「施術後」「後払い」と書いたら言い換える
+      if (/(支払|現金|決済|手数料|料金|代金)/.test(text) && /施術後|後払い/.test(text)) text = normalizePaymentTimingText(text);
 
       // おすすめ枠はカード（Flex Message）でも見せる（「この枠で進める」「別の時間帯を見る」で押すだけ）。
       // AIが offer を書き忘れても、空き案内・枠提案のときは resolveOfferSource がフォールバックで組み立てる。
