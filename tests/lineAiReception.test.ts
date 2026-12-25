@@ -22,6 +22,7 @@ import {
   locationHintForRoom,
   locationReplyForRoom,
   normalizeOffer,
+  normalizePaymentTimingText,
   normalizeReservation,
   offerCardNote,
   paymentAnswerReply,
@@ -426,10 +427,28 @@ test("お支払い方法のタップボタン（Quick Reply）と即答文面", 
   assert.match(answer, /クレジットカード/);
   assert.match(answer, /PayPay/);
   assert.match(answer, /決済手数料10%/);
-  assert.match(answer, /事前に決済リンクをお送りします/);
-  assert.match(answer, /現金：手数料なし/);
+  assert.match(answer, /来店前に事前の決済リンクで先払い/);
+  assert.match(answer, /現金：手数料なし（カウンセリング・着替え前に担当セラピストへ直接お支払い。お釣りはあります）/);
+  assert.match(answer, /延長・追加オプション：追加が決まったときにその場で前払い/);
+  assert.match(answer, /領収書の発行はできません/);
   assert.match(answer, /例：80分 19,000円 → 手数料込み 20,900円/);
   assert.doesNotMatch(answer, /スタッフが確認/);
+  assert.doesNotMatch(answer, /施術後|後払い/);
+});
+
+test("お支払いタイミングの正本（現金はカウンセリング・着替え前の前払い）をプロンプトに含め、施術後・後払いは言い換える", () => {
+  const system = buildReceptionPrompt(offerFacts, []).system;
+  assert.match(system, /現金の支払いタイミングはカウンセリング・着替え前（前払い）/);
+  assert.match(system, /担当セラピストへ直接お渡し/);
+  assert.match(system, /お釣りはある/);
+  assert.match(system, /領収書は発行できない/);
+  assert.match(system, /延長・追加オプションも、追加が決まったときにその場で前払い/);
+  assert.match(system, /来店前に事前の決済リンクで先払い/);
+  assert.match(system, /「施術後」「後払い」とは絶対に書かない/);
+  assert.match(system, /記載のない支払い条件・受け取り方法・延長時の支払いタイミングなどは推測で補わない/);
+  assert.equal(normalizePaymentTimingText("当日、施術後にお支払いください。"), "当日、カウンセリング・着替え前にお支払いください。");
+  assert.equal(normalizePaymentTimingText("お支払いは後払いです"), "お支払いは前払いです");
+  assert.doesNotMatch(normalizePaymentTimingText("当日、施術後にお支払いください。"), /施術後|後払い/);
 });
 
 // ===== 2026-12-19：カードタイプメッセージが確実に出る・別日履歴の謝罪・最短枠 =====
