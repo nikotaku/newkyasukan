@@ -10,13 +10,18 @@ import { toast } from "sonner";
 import { Plus, FileText, Trash2, Paperclip } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { deleteFacilityContract, normalizeContractDocuments, type ContractDocument } from "@/lib/facilityContracts";
+import { contractCategory, contractMatchesCategory, type MoneyCategory } from "@/lib/knowledgeMoneyCategories";
 
 const db = supabase as unknown as { from: (table: string) => any };
 
 export const PREDEFINED_TAGS = [
   "掲載サイト",
+  "広告",
   "賃貸",
+  "不動産",
   "光熱費",
+  "水道光熱費",
+  "名義",
   "Wi-Fi・通信",
   "取引先",
   "備品・消耗品",
@@ -35,10 +40,32 @@ interface Contract {
   address: string;
   notes: string;
   documents: ContractDocument[];
+  contract_type: string | null;
 }
 
 // embedded = ナレッジダッシュボード（/knowledge/dashboard）のタブの中に出す（外枠なし）
-export default function FacilitiesContracts({ embedded = false }: { embedded?: boolean } = {}) {
+// tagsFilter = 「契約・お金」の5タブ（不動産 / 水道光熱費 / 名義 / 広告）から、その分類の契約だけを出す
+type FacilitiesContractsProps = {
+  embedded?: boolean;
+  tagsFilter?: string[];
+  presetTag?: string;
+  category?: MoneyCategory | "name";
+  title?: string;
+  description?: string;
+  emptyMessage?: string;
+  includeOtherFallback?: boolean;
+};
+
+export default function FacilitiesContracts({
+  embedded = false,
+  tagsFilter,
+  presetTag,
+  category,
+  title,
+  description,
+  emptyMessage,
+  includeOtherFallback = false,
+}: FacilitiesContractsProps = {}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [contracts, setContracts] = useState<Contract[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,7 +92,7 @@ export default function FacilitiesContracts({ embedded = false }: { embedded?: b
     try {
       const { data, error } = await db
         .from("facility_contracts")
-        .select("id,parent_id,store_id,name,tags,amount,contract_status,management_company,address,notes,documents")
+        .select("id,parent_id,store_id,name,tags,amount,contract_status,management_company,address,notes,documents,contract_type")
         .order("name");
       if (error && error.code !== "PGRST116") throw error;
       setContracts((data || []).map((c: Contract & { documents: unknown }) => ({ ...c, tags: c.tags || [], documents: normalizeContractDocuments(c.documents) })));
@@ -93,7 +120,14 @@ export default function FacilitiesContracts({ embedded = false }: { embedded?: b
     return ids;
   }
   const paths = new Map(contracts.map(c => [c.id, ancestors(c)]));
-  const visible = new Set(contracts.filter(c => activeTag === "すべて" || c.tags.includes(activeTag)).flatMap(c => [...paths.get(c.id)!, c.id]));
+  const filterActive = !!tagsFilter?.length || !!category;
+  const matchesFilter = (c: Contract) => category
+    ? contractMatchesCategory(c.tags, c.contract_type, category)
+    : !tagsFilter?.length || [...(c.tags ?? []), ...(c.contract_type ? [c.contract_type] : [])].some((tag) => tagsFilter.includes(tag));
+  const otherContracts = filterActive ? contracts.filter((c) => contractCategory(c.tags, c.contract_type) === "other") : [];
+  const visible = new Set(contracts
+    .filter(c => filterActive ? matchesFilter(c) : activeTag === "すべて" || c.tags.includes(activeTag))
+    .flatMap(c => [...paths.get(c.id)!, c.id]));
   const filteredContracts: Contract[] = [];
   function visit(parent: string | null) {
     for (const c of contracts.filter(c => (byId.has(c.parent_id ?? "") ? c.parent_id : null) === parent)) {
@@ -128,7 +162,9 @@ export default function FacilitiesContracts({ embedded = false }: { embedded?: b
   }
 
   const handleCreate = async () => {
-    const initialTags = activeTag !== "すべて" ? [activeTag] : [];
+    const initialTags = filterActive
+      ? [presetTag ?? (category === "name" ? "名義" : tagsFilter?.[0]) ?? "その他"]
+      : activeTag !== "すべて" ? [activeTag] : [];
     const { data, error } = await db
       .from("facility_contracts")
       .insert([{ name: "新規", tags: initialTags, contract_type: initialTags[0] ?? "その他", amount: 0, notes: "" }])
@@ -157,9 +193,9 @@ export default function FacilitiesContracts({ embedded = false }: { embedded?: b
       <main className={embedded ? "" : "pt-[60px] md:ml-[240px] p-6"}>
         <div className="max-w-4xl mx-auto">
           <div className="mb-6 flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold">契約管理</h1>
-
+            <div className="min-w-0">
+              <h1 className="text-2xl font-bold">{title ?? "契約管理"}</h1>
+              {description && <p className="mt-1 text-xs text-muted-foreground sm:text-sm">{description}</p>}
             </div>
             <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => { setArranging(!arranging); setActiveTag("すべて"); setClosed([]); }}>{arranging ? "整理を終了" : "整理"}</Button><Button size="sm" onClick={handleCreate}>
               <Plus size={14} className="mr-1" />新規追加
@@ -168,9 +204,11 @@ export default function FacilitiesContracts({ embedded = false }: { embedded?: b
 
           {/* タブ（設定ダッシュボード・HPダッシュボードと同じ横並び。多いときは横にスクロール） */}
           {arranging ? <div data-contract-target="root" className={`sticky top-16 z-10 mb-3 rounded border border-dashed p-3 text-center text-sm ${over === "root" ? "bg-accent" : "bg-background"}`}>最上位に戻す</div> :
-            <select aria-label="契約の種類" className="mb-4 rounded border bg-background p-2 text-sm" value={activeTag} onChange={e => setActiveTag(e.target.value)}>
-              {tabs.map(tag => <option key={tag}>{tag}</option>)}
-            </select>}
+            !filterActive && (
+              <select aria-label="契約の種類" className="mb-4 rounded border bg-background p-2 text-sm" value={activeTag} onChange={e => setActiveTag(e.target.value)}>
+                {tabs.map(tag => <option key={tag}>{tag}</option>)}
+              </select>
+            )}
           {/* Contract list */}
           <div className="space-y-3">
             {loading ? (
@@ -178,7 +216,7 @@ export default function FacilitiesContracts({ embedded = false }: { embedded?: b
             ) : filteredContracts.length === 0 ? (
               <Card>
                 <CardContent className="pt-10 pb-10 text-center text-muted-foreground">
-                  データがありません
+                  {emptyMessage ?? (filterActive ? "この分類の契約はまだありません。「新規追加」で追加できます。" : "データがありません")}
                 </CardContent>
               </Card>
             ) : (
@@ -266,6 +304,33 @@ export default function FacilitiesContracts({ embedded = false }: { embedded?: b
               ))
             )}
           </div>
+          {includeOtherFallback && otherContracts.length > 0 && (
+            <details className="mt-8 rounded-lg border bg-muted/20">
+              <summary className="cursor-pointer select-none px-3 py-2 text-sm text-muted-foreground">
+                その他の契約（未分類：取引先・Wi-Fi・通信・備品・消耗品・その他） {otherContracts.length}件
+              </summary>
+              <div className="space-y-2 border-t p-3">
+                {otherContracts.map((c) => (
+                  <div key={c.id} className="flex items-center justify-between gap-2 rounded border bg-background px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{c.name}</p>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                        {c.tags.length > 0 ? c.tags.map((tag) => (
+                          <span key={tag} className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{tag}</span>
+                        )) : (
+                          <span className="text-[10px] text-muted-foreground">タグなし</span>
+                        )}
+                        {c.contract_status && <span className="text-[10px] text-muted-foreground">{c.contract_status}</span>}
+                      </div>
+                    </div>
+                    <Button size="sm" variant="outline" className="shrink-0" onClick={() => navigate(`/facilities/contracts/${c.id}`)}>
+                      詳細
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       </main>
     </div>

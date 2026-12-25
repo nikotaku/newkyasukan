@@ -17,6 +17,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useSortable } from "@/hooks/useSortable";
 import { useDragReorder } from "@/hooks/useDragReorder";
 import { SortableTh } from "@/components/SortableTh";
+import { fixedCostCategory, type MoneyCategory } from "@/lib/knowledgeMoneyCategories";
 
 interface FixedCost {
   id: string;
@@ -105,7 +106,28 @@ const fixedCostToForm = (c: FixedCost) => ({
 });
 
 // embedded = ナレッジダッシュボード（/knowledge/dashboard）のタブの中に出す（外枠なし）
-export default function BusinessFixedCosts({ embedded = false }: { embedded?: boolean } = {}) {
+// category = 「契約・お金」の5タブ（不動産 / 水道光熱費 / 広告）から、その分類の固定費だけを出す
+type BusinessFixedCostsProps = {
+  embedded?: boolean;
+  category?: MoneyCategory;
+  title?: string;
+  subtitle?: string;
+  includeOtherFallback?: boolean;
+};
+
+const CATEGORY_DEFAULT_LABEL: Record<MoneyCategory, string> = {
+  realestate: "家賃",
+  utilities: "光熱費",
+  ads: "広告",
+};
+
+export default function BusinessFixedCosts({
+  embedded = false,
+  category,
+  title,
+  subtitle,
+  includeOtherFallback = true,
+}: BusinessFixedCostsProps = {}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [fixedCosts, setFixedCosts] = useState<FixedCost[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
@@ -158,7 +180,7 @@ export default function BusinessFixedCosts({ embedded = false }: { embedded?: bo
 
   const openAdd = () => {
     setEditingId(null);
-    setForm({ ...emptyForm });
+    setForm({ ...emptyForm, label: category ? CATEGORY_DEFAULT_LABEL[category] : "" });
     setIsDialogOpen(true);
   };
 
@@ -240,10 +262,14 @@ export default function BusinessFixedCosts({ embedded = false }: { embedded?: bo
     }
   };
 
-  const labelOptions = Array.from(new Set(fixedCosts.map((c) => c.label).filter(Boolean))) as string[];
+  const categoryFixedCosts = category ? fixedCosts.filter((c) => fixedCostCategory(c) === category) : fixedCosts;
+  const otherFixedCosts = category ? fixedCosts.filter((c) => fixedCostCategory(c) === "other") : [];
+  const labelOptions = Array.from(new Set(categoryFixedCosts.map((c) => c.label).filter(Boolean))) as string[];
+  // ラベルの絞り込みが変わって候補に無いラベルが残った場合は「すべて」扱い
+  const activeFilterLabel = filterLabel !== "all" && !labelOptions.includes(filterLabel) ? "all" : filterLabel;
 
-  const filtered = fixedCosts.filter((c) => {
-    const matchLabel = filterLabel === "all" || c.label === filterLabel;
+  const filtered = categoryFixedCosts.filter((c) => {
+    const matchLabel = activeFilterLabel === "all" || c.label === activeFilterLabel;
     if (!matchLabel) return false;
     if (!searchTerm) return true;
     const q = searchTerm.toLowerCase();
@@ -280,6 +306,7 @@ export default function BusinessFixedCosts({ embedded = false }: { embedded?: bo
   };
 
   const { rowProps } = useDragReorder<FixedCost>(displayed, persistOrder);
+  const dragEnabled = !category;
 
   if (authLoading || loading) {
     return <div className="min-h-screen flex items-center justify-center"><div>読み込み中...</div></div>;
@@ -294,8 +321,10 @@ export default function BusinessFixedCosts({ embedded = false }: { embedded?: bo
         <div className="max-w-6xl min-w-0 mx-auto space-y-3 sm:space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-bold">固定費管理</h1>
-              <p className="text-xs sm:text-sm text-muted-foreground">毎月の固定費一覧</p>
+              <h1 className="text-xl sm:text-2xl font-bold">{title ?? "固定費管理"}</h1>
+              <p className="text-xs sm:text-sm text-muted-foreground">
+                {subtitle ?? (category ? "この分類の毎月の固定費" : "毎月の固定費一覧")}
+              </p>
             </div>
             <Button size="sm" className="shrink-0" onClick={openAdd}><Plus size={16} className="mr-1" /><span className="hidden sm:inline">固定費を</span>追加</Button>
           </div>
@@ -316,13 +345,13 @@ export default function BusinessFixedCosts({ embedded = false }: { embedded?: bo
                   <button
                     type="button"
                     onClick={() => setFilterLabel("all")}
-                    className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${filterLabel === "all" ? "bg-primary text-primary-foreground border-primary" : "bg-background hover:bg-accent"}`}
+                    className={`text-xs px-2.5 py-1 rounded-full border transition-colors ${activeFilterLabel === "all" ? "bg-primary text-primary-foreground border-primary" : "bg-background hover:bg-accent"}`}
                   >
                     すべて
                   </button>
                   {labelOptions.map((lbl) => {
-                    const color = fixedCosts.find((c) => c.label === lbl)?.label_color ?? "gray";
-                    const active = filterLabel === lbl;
+                    const color = categoryFixedCosts.find((c) => c.label === lbl)?.label_color ?? "gray";
+                    const active = activeFilterLabel === lbl;
                     return (
                       <button
                         key={lbl}
@@ -413,8 +442,8 @@ export default function BusinessFixedCosts({ embedded = false }: { embedded?: bo
                       <tr><td colSpan={10} className="px-4 py-8 text-center text-muted-foreground">固定費が見つかりません</td></tr>
                     ) : (
                       displayed.map((c, index) => (
-                        <tr key={c.id} {...rowProps(index)} className="hover:bg-accent/20 transition-colors data-[over=true]:border-t-2 data-[over=true]:border-primary data-[dragging=true]:opacity-40">
-                          <td className="px-2 py-3 text-muted-foreground cursor-grab active:cursor-grabbing"><GripVertical size={14} /></td>
+                        <tr key={c.id} {...(dragEnabled ? rowProps(index) : {})} className="hover:bg-accent/20 transition-colors data-[over=true]:border-t-2 data-[over=true]:border-primary data-[dragging=true]:opacity-40">
+                          <td className="px-2 py-3 text-muted-foreground cursor-grab active:cursor-grabbing">{dragEnabled && <GripVertical size={14} />}</td>
                           <td className="px-4 py-3">
                             {c.label ? (
                               <Badge variant="outline" className={labelColorClass(c.label_color)}>{c.label}</Badge>
@@ -456,6 +485,37 @@ export default function BusinessFixedCosts({ embedded = false }: { embedded?: bo
               </div>
             </CardContent>
           </Card>
+          {category && includeOtherFallback && otherFixedCosts.length > 0 && (
+            <details className="rounded-lg border bg-muted/20">
+              <summary className="cursor-pointer select-none px-3 py-2 text-sm text-muted-foreground">
+                その他の固定費（未分類：通信・税務・その他） {otherFixedCosts.length}件
+              </summary>
+              <div className="space-y-2 border-t p-3">
+                {otherFixedCosts.map((c) => (
+                  <div key={c.id} className="flex items-center justify-between gap-2 rounded border bg-background px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                        <span className="truncate">{c.item_name}</span>
+                        {c.label && <Badge variant="outline" className={`text-[11px] ${labelColorClass(c.label_color)}`}>{c.label}</Badge>}
+                      </p>
+                      {(c.contract_holder || c.payment_method) && (
+                        <p className="mt-0.5 text-xs text-muted-foreground">{[c.contract_holder, c.payment_method].filter(Boolean).join("・")}</p>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="text-sm font-semibold tabular-nums">¥{c.amount.toLocaleString()}</span>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" aria-label={`${c.item_name}を編集`} onClick={() => openEdit(c)}>
+                        <Pencil size={13} />
+                      </Button>
+                      <Button variant="ghost" size="icon" className="h-8 w-8 text-destructive" aria-label={`${c.item_name}を削除`} onClick={() => { if (window.confirm(`${c.item_name}を削除しますか？`)) void handleDelete(c.id); }}>
+                        <Trash2 size={13} />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       </main>
 

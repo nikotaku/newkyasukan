@@ -4,6 +4,8 @@ import FacilitiesEquipment from "./FacilitiesEquipment";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { KnowledgeOverview } from "@/components/knowledge/KnowledgeOverview";
+import { ContractHoldersPanel } from "@/components/knowledge/ContractHoldersPanel";
+import { UtilityKnowledgeArticles } from "@/components/knowledge/UtilityKnowledgeArticles";
 import Knowledge from "./Knowledge";
 import TextTemplates from "./TextTemplates";
 import PasswordDatabase from "./PasswordDatabase";
@@ -28,13 +30,35 @@ const TABS = [
   { value: "orders", label: "発注" },
 ];
 
+// 「契約・お金」の中の5つのサブタブ（2026-12-25 に 契約／固定費／銀行口座 の3つから再編）
+const MONEY_SECTIONS = [
+  { value: "realestate", label: "不動産" },
+  { value: "utilities", label: "水道光熱費" },
+  { value: "name", label: "名義" },
+  { value: "ads", label: "広告" },
+  { value: "accounts", label: "銀行口座" },
+] as const;
+type MoneySection = (typeof MONEY_SECTIONS)[number]["value"];
+
+// 以前の ?section=contracts / fixed / accounts や ?tab=money からの遷移もエラーにせず開く
+const MONEY_SECTION_ALIASES: Record<string, MoneySection> = {
+  realestate: "realestate",
+  utilities: "utilities",
+  name: "name",
+  holders: "name",
+  ads: "ads",
+  accounts: "accounts",
+  contracts: "realestate",
+  fixed: "realestate",
+};
+
 export default function KnowledgeDashboard() {
   const [params, setParams] = useSearchParams();
   const requested = params.get("tab");
   const tab = requested === "money" ? "contracts" : requested === "templates" ? "knowledge" : TABS.some((item) => item.value === requested) ? requested! : "overview";
 
-  const section = params.has("account") || params.get("section") === "accounts" ? "accounts"
-    : requested === "money" || params.get("section") === "fixed" ? "fixed" : "contracts";
+  const rawSection = params.has("account") ? "accounts" : params.get("section");
+  const section: MoneySection = MONEY_SECTION_ALIASES[rawSection ?? ""] ?? "realestate";
 
   const openTab = useCallback((next: string, extra?: Record<string, string>) => {
     setParams({ tab: next, ...(extra ?? {}) });
@@ -59,15 +83,88 @@ export default function KnowledgeDashboard() {
           </TabsContent>
           <TabsContent value="passwords">{tab === "passwords" && <PasswordDatabase key={params.get("entry") ?? ""} embedded initialQuery={params.get("q") ?? ""} initialEntryId={params.get("entry") ?? ""} />}</TabsContent>
           <TabsContent value="contracts">
-            <Tabs value={section} onValueChange={section => setParams({ tab: "contracts", section })}>
-              <TabsList aria-label="契約・お金の分類">
-                <TabsTrigger value="contracts">契約</TabsTrigger>
-                <TabsTrigger value="fixed">固定費</TabsTrigger>
-                <TabsTrigger value="accounts">銀行口座</TabsTrigger>
+            <Tabs value={section} onValueChange={(next) => { setParams({ tab: "contracts", section: next }); window.scrollTo({ top: 0 }); }}>
+              <TabsList aria-label="契約・お金の分類" className="mb-4 flex h-auto w-full justify-start overflow-x-auto">
+                {MONEY_SECTIONS.map((item) => (
+                  <TabsTrigger key={item.value} value={item.value} className="shrink-0">{item.label}</TabsTrigger>
+                ))}
               </TabsList>
-              <TabsContent value="contracts"><FacilitiesContracts embedded /></TabsContent>
-              <TabsContent value="fixed"><BusinessFixedCosts embedded /></TabsContent>
-              <TabsContent value="accounts"><BusinessBankAccounts embedded /></TabsContent>
+              <TabsContent value="realestate">
+                <div className="space-y-8">
+                  <FacilitiesContracts
+                    embedded
+                    category="realestate"
+                    presetTag="賃貸"
+                    title="不動産の契約"
+                    description="賃貸・物件の契約"
+                    emptyMessage="不動産の契約はまだありません。「新規追加」で追加できます。"
+                    includeOtherFallback
+                  />
+                  <BusinessFixedCosts
+                    embedded
+                    category="realestate"
+                    title="不動産の固定費"
+                    subtitle="家賃など、不動産にまつわる毎月の固定費"
+                  />
+                </div>
+              </TabsContent>
+              <TabsContent value="utilities">
+                <div className="space-y-8">
+                  <div>
+                    <UtilityKnowledgeArticles onOpen={openTab} />
+                    <FacilitiesContracts
+                      embedded
+                      category="utilities"
+                      presetTag="光熱費"
+                      title="水道光熱費の契約"
+                      description="電気・ガス・水道の契約"
+                      emptyMessage="水道光熱費の契約はまだありません。「新規追加」で追加できます。"
+                      includeOtherFallback
+                    />
+                  </div>
+                  <BusinessFixedCosts
+                    embedded
+                    category="utilities"
+                    title="水道光熱費の固定費"
+                    subtitle="電気・ガス・水道の毎月の支払い"
+                  />
+                </div>
+              </TabsContent>
+              <TabsContent value="name">
+                <div className="space-y-8">
+                  <ContractHoldersPanel />
+                  <FacilitiesContracts
+                    embedded
+                    category="name"
+                    presetTag="名義"
+                    title="名義の契約"
+                    description="契約タグ「名義」が付いた契約・名義変更の記録"
+                    emptyMessage="名義タグの契約はまだありません。「新規追加」で追加できます。"
+                  />
+                </div>
+              </TabsContent>
+              <TabsContent value="ads">
+                <div className="space-y-8">
+                  <FacilitiesContracts
+                    embedded
+                    category="ads"
+                    presetTag="掲載サイト"
+                    title="広告の契約"
+                    description="掲載サイト・広告の契約"
+                    emptyMessage="広告（掲載サイト）の契約はまだありません。「新規追加」で追加できます。"
+                    includeOtherFallback
+                  />
+                  <BusinessFixedCosts
+                    embedded
+                    category="ads"
+                    title="広告の固定費"
+                    subtitle="掲載サイト・広告の毎月の費用"
+                  />
+                </div>
+              </TabsContent>
+              <TabsContent value="accounts">
+                <BusinessBankAccounts embedded />
+              </TabsContent>
             </Tabs>
           </TabsContent>
           {/* 業務フロー：以前の /hp/business-flow。業務の手順をナレッジの中で確認する */}
