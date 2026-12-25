@@ -1,7 +1,8 @@
 // 電話受付（IVRy 050-1721-2589）の受電ルール切り替え。GitHub Actions のランナー（.github/workflows/ivry-rule-switch.yml）。
 //
-//   IVRY_TARGET=open    ルール③「アプリ呼び出し＋折り返しアナウンス」を適用して受付を再開する
-//   IVRY_TARGET=closed  ルール④「本日の受付終了」を適用して本日の受付を終える
+//   IVRY_TARGET=open    ① 俺：ルール③「アプリ呼び出し＋折り返しアナウンス」を適用して受付を再開する
+//   IVRY_TARGET=closed  ② 折り返し：ルール④「本日の受付終了」を適用して本日の受付を終える
+//   IVRY_TARGET=forward ③ 転送：ルール⑤「転送（+18383129003）」を適用して直接転送にする
 //   IVRY_TARGET=verify  何も変えずに、いま適用されているルールを確かめるだけ
 //
 // 流れ: IVRy にログイン → /setting/rule/ の対象タブの「適用」スイッチを入れる → 「変更を保存」
@@ -13,9 +14,17 @@
 // ログやエラー文には出さない。
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 
-const TARGET = process.env.IVRY_TARGET === "open" ? "open" : process.env.IVRY_TARGET === "closed" ? "closed" : "verify";
+type Target = "open" | "closed" | "forward";
+const TARGETS: Target[] = ["open", "closed", "forward"];
+const TARGET: Target | "verify" =
+  process.env.IVRY_TARGET === "open" || process.env.IVRY_TARGET === "closed" || process.env.IVRY_TARGET === "forward"
+    ? process.env.IVRY_TARGET
+    : "verify";
 const OPEN_RULE = (process.env.IVRY_OPEN_RULE || "ルール③").trim();
 const CLOSED_RULE = (process.env.IVRY_CLOSED_RULE || "ルール④").trim();
+// 転送ルールのタブ名。環境変数がなければ DB（forward_rule_label）の値を使い、それも無ければ ルール⑤
+let FORWARD_RULE = (process.env.IVRY_FORWARD_RULE || "ルール⑤").trim();
+const ruleLabel = (target: Target) => (target === "open" ? OPEN_RULE : target === "closed" ? CLOSED_RULE : FORWARD_RULE);
 const EMAIL = (process.env.IVRY_EMAIL || "enka@xmail.style").trim();
 const PASSWORD = process.env.IVRY_PASSWORD || "";
 const PICKLE_OPS = "https://enka-salon.jp/api/pickle-ops";
@@ -27,10 +36,10 @@ const RULE_URL = "https://ivry.jp/setting/rule/";
 /** 表示中の「適用」スイッチ（タブを切り替えても前のパネルがDOMに残ることがあるので、見えているものだけ） */
 const visibleSwitch = (page: Page) => page.locator('[role="switch"]:visible').first();
 
-type RuleReading = { open: boolean; closed: boolean };
+type RuleReading = { open: boolean; closed: boolean; forward: boolean };
 
 let stage = "start";
-let lastKnown: "open" | "closed" | null = null;
+let lastKnown: Target | null = null;
 let browser: Browser | undefined;
 const startedAt = Date.now();
 // やり直すのは1回だけ、しかも1回目が早めに落ちたときだけ（ワークフローの timeout-minutes: 15 に収める）
@@ -85,13 +94,13 @@ async function callPickleOps(body: Record<string, unknown>) {
   return text ? (JSON.parse(text) as Record<string, unknown>) : {};
 }
 
-async function report(input: { state: "open" | "closed"; ok: boolean; detail?: string | null; result?: Record<string, unknown> }) {
+async function report(input: { state: Target; ok: boolean; detail?: string | null; result?: Record<string, unknown> }) {
   const body = {
     action: "finish_phone_reception",
     state: input.state,
     ok: input.ok,
     detail: input.detail ?? null,
-    result: { target: TARGET, stage, open_rule: OPEN_RULE, closed_rule: CLOSED_RULE, ...(input.result ?? {}) },
+    result: { target: TARGET, stage, open_rule: OPEN_RULE, closed_rule: CLOSED_RULE, forward_rule: FORWARD_RULE, ...(input.result ?? {}) },
   };
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
@@ -221,7 +230,7 @@ async function selectRuleTab(page: Page, label: string): Promise<Locator> {
   return toggle;
 }
 
-/** いま適用されているルール（ルール③＝受付中、ルール④＝本日受付終了）を読む */
+/** いま適用されているルール（ルール③＝①俺、ルール④＝②折り返し、ルール⑤＝③転送）を読む */
 async function readRules(page: Page): Promise<RuleReading> {
   stage = "rules_open";
   if (!page.url().startsWith(RULE_URL)) {
@@ -231,8 +240,14 @@ async function readRules(page: Page): Promise<RuleReading> {
   await page.getByRole("tab", { name: OPEN_RULE, exact: true }).waitFor({ state: "visible", timeout: 45000 });
   const open = await ruleApplied(page, OPEN_RULE);
   const closed = await ruleApplied(page, CLOSED_RULE);
+  const forward = await ruleApplied(page, FORWARD_RULE);
   stage = "rules_read";
-  return { open, closed };
+  return { open, closed, forward };
+}
+
+/** 適用されているルールから現在のモードを返す（1つも適用されていなければ null） */
+function appliedTarget(reading: RuleReading): Target | null {
+  return reading.open ? "open" : reading.closed ? "closed" : reading.forward ? "forward" : null;
 }
 
 async function ruleApplied(page: Page, label: string) {
@@ -313,33 +328,38 @@ async function clearRule(page: Page, label: string) {
  */
 async function runSwitch(page: Page, attempt: number) {
   const before = await readRules(page);
-  lastKnown = before.open ? "open" : before.closed ? "closed" : lastKnown;
+  lastKnown = appliedTarget(before) ?? lastKnown;
 
   if (TARGET === "verify") {
-    if (!before.open && !before.closed) throw new Error("どちらのルールも適用されていません");
-    await report({ state: before.open ? "open" : "closed", ok: true, result: { mode: "verify", before, attempts: attempt } });
+    const current = appliedTarget(before);
+    if (!current) throw new Error("どのルールも適用されていません");
+    await report({ state: current, ok: true, result: { mode: "verify", before, attempts: attempt } });
     return;
   }
 
-  const label = TARGET === "open" ? OPEN_RULE : CLOSED_RULE;
-  const otherLabel = TARGET === "open" ? CLOSED_RULE : OPEN_RULE;
-  const alreadyApplied = TARGET === "open" ? before.open : before.closed;
+  const label = ruleLabel(TARGET);
+  const otherTargets = TARGETS.filter((target) => target !== TARGET);
+  const alreadyApplied = before[TARGET];
   if (!alreadyApplied) await applyRule(page, label);
 
   // 読み直して、対象のルールが適用されていることを確かめる
   let after = await readRules(page);
-  let applied = TARGET === "open" ? after.open : after.closed;
-  let otherApplied = TARGET === "open" ? after.closed : after.open;
-  if (!applied) throw transitionError(`保存後に ${label} の適用が確認できませんでした`);
+  if (!after[TARGET]) throw transitionError(`保存後に ${label} の適用が確認できませんでした`);
 
-  // 相手側も適用のままなら、そちらを外す（各ルールが独立のオン・オフだった場合の保険）
-  if (otherApplied && (await clearRule(page, otherLabel))) {
-    after = await readRules(page);
-    applied = TARGET === "open" ? after.open : after.closed;
-    otherApplied = TARGET === "open" ? after.closed : after.open;
-    if (!applied) throw transitionError(`${otherLabel} を外したあと ${label} の適用が確認できませんでした`);
+  // ほかのルールも適用のままなら、そちらを外す（各ルールが独立のオン・オフだった場合の保険）
+  for (const other of otherTargets) {
+    if (!after[other]) continue;
+    const otherLabel = ruleLabel(other);
+    if (await clearRule(page, otherLabel)) {
+      after = await readRules(page);
+      if (!after[TARGET]) throw transitionError(`${otherLabel} を外したあと ${label} の適用が確認できませんでした`);
+    }
   }
-  if (otherApplied) throw new Error(`${OPEN_RULE} と ${CLOSED_RULE} の両方が適用されています。IVRy で確認してください`);
+  const remaining = otherTargets.filter((other) => after[other]);
+  if (remaining.length > 0) {
+    const names = [TARGET, ...remaining].map((target) => ruleLabel(target)).join(" と ");
+    throw new Error(`${names} が両方とも適用されています。IVRy で確認してください`);
+  }
 
   await report({
     state: TARGET,
@@ -369,13 +389,19 @@ function retryableAfterReload(error: unknown) {
 async function main() {
   if (!EMAIL || !PASSWORD) throw new Error("IVRY_EMAIL / IVRY_PASSWORD が GitHub Secrets に未設定です（IVRyのログイン情報）");
 
-  // 失敗したときに書き戻す状態（DBが知っている直近の状態）
+  // 失敗したときに書き戻す状態（DBが知っている直近の状態）と、転送ルールのタブ名
   try {
-    const current = (await callPickleOps({ action: "get_phone_reception" })) as { reception?: { state?: string } };
+    const current = (await callPickleOps({ action: "get_phone_reception" })) as {
+      reception?: { state?: string; forward_rule_label?: string };
+    };
     const state = current?.reception?.state;
-    if (state === "open" || state === "closed") lastKnown = state;
+    if (state === "open" || state === "closed" || state === "forward") lastKnown = state;
+    if (!process.env.IVRY_FORWARD_RULE) {
+      const label = (current?.reception?.forward_rule_label || "").trim();
+      if (label) FORWARD_RULE = label;
+    }
   } catch {
-    // 読めなくても続ける（書き戻しの state は closed で代用）
+    // 読めなくても続ける（書き戻しの state は closed で代用、転送ルール名は既定のルール⑤）
   }
 
   browser = await chromium.launch({ headless: true, args: ["--disable-blink-features=AutomationControlled"] });
