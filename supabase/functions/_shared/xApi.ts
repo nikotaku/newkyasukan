@@ -138,6 +138,7 @@ export interface XTweet {
   text: string;
   created_at: string;
   referenced_tweets?: Array<{ type: string; id: string }>;
+  attachments?: { media_keys?: string[] };
 }
 
 function describeReadError(status: number, body: Record<string, unknown> | null) {
@@ -172,7 +173,7 @@ export async function userTweets(
   const tweets: XTweet[] = [];
   let nextToken: string | undefined;
   for (let page = 0; page < (options.maxPages ?? 3); page += 1) {
-    const query = new URLSearchParams({ max_results: "100", exclude: "retweets,replies", "tweet.fields": "created_at,referenced_tweets" });
+    const query = new URLSearchParams({ max_results: "100", exclude: "retweets,replies", "tweet.fields": "created_at,referenced_tweets,attachments" });
     if (options.sinceId) query.set("since_id", options.sinceId);
     else if (options.startTime) query.set("start_time", options.startTime);
     if (nextToken) query.set("pagination_token", nextToken);

@@ -469,14 +469,16 @@
 - DBが読めないときの電話番号・LINEの予備値は `src/hooks/useStoreContact.tsx`（艶華の 050-1785-6945）
 - **ログイン状態（`useAuth`）はアプリ全体で1つ**（`src/hooks/useAuth.tsx`、2026-12-02）。100か所以上で使うので、部品ごとにDBへ問い合わせないこと。管理権限（`user_stores` の owner / manager）と表示名（`profiles`）はユーザーごとに1回だけ確認し、同じユーザーのトークン更新・アプリに戻ったときは問い合わせない。確かめられなかったときは管理者扱いにせず、15秒・1分・5分あけて3回だけやり直す。以前は部品ごと・イベントごとに `user_roles`（本番に無い表）・`user_stores`・`profiles` を問い合わせていて、2026-12-01 にホーム画面の管理アプリ1台から15分に約1,000本の連打になり、PostgREST の接続が全部ふさがってHPが「店舗情報を取得できませんでした」になった
 
-## 本人のXの読み取り（店長アカウントのキー）
+## 本人のXの読み取り（FxTwitter・無料／APIキー不要）
 
-- SNS連携管理の「店舗の投稿先」の **X・店長**（`store_post_channels.account_key = 'tencho'`）に4つのキーが入っている店舗だけ、各セラピストのX（`casts.x_account`、`normalizeXHandle` でIDに）の投稿を X API で読む。画面は「店舗の投稿先」の中の「本人のXの読み取り」（`src/components/sns/CastXReadStatus.tsx`、今すぐ読む・間隔1/3/6時間）
-- pg_cron `cast-x-posts-hourly`（毎時19分）→ `private.dispatch_cast_x_posts()`（`cast_x_read_due_stores()` が空なら呼ばない）→ Edge Function `x-cast-posts`（`x-auto-post-secret` を流用。画面からは店長・オーナーのJWT）。デプロイ時は `_shared/xApi.ts` と `server/estama-sns-links.ts` も一緒に送る
-- 表：`cast_x_accounts`（@ID → 数字のID・since_id）／`cast_x_posts`（tweet_id で一意。リポスト・返信は読まない。初回は今月1日から）／`cast_x_read_status`（店舗ごとの最終実行・エラー・間隔 既定180分・`blocked_until`）。authenticated は読むだけ（書くのは Edge Function）
-- 401/402/403（キー無効・プランで読めない）は12時間あけて読み直す。429は次の回に。読んだら `run_promotion_task_autocheck_service` で企画の本人のX投稿に✓（`promotion_task_evidence` の `self_x`。宣伝先がX・O2で本人担当の投稿は、店舗の投稿ではなく本人の投稿で確かめる）
-- 自分以外のアカウントの投稿を読むのは X API の有料の利用枠が要る（プランの確認・契約は店舗の判断）
-- テスト: `npm run test:x-auto-post`（`tests/xCastPosts.test.ts`）
+- 各セラピストのX（`casts.x_account`、`normalizeXHandle` でIDに）の投稿を、**APIキー不要・無料の FxTwitter**（`https://fxtwitter.com/<@ID>/feed.xml` → 5xx/404/空なら `https://api.fxtwitter.com/2/profile/<@ID>/statuses`）で読む（2026-12-25〜）。店長アカウントのXのキーは要らない。画面は「店舗の投稿先」の中の「本人のXの読み取り」（`src/components/sns/CastXReadStatus.tsx`、今すぐ読む・間隔1/3/6時間）
+- pg_cron `cast-x-posts-hourly`（毎時19分）→ `private.dispatch_cast_x_posts()`（`cast_x_read_due_stores()` が空なら呼ばない）→ Edge Function `x-cast-posts`（`x-auto-post-secret` を流用。画面からは店長・オーナーのJWT）。デプロイ時は `_shared/fxTwitter.ts`・`_shared/xApi.ts`・`server/estama-sns-links.ts` も一緒に送る
+- 表：`cast_x_accounts`（@ID・since_id。公式X APIのときだけ数字のID `x_user_id`）／`cast_x_posts`（tweet_id で一意。リポスト・返信は保存しない。`has_media` あり。初回は今月1日から）／`cast_x_read_status`（店舗ごとの最終実行・エラー・間隔 既定180分・`blocked_until`・`last_source`）。authenticated は読むだけ（書くのは Edge Function）
+- FxTwitter の RSS はリポストが混ざるので、投稿の作者（`<link>` の `/status/` の前）が本人のときだけ残す。返信は既定で入らない。本文は description の HTML から引用（blockquote）とメディアのリンクを外して取り出す
+- FxTwitter は時々 5xx/404 を返す（live 確認：23人中 200 が14・404 が8・500 が1、404 の大半は凍結・削除・ID変更）。失敗した人は `cast_x_accounts.last_error` に残し、次の回に読み直す（12時間止めない）。全員だめでも `blocked_until` は付けない
+- 公式 X API（有料）は `{ source: "x_api" }` を明示したとき、または環境変数 `X_CAST_POSTS_SOURCE=x_api` のときだけ。そのときは店長アカウント（X・店長）の4キーが要り、401/402/403 は12時間あけて読み直す
+- 読んだら `run_promotion_task_autocheck_service` で企画の本人のX投稿に✓（`promotion_task_evidence` の `self_x`。宣伝先がX・O2で本人担当の投稿は、店舗の投稿ではなく本人の投稿で確かめる）
+- テスト: `npm run test:x-cast-posts`（`tests/fxTwitter.test.ts`・`tests/xCastPosts.test.ts`）、`npm run test:x-auto-post`
 
 ## 店舗の投稿先・Xの自動投稿（SNS連携管理）
 

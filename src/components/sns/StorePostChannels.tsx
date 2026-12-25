@@ -334,7 +334,7 @@ export function StorePostChannels() {
         })}
       </div>
 
-      <CastXReadStatus hasTenchoKeys={Boolean(xChannel("tencho")?.keys_configured)} />
+      <CastXReadStatus />
 
       <div className="space-y-2">
         <div className="flex items-center justify-between">

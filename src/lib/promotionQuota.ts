@@ -35,7 +35,7 @@ export interface QuotaChannel {
 }
 
 export const QUOTA_CHANNELS: QuotaChannel[] = [
-  { key: "self_x_post", group: "self", label: "本人のX投稿", short: "本人X", newcomerOnly: false, auto: "本人のXアカウントの投稿（X APIで読み取り）と、企画の本人のX投稿で本人が完了したもの。読み取れていない投稿はここから記録" },
+  { key: "self_x_post", group: "self", label: "本人のX投稿", short: "本人X", newcomerOnly: false, auto: "本人のXアカウントの投稿（無料のFxTwitterで読み取り）と、企画の本人のX投稿で本人が完了したもの。読み取れていない投稿はここから記録" },
   { key: "self_o2_post", group: "self", label: "本人のO2投稿", short: "本人O2", newcomerOnly: false, auto: "マイページの同時投稿でO2に出たものと、企画の本人のO2投稿・ストーリーで本人が完了したもの。O2に直接投稿したものはここから記録" },
   { key: "hp_top_banner", group: "store", label: "HPトップバナー", short: "HPバナー", newcomerOnly: true, auto: "トップのセラピストのバナーに出た日（毎朝自動で記録）" },
   { key: "hp_news", group: "store", label: "HPニュース", short: "HPニュース", newcomerOnly: false, auto: "ニュース作成で選択してHPに公開した記事" },
@@ -351,7 +351,7 @@ export interface QuotaCastPostInput {
   o2_post_url?: string | null;
 }
 
-/** 本人のXの投稿（cast_x_posts。店長アカウントのキーで X API から読む） */
+/** 本人のXの投稿（cast_x_posts。無料の FxTwitter から読む） */
 export interface QuotaCastXPostInput {
   cast_id: string;
   text: string | null;
