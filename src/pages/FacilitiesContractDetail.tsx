@@ -24,8 +24,12 @@ type SectionKey = "basic" | "property" | "holder" | "payment" | "login" | "notes
 
 const TAG_SECTIONS: Record<string, SectionKey[]> = {
   "掲載サイト":    ["basic", "login", "notes"],
+  "広告":          ["basic", "login", "notes"],
   "賃貸":          ["basic", "property", "holder", "payment", "notes"],
-  "光熱費":        ["basic", "payment", "notes"],
+  "不動産":        ["basic", "property", "holder", "payment", "notes"],
+  "光熱費":        ["basic", "holder", "payment", "notes"],
+  "水道光熱費":    ["basic", "holder", "payment", "notes"],
+  "名義":          ["basic", "holder", "notes"],
   "Wi-Fi・通信":   ["basic", "payment", "login", "notes"],
   "取引先":        ["basic", "holder", "payment", "login", "notes"],
   "備品・消耗品":  ["basic", "payment", "notes"],
@@ -145,7 +149,7 @@ export default function FacilitiesContractDetail() {
 
   const set = (key: keyof Contract, val: any) => setForm((f) => ({ ...f, [key]: val }));
 
-  const hasRentBreakdown = form.tags?.includes("賃貸") && (form.monthly_rent != null || form.common_fee != null);
+  const hasRentBreakdown = (form.tags?.includes("賃貸") || form.tags?.includes("不動産")) && (form.monthly_rent != null || form.common_fee != null);
   const monthlyAmount = hasRentBreakdown ? (form.monthly_rent ?? 0) + (form.common_fee ?? 0) : form.amount || 0;
 
   const handleSave = async () => {
@@ -220,8 +224,8 @@ export default function FacilitiesContractDetail() {
     const today = new Date();
     const firstOfMonth = format(new Date(today.getFullYear(), today.getMonth(), 1), "yyyy-MM-dd");
     const tags = form.tags || [];
-    const category = tags.includes("賃貸") ? "rent"
-      : tags.includes("光熱費") ? "utilities"
+    const category = tags.includes("賃貸") || tags.includes("不動産") ? "rent"
+      : tags.includes("光熱費") || tags.includes("水道光熱費") ? "utilities"
       : tags.includes("Wi-Fi・通信") ? "wifi_tel"
       : "maintenance";
     const { error } = await supabase.from("expenses").insert([{
@@ -430,14 +434,14 @@ export default function FacilitiesContractDetail() {
                     {!activeSections.has("property") && <Field label="管理会社 / 取引先">
                       <Input value={form.management_company || ""} onChange={(e) => set("management_company", e.target.value)} />
                     </Field>}
-                    {currentTags.includes("賃貸") && (
+                    {currentTags.includes("賃貸") || currentTags.includes("不動産") ? (
                       <Field label="更新事務手数料">
                         <div className="relative">
                           <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">¥</span>
                           <Input type="number" min="0" className="pl-7" value={form.renewal_fee || ""} onChange={(e) => set("renewal_fee", Number(e.target.value))} />
                         </div>
                       </Field>
-                    )}
+                    ) : null}
                   </CardContent>
                 </Card>
               )}

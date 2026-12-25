@@ -42,6 +42,7 @@
     "test:cast-title-ideas": "node --experimental-strip-types --test tests/castTitleIdeas.test.ts",
     "test:shift-banner": "node --experimental-strip-types --test tests/shiftBanner.test.ts",
     "test:expense-suggestions": "node --experimental-strip-types --test tests/expenseSuggestions.test.ts",
+    "test:knowledge-money": "node --experimental-strip-types --test tests/knowledgeMoneyCategories.test.ts",
     "test:therapist-notices": "node --experimental-strip-types --test tests/therapistNotices.test.ts tests/shiftOpenSlots.test.ts",
     "test:training-checklist": "node --experimental-strip-types --test tests/trainingChecklist.test.ts",
     "test:therapist-split-payment": "node --experimental-strip-types --test tests/therapistSplitPayment.test.ts",

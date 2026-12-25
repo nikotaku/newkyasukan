@@ -5,6 +5,7 @@ import { AlertTriangle, BookOpen, FileText, KeyRound, ListChecks, Loader2, Searc
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
+import { fixedCostCategory } from "@/lib/knowledgeMoneyCategories";
 
 // ナレッジダッシュボードの「概要」：全体の検索（ナレッジ・ID・契約・固定費）と数字のカード、更新・終了が近いものの一覧。
 // 押すとそれぞれのタブ（契約は詳細画面）を開く。
@@ -15,6 +16,10 @@ type Hit = { kind: "knowledge" | "passwords" | "contracts" | "money" | "flows"; 
 const db = supabase as unknown as { from: (table: string) => any };
 const KIND_LABEL: Record<Hit["kind"], string> = { knowledge: "ナレッジ", passwords: "ID・パスワード", contracts: "契約", money: "固定費", flows: "業務フロー" };
 const yen = (n: number) => `¥${Math.round(n).toLocaleString()}`;
+const fixedSectionParams = (cost: { label?: string | null; item_name?: string | null }) => {
+  const category = fixedCostCategory({ label: cost.label ?? null, item_name: cost.item_name ?? "" });
+  return { section: category === "other" ? "realestate" : category };
+};
 
 export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: Record<string, string>) => void }) {
   const navigate = useNavigate();
@@ -28,7 +33,7 @@ export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: R
         db.from("knowledge_articles").select("id,title,content,category"),
         db.from("password_entries").select("id,name,category,email,login_id,url"),
         db.from("facility_contracts").select("id,name,tags,contract_status,management_company,end_date,amount"),
-        db.from("business_fixed_costs").select("id,item_name,amount,renewal_date,payment_day,contract_holder"),
+        db.from("business_fixed_costs").select("id,item_name,label,amount,renewal_date,payment_day,contract_holder"),
         db.from("business_flows").select("id,title,description,steps"),
       ]);
       setData({ articles: a.data ?? [], passwords: p.data ?? [], contracts: c.data ?? [], fixed: f.data ?? [], flows: fl.data ?? [] });
@@ -55,7 +60,10 @@ export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: R
     else if (hit.kind === "knowledge") onOpen("knowledge", { article: hit.id });
     else if (hit.kind === "passwords") onOpen("passwords", { q: hit.title });
     else if (hit.kind === "flows") onOpen("flows");
-    else onOpen("money");
+    else {
+      const cost = data.fixed.find((f) => f.id === hit.id);
+      onOpen("contracts", fixedSectionParams(cost ?? { item_name: hit.title }));
+    }
   };
 
   // 3か月以内に終わる契約・更新日が来る固定費
@@ -71,7 +79,7 @@ export function KnowledgeOverview({ onOpen }: { onOpen: (tab: string, params?: R
     for (const f of data.fixed) {
       if (!f.renewal_date) continue;
       const date = new Date(`${f.renewal_date}T00:00:00`);
-      if (date <= limit) list.push({ key: `f${f.id}`, date, title: f.item_name, label: "固定費の更新", go: () => onOpen("money") });
+      if (date <= limit) list.push({ key: `f${f.id}`, date, title: f.item_name, label: "固定費の更新", go: () => onOpen("contracts", fixedSectionParams(f)) });
     }
     return list.sort((a, b) => a.date.getTime() - b.date.getTime()).map((item) => ({ ...item, days: differenceInCalendarDays(item.date, today) }));
   }, [data, navigate, onOpen]);
