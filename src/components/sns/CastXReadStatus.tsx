@@ -6,7 +6,7 @@ import { useAdminStore } from "@/hooks/useAdminStore";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 
-// SNS連携管理の「本人のXの読み取り」：店長アカウント（X・店長）のキーで、各セラピストのXの投稿を読む状況。
+// SNS連携管理の「本人のXの読み取り」：各セラピストのXの投稿を、無料の FxTwitter（APIキー不要）から読む状況。
 // 読んだ投稿は露出ノルマの「本人投稿 › 本人X」と、企画の本人のX投稿タスクの自動チェックに入る（Edge Function x-cast-posts）。
 
 interface ReadStatus {
@@ -17,6 +17,7 @@ interface ReadStatus {
   last_error: string | null;
   blocked_until: string | null;
   last_read_count: number | null;
+  last_source: string | null;
 }
 
 interface AccountRow {
@@ -33,7 +34,10 @@ const untyped = (table: string) => (supabase.from as any)(table);
 const time = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
 
-export function CastXReadStatus({ hasTenchoKeys }: { hasTenchoKeys: boolean }) {
+const sourceLabel = (source: string | null | undefined) =>
+  source === "x_api" ? "公式X API" : source === "fxtwitter" ? "FxTwitter（無料）" : null;
+
+export function CastXReadStatus() {
   const { storeId } = useAdminStore();
   const [status, setStatus] = useState<ReadStatus | null>(null);
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
@@ -63,7 +67,7 @@ export function CastXReadStatus({ hasTenchoKeys }: { hasTenchoKeys: boolean }) {
     const { data, error } = await supabase.functions.invoke("x-cast-posts", { body: { action: "run", store_id: storeId } });
     setRunning(false);
     if (error || data?.error) toast.error(`読み取れませんでした：${data?.error ?? error?.message}`);
-    else toast.success(`${data?.read ?? 0}件の投稿を読みました`);
+    else toast.success(`${data?.read ?? 0}件の投稿を読みました${data?.failed ? `（${data.failed}人読み取れず）` : ""}`);
     void load();
   };
 
@@ -74,56 +78,66 @@ export function CastXReadStatus({ hasTenchoKeys }: { hasTenchoKeys: boolean }) {
     void load();
   };
 
-  const linked = accounts.filter((a) => a.x_user_id).length;
-  const missing = accounts.filter((a) => !a.x_user_id);
+  // 読めた人＝最後に読みに行ってエラーが無い人（FxTwitter は数字のIDを使わないので x_user_id では判定しない）
+  const linked = accounts.filter((a) => a.last_checked_at && !a.last_error).length;
+  const warned = accounts.filter((a) => a.last_error);
   const blocked = status?.blocked_until && new Date(status.blocked_until) > new Date();
 
   return (
     <div className="rounded-xl border bg-card p-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <p className="font-bold">本人のXの読み取り（露出ノルマの「本人X」）</p>
-        {!hasTenchoKeys ? (
-          <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">店長アカウントのキー待ち</Badge>
-        ) : blocked ? (
+        {blocked ? (
           <Badge variant="outline" className="border-rose-300 bg-rose-50 text-rose-700">止まっています</Badge>
+        ) : status?.last_error && !status?.last_ok_at ? (
+          <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">読み取りエラー</Badge>
         ) : (
           <Badge variant="outline" className="border-emerald-300 bg-emerald-50 text-emerald-700">動いています</Badge>
         )}
-        <Button size="sm" variant="outline" className="ml-auto" onClick={runNow} disabled={!hasTenchoKeys || running}>
+        {sourceLabel(status?.last_source) && (
+          <Badge variant="outline" className="border-slate-300 bg-slate-50 text-slate-700">{sourceLabel(status?.last_source)}</Badge>
+        )}
+        <Button size="sm" variant="outline" className="ml-auto" onClick={runNow} disabled={running}>
           {running ? <Loader2 size={14} className="mr-1 animate-spin" /> : <RefreshCw size={14} className="mr-1" />}
           今すぐ読む
         </Button>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">
-        上の「X・店長」に4つのキーを入れると、セラピストのXアカウント（各セラピストのXの欄）の投稿を
+        セラピストのXアカウント（各セラピストのXの欄）の投稿を、APIキー不要・無料の FxTwitter から
         {status?.interval_minutes ? `${status.interval_minutes / 60}時間` : "3時間"}ごとに読みます（リポスト・返信は数えません）。
-        読んだ投稿は露出ノルマの「本人X」と、企画の本人のX投稿の✓に自動で入ります。
+        店長アカウントのXのキーは不要です。読んだ投稿は露出ノルマの「本人X」と、企画の本人のX投稿の✓に自動で入ります。
       </p>
-      {hasTenchoKeys && (
-        <div className="mt-3 grid gap-1 text-xs sm:grid-cols-2">
-          <p>最後に読んだ：{time(status?.last_ok_at ?? null)}{status?.last_read_count != null ? `（${status.last_read_count}件）` : ""}</p>
-          <p>今月読んだ投稿：{postCount}件</p>
-          <p>つながったアカウント：{linked}人{missing.length > 0 ? `／見つからない ${missing.length}人（${missing.map((a) => `@${a.username}`).join("、")}）` : ""}</p>
-          <p className="flex items-center gap-1">
-            読む間隔：
-            {[60, 180, 360].map((minutes) => (
-              <button
-                key={minutes}
-                type="button"
-                onClick={() => void setInterval(minutes)}
-                className={`rounded border px-1.5 py-0.5 ${status?.interval_minutes === minutes || (!status && minutes === 180) ? "border-primary bg-primary/10 font-semibold" : ""}`}
-              >
-                {minutes / 60}時間
-              </button>
-            ))}
-          </p>
-        </div>
-      )}
+      <div className="mt-3 grid gap-1 text-xs sm:grid-cols-2">
+        <p>最後に読んだ：{time(status?.last_ok_at ?? null)}{status?.last_read_count != null ? `（${status.last_read_count}件）` : ""}</p>
+        <p>今月読んだ投稿：{postCount}件</p>
+        <p>読めたアカウント：{linked}人{warned.length > 0 ? `／読めなかった ${warned.length}人（${warned.map((a) => `@${a.username}`).join("、")}）` : ""}</p>
+        <p className="flex items-center gap-1">
+          読む間隔：
+          {[60, 180, 360].map((minutes) => (
+            <button
+              key={minutes}
+              type="button"
+              onClick={() => void setInterval(minutes)}
+              className={`rounded border px-1.5 py-0.5 ${status?.interval_minutes === minutes || (!status && minutes === 180) ? "border-primary bg-primary/10 font-semibold" : ""}`}
+            >
+              {minutes / 60}時間
+            </button>
+          ))}
+        </p>
+      </div>
       {status?.last_error && (
         <p className="mt-2 rounded bg-rose-50 px-2 py-1.5 text-xs text-rose-700">
           {status.last_error}
           {blocked ? `（${time(status.blocked_until)} まで読み直しません。キーを入れ直すか「今すぐ読む」で試せます）` : ""}
         </p>
+      )}
+      {warned.length > 0 && (
+        <ul className="mt-2 space-y-0.5 text-xs text-muted-foreground">
+          {warned.slice(0, 8).map((a) => (
+            <li key={a.cast_id}>@{a.username}：{a.last_error}</li>
+          ))}
+          {warned.length > 8 && <li>ほか {warned.length - 8}人</li>}
+        </ul>
       )}
     </div>
   );
