@@ -114,3 +114,7 @@ verify_jwt = false
 [functions.cast-contract]
 # 業務委託契約書の署名リンク（UUIDのトークン）を関数内で確かめる。未ログインのキャストが開く
 verify_jwt = false
+
+[functions.send-booking-email]
+# えすたま予約のお客様Eメール（予約詳細）送信。DBトリガー・pg_cron は内部シークレット（x-send-sms-secret）、スタッフはJWTを関数内で確かめる
+verify_jwt = false

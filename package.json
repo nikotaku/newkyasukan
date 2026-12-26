@@ -31,6 +31,7 @@
     "test:x-cast-posts": "node --experimental-strip-types --test tests/xCastPosts.test.ts tests/fxTwitter.test.ts",
     "test:estama-scout": "node --experimental-strip-types --test tests/estamaScout.test.ts",
     "test:report-email": "node --experimental-strip-types --test tests/reportEmailParse.test.ts",
+    "test:booking-email": "node --experimental-strip-types --test tests/bookingDetailEmail.test.ts tests/bookingDetailEmailSqlContract.test.ts",
     "test:media-registration": "node --experimental-strip-types --test tests/mediaRegistration.test.ts",
     "test:room-entry": "node --experimental-strip-types --test tests/roomEntry.test.ts",
     "test:equipment-category": "node --experimental-strip-types --test tests/equipmentCategory.test.ts tests/equipmentKind.test.ts",

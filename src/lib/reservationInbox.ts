@@ -189,6 +189,7 @@ export interface StaffReservationRow {
   start_time: string;
   status: string;
   room: string | null;
+  cancel_reason?: string | null;
 }
 
 /** estama_reservation_requests の行（src/lib/estamaReservationRequests.ts の型と構造的に同じ） */

@@ -37,7 +37,7 @@ const WEB_COLUMNS =
   "id, is_off_shift_request, booking_origin, cast_id, casts(name), course_name, created_at, customer_name, customer_phone, duration, email_notification_status, line_notification_status, notification_last_error, price, reservation_date, start_time, status, web_booking_status, web_booking_status_updated_at, web_booking_status_updated_by";
 
 const STAFF_COLUMNS =
-  "id, cast_id, casts(name), course_name, created_at, customer_name, customer_phone, duration, price, reservation_date, start_time, status, room";
+  "id, cast_id, casts(name), course_name, created_at, customer_name, customer_phone, duration, price, reservation_date, start_time, status, room, cancel_reason";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const untyped = (table: string) => (supabase as any).from(table);
