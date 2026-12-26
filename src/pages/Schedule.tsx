@@ -112,6 +112,13 @@ interface Reservation {
   notification_last_error: string | null;
   sms_notification_status?: string | null;
   sms_notification_sent_at?: string | null;
+  // えすたま予約のお客様Eメール（予約詳細）の送信状態と日時
+  booking_email_status?: string | null;
+  booking_email_sent_at?: string | null;
+  booking_email_last_error?: string | null;
+  // キャンセル理由（自動キャンセルの場合は「自動キャンセル：予約1時間前までに詳細確認未完了」）
+  cancel_reason?: string | null;
+  cancelled_at?: string | null;
   settlement_submitted?: boolean;
 }
 
@@ -1937,6 +1944,28 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
                         <>
                           <span className="text-muted-foreground">備考</span>
                           <span className="font-medium">{detailRes.notes}</span>
+                        </>
+                      )}
+                      {detailRes.cancel_reason && (
+                        <>
+                          <span className="text-muted-foreground">キャンセル理由</span>
+                          <span className="font-medium text-rose-600">{detailRes.cancel_reason}</span>
+                        </>
+                      )}
+                      {detailRes.booking_email_status && detailRes.booking_email_status !== "not_attempted" && (
+                        <>
+                          <span className="text-muted-foreground">詳細メール</span>
+                          <span className="font-medium">
+                            {detailRes.booking_email_status === "sent"
+                              ? `送信済み${detailRes.booking_email_sent_at ? `（${format(new Date(detailRes.booking_email_sent_at), "M/d HH:mm")}）` : ""}`
+                              : detailRes.booking_email_status === "failed"
+                                ? "送信失敗"
+                                : detailRes.booking_email_status === "sending"
+                                  ? "送信中"
+                                  : detailRes.booking_email_status === "skipped"
+                                    ? "スキップ（メール未設定）"
+                                    : detailRes.booking_email_status}
+                          </span>
                         </>
                       )}
                     </div>

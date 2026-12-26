@@ -454,6 +454,12 @@ export function ReservationInboxCard({
             </span>
           </DetailRow>
 
+          {item.kind === "staff" && item.row.cancel_reason ? (
+            <DetailRow label="キャンセル理由">
+              <span className="text-rose-600">{item.row.cancel_reason}</span>
+            </DetailRow>
+          ) : null}
+
           {item.kind === "estama" && item.row.nomination_label ? (
             <DetailRow label="指名">
               <span>{item.row.nomination_label}</span>
