@@ -47,22 +47,22 @@ function ItemEditor({ item, save, restock, remove, busy }: { item: Item; save: (
   const [draft, setDraft] = useState(item);
   const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => setDraft(item), [item]);
-  // 極液は汎用の消費頻度（visit/day）ではなく、極液OP付きの予約完了時だけ1本自動減算する。
+  // 極液は汎用の消費頻度（visit/day）ではなく、極液OP付きの予約完了時だけ自動減算する（通常1本・Wオプションパックは2本）。
   const isKyueki = item.name === "極液";
   const autoConsumed = Boolean(item.consumption_frequency) || isKyueki;
   return <div className="border rounded-lg p-3 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2"><strong>{item.name}</strong><span className="text-sm text-muted-foreground">{item.quantity_confirmed ? `${item.quantity}${item.unit || "個"}` : "個数未確認"}</span></div>
     {isBelowMinimum(item) && <p role="status" className="text-xs font-semibold text-destructive">在庫不足：下限 {item.minimum_quantity}{item.unit || "個"} を下回っています</p>}
     {autoConsumed && <div className="space-y-2">
-      <p className="text-xs">{isKyueki ? "極液OP（極液・牡丹・双艶・艶結）付きの予約完了時に 1本使用" : `${item.consumption_frequency === "visit" ? "接客1件につき" : "ルームの最初の接客完了時に営業日1回"} ${item.name === "オイル270ml" && item.unit?.toLowerCase() === "ml" && item.consumption_frequency === "visit" ? 270 : 1}${item.unit}使用`}</p>
+      <p className="text-xs">{isKyueki ? "極液OP付きの予約完了時に自動減算（通常1本・双艶／艶結は2本）" : `${item.consumption_frequency === "visit" ? "接客1件につき" : "ルームの最初の接客完了時に営業日1回"} ${item.name === "オイル270ml" && item.unit?.toLowerCase() === "ml" && item.consumption_frequency === "visit" ? 270 : 1}${item.unit}使用`}</p>
       <label className="text-sm">{item.quantity_confirmed ? "補充数" : "初回登録数（このルームの現在庫）"}<Input type="number" min="1" step="1" value={amount} onChange={e => setAmount(e.target.value)} /></label>
       <Button disabled={busy || !Number.isSafeInteger(Number(amount)) || Number(amount) <= 0} onClick={async () => { if (await restock(Number(amount))) setAmount(""); }}>在庫に追加</Button>
     </div>}
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       {isKyueki ? (
         <div className="text-sm space-y-1 sm:col-span-2">予約完了時の自動減算
-          <p className="block rounded-md border bg-muted/40 p-2 text-sm">極液OP付きの予約が完了したとき 1本自動減算（固定）</p>
-          <span className="block text-xs text-muted-foreground">極液・牡丹・双艶・艶結など、極液を含むオプションの付いた予約が完了したときだけ、このルームの極液を1本減らします。</span>
+          <p className="block rounded-md border bg-muted/40 p-2 text-sm">極液OP付きの予約が完了したとき 通常1本・Wオプションパック（双艶・艶結）2本を自動減算（固定）</p>
+          <span className="block text-xs text-muted-foreground">極液・牡丹は1本、Wオプションパックの双艶・艶結は2本。極液を含むオプションの付いた予約が完了したときだけ、このルームの極液を減らします（複数付いた場合は多い方の本数）。</span>
         </div>
       ) : (
         <label className="text-sm space-y-1 sm:col-span-2">予約完了時の自動減算
