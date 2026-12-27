@@ -107,7 +107,8 @@ export interface ReservationInboxActions {
   reviewLiff: (row: LiffPendingRow, action: "confirm" | "release") => void;
   /** 予約（reservations）をその場で編集するシートを開く */
   editReservation: (reservationId: string) => void;
-  openSchedule: (dateKey: string) => void;
+  /** 予約表で開く。予約IDが取れるときは、その予約までスクロールしてハイライトする */
+  openSchedule: (dateKey: string, reservationId?: string) => void;
 }
 
 export interface ReservationInboxCardProps {
@@ -547,7 +548,7 @@ export function ReservationInboxCard({
               className="px-2 text-xs sm:text-sm"
               onClick={() => {
                 const dateKey = scheduleDateOf(item);
-                if (dateKey) actions.openSchedule(dateKey);
+                if (dateKey) actions.openSchedule(dateKey, item.row.id);
               }}
             >
               <CalendarDays className="mr-1.5 h-4 w-4 shrink-0" />
@@ -803,8 +804,7 @@ export function ReservationInboxCard({
                 className="px-2 text-xs sm:text-sm"
                 onClick={() => {
                   const dateKey = scheduleDateOf(item);
-                  // エスたま仮予約が予約表に登録済みなら、その予約（reservation_id）へスクロールする
-                  if (dateKey) actions.openSchedule(dateKey, item.row.reservation_id ?? undefined);
+                  if (dateKey) actions.openSchedule(dateKey, item.row.id);
                 }}
               >
                 <CalendarDays className="mr-1.5 h-4 w-4 shrink-0" />
