@@ -60,8 +60,13 @@ export function findO2StorePostForm(html: string, baseUrl: string) {
   for (const form of formsFrom(html, baseUrl)) {
     if (new URL(form.action).pathname.replace(/\/+$/, "") !== "/shop/post/create") continue;
     const bodyField = fieldsFrom(form.html, "textarea").find((field) => BODY_FIELD.test(field.name))?.name;
-    const fileField = fieldsFrom(form.html, "input").find((field) => (field.type || "").toLowerCase() === "file")?.name;
-    if (bodyField && fileField) return { form, bodyField, fileField };
+    // 画像欄は image1〜image3（最大3枚）。名前の付いたものだけを順番に使う（multiImageInput は名前なし）
+    const fileFields = fieldsFrom(form.html, "input")
+      .filter((field) => (field.type || "").toLowerCase() === "file" && field.name)
+      .map((field) => field.name)
+      .filter((name, index, list) => list.indexOf(name) === index);
+    const fileField = fileFields[0];
+    if (bodyField && fileField) return { form, bodyField, fileField, fileFields };
   }
   return null;
 }
@@ -104,9 +109,10 @@ export const normalizeO2Text = (html: string) => decodeHtml(html)
   .replace(/\s+/g, " ")
   .trim();
 
-/** 編集画面に、送った本文と画像が入っているか */
-export function o2StorePostPageMatches(html: string, expectedBody: string) {
+/** 編集画面に、送った本文と画像が入っているか。expectImage が false なら本文だけを確かめる（文字だけの投稿） */
+export function o2StorePostPageMatches(html: string, expectedBody: string, options: { expectImage?: boolean } = {}) {
   const bodyMatches = normalizeO2Text(html).includes(normalizeO2Text(expectedBody));
+  if (options.expectImage === false) return bodyMatches;
   const imageMatches = [...html.matchAll(/<img\b([^>]*)>/gi)].some((match) => {
     const attributes = attributeMap(match[1]);
     if (/投稿画像/.test(`${attributes.alt || ""} ${attributes["aria-label"] || ""}`)) return true;

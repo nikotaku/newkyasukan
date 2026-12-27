@@ -19,6 +19,7 @@ import { publishStoreNewsToO2 } from "../../server/o2-store-news.js";
 import { requestHpBannerEstamaSync } from "../../server/estama-hp-banner-sync.js";
 import { runCrossPostWorker } from "../../server/cross-post-worker.js";
 import { runXCastCrosspostWorker } from "../../server/x-cast-crosspost.js";
+import { runStoreXTimelineWorker, syncStoreXTimeline } from "../../server/store-x-timeline.js";
 
 export const config = { maxDuration: 300 };
 
@@ -213,6 +214,11 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
     res.status(result.statusCode).json(result.body);
     return;
   }
+  if (req.method === "POST" && stringValue(source.action) === "store-x-timeline-worker") {
+    const result = await runStoreXTimelineWorker(stringValue(source.token).trim());
+    res.status(result.statusCode).json(result.body);
+    return;
+  }
   const isO2StoreAvailabilityRequest = req.query?.action === "o2-store-availability";
   if (isO2StoreAvailabilityRequest && req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -234,6 +240,17 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
     }
 
     const action = stringValue(source.action);
+    if (action === "store-x-timeline-sync") {
+      // 店舗のX（店垢）の投稿を今すぐ読み、HPタイムライン用に保存する（O2自動転送がONなら転送待ちも処理）
+      if (req.method !== "POST") {
+        res.setHeader("Allow", "POST");
+        res.status(405).json({ error: "Method not allowed" });
+        return;
+      }
+      const result = await syncStoreXTimeline(getAdminClient(), storeId);
+      res.status(result.statusCode).json(result.body);
+      return;
+    }
     if (action === "sync-cover-banners") {
       // HPのトップバナーをエステ魂の店舗ページ上部（3枠）へ同じ並びで揃える（管理画面の保存・「今すぐ反映」から）
       if (req.method !== "POST") {

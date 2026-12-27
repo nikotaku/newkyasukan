@@ -30,6 +30,7 @@
     "test:x-auto-post": "node --experimental-strip-types --test tests/xAutoPost.test.ts tests/xCastPosts.test.ts tests/fxTwitter.test.ts",
     "test:x-cast-posts": "node --experimental-strip-types --test tests/xCastPosts.test.ts tests/fxTwitter.test.ts tests/xCastCrosspost.test.ts tests/xCastCrosspostSqlContract.test.ts",
     "test:x-crosspost": "node --experimental-strip-types --test tests/xCastCrosspost.test.ts tests/xCastCrosspostSqlContract.test.ts tests/fxTwitter.test.ts",
+    "test:store-x-timeline": "node --experimental-strip-types --test tests/storeXTimeline.test.ts tests/storeXTimelineSqlContract.test.ts tests/xTimelineText.test.ts tests/o2StorePostPage.test.ts",
     "test:estama-scout": "node --experimental-strip-types --test tests/estamaScout.test.ts",
     "test:report-email": "node --experimental-strip-types --test tests/reportEmailParse.test.ts",
     "test:booking-email": "node --experimental-strip-types --test tests/bookingDetailEmail.test.ts tests/bookingDetailEmailSqlContract.test.ts",

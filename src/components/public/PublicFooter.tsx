@@ -83,6 +83,7 @@ export const PublicFooter = () => {
           <Link to="/casts" className="hover:text-white">セラピスト</Link>
           <Link to="/system" className="hover:text-white">料金システム</Link>
           <Link to="/campaigns" className="hover:text-white">キャンペーン</Link>
+          <Link to="/timeline" className="hover:text-white">タイムライン</Link>
           <Link to="/blog" className="hover:text-white">店長ブログ</Link>
           <Link to="/voice" className="hover:text-white">口コミ</Link>
           <Link to="/access" className="hover:text-white">アクセス</Link>
