@@ -13,6 +13,8 @@ import {
   hasUnseenSnsNotice,
   type TherapistSnsAccountData,
 } from "@/lib/therapistSns";
+import { TherapistSnsO2Dm } from "@/components/therapist/TherapistSnsO2Dm";
+import type { O2DmSummary } from "@/lib/therapistO2Dm";
 
 // セラピストのマイページの「SNSアカウント」。お店が用意した X・O2 のログインID・パスワードと、
 // 設定マニュアル（画像4枚：Xのトップ → O2のトップ → 自己紹介 → 初回ポスト）、コピーして使える例文を出す。
@@ -82,6 +84,7 @@ export function TherapistSnsAccount({
   account,
   loading,
   onSeen,
+  o2Dm,
 }: {
   token: string;
   castName: string;
@@ -89,6 +92,12 @@ export function TherapistSnsAccount({
   account: TherapistSnsAccountData | null;
   loading: boolean;
   onSeen: () => void;
+  o2Dm?: {
+    summary: O2DmSummary | null;
+    loading: boolean;
+    error: string | null;
+    reload: (force?: boolean) => void | Promise<void>;
+  };
 }) {
   // お店からのお知らせを開いたら「見た」にする
   useEffect(() => {
@@ -136,6 +145,16 @@ export function TherapistSnsAccount({
           を設定してください。終わったらお店に「設定できました」と連絡してください。
         </p>
       </div>
+
+      {o2Dm && (
+        <TherapistSnsO2Dm
+          token={token}
+          summary={o2Dm.summary}
+          loading={o2Dm.loading}
+          error={o2Dm.error}
+          onReload={o2Dm.reload}
+        />
+      )}
 
       {!x && !o2 && (
         <div className="rounded-xl border bg-card py-10 text-center text-sm text-muted-foreground">

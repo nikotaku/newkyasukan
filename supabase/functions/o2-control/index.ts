@@ -12,6 +12,9 @@ import {
   relationRequests,
   relationShopId,
   memberIds,
+  normalizeDmConversations,
+  normalizeDmMessages,
+  type O2DmConversation,
   type Form,
   type VerificationMail,
 } from "./protocol.ts";
@@ -1171,6 +1174,228 @@ async function runStore(storeId: string) {
     );
   }
 }
+// ─── セラピストマイページの「O2のDM」（本人のポータルトークンだけで自分のDMを読む） ───
+// 画面は src/components/therapist/TherapistSnsO2Dm.tsx、呼び出しは src/lib/therapistO2Dm.ts。
+// 一覧・未読数は60秒キャッシュ（表 o2_dm_cache、service_roleのみ）。履歴は「既読をつけない」
+// history.php を使う（開いてもO2側の既読・未読数は変わらないことを確認済み）。
+const DM_CACHE_TTL_MS = 60000;
+type DmSummaryStatus =
+  | "ok"
+  | "not_configured"
+  | "login_failed"
+  | "blocked"
+  | "mismatch"
+  | "error";
+type DmSummary = {
+  status: DmSummaryStatus;
+  unread_count: number;
+  conversations: O2DmConversation[];
+  has_more: boolean;
+  message: string | null;
+};
+class DmStateError extends Error {
+  status: DmSummaryStatus;
+  constructor(status: DmSummaryStatus, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+const dmEmpty = (status: DmSummaryStatus, message: string): DmSummary => ({
+  status,
+  unread_count: 0,
+  conversations: [],
+  has_more: false,
+  message,
+});
+async function dmJson(session: O2Session, path: string): Promise<any> {
+  const page = await session.request(
+    safeUrl(path),
+    { headers: { Accept: "application/json" } },
+    true,
+  );
+  try {
+    return JSON.parse(page.html);
+  } catch {
+    throw new DmStateError("error", "02のDMの応答を確認できませんでした");
+  }
+}
+async function dmCastCredentials(castId: string, storeId: string) {
+  const result = await admin
+    .from("cast_site_credentials")
+    .select("login_id,password")
+    .eq("cast_id", castId)
+    .eq("store_id", storeId)
+    .eq("site", "o2")
+    .maybeSingle();
+  if (result.error) throw new Error("ZR OSへの記録に失敗しました");
+  return result.data as { login_id: string | null; password: string | null } | null;
+}
+const DM_NOT_CONFIGURED = "O2のログイン情報がまだ設定されていません。お店に確認してください";
+const DM_LOGIN_FAILED = "O2にログインできませんでした。O2のパスワードが変わっていないか確認してください。変わっている場合はお店にご連絡ください";
+const DM_BLOCKED = "O2側で自動の取得が止められました（確認画面など）。O2で直接DMを確認してください";
+const DM_MISMATCH = "O2のログイン先と対象のセラピストが一致しません。お店に確認してください";
+const DM_FETCH_FAILED = "O2のDMを取得できませんでした。時間をおいてもう一度お試しいただくか、O2で直接確認してください";
+async function dmLogin(cred: { login_id: string | null; password: string | null }) {
+  const session = new O2Session();
+  let dashboard: Page;
+  try {
+    dashboard = await session.login("cast", cred.login_id!, cred.password!);
+  } catch (e) {
+    const msg = message(e);
+    if (/確認が必要|captcha|アクセス/i.test(msg))
+      throw new DmStateError("blocked", DM_BLOCKED);
+    throw new DmStateError("login_failed", DM_LOGIN_FAILED);
+  }
+  try {
+    assertCastIdentity(dashboard, cred.login_id!);
+  } catch {
+    throw new DmStateError("mismatch", DM_MISMATCH);
+  }
+  return session;
+}
+async function fetchCastDmSummary(cast: { id: string; store_id: string }): Promise<DmSummary> {
+  const cred = await dmCastCredentials(cast.id, cast.store_id);
+  if (!cred?.login_id || !cred.password)
+    return dmEmpty("not_configured", DM_NOT_CONFIGURED);
+  try {
+    const session = await dmLogin(cred);
+    const polling = await dmJson(session, `${BASE}/api/polling.php?t=${Date.now()}`);
+    if (!polling || polling.success !== true) return dmEmpty("error", DM_FETCH_FAILED);
+    const raw = await dmJson(
+      session,
+      `${BASE}/api/dm/conversations.php?t=${Date.now()}&search=&sort=unread&offset=0&limit=30`,
+    );
+    if (!raw || raw.success !== true) {
+      const err = typeof raw?.error === "string" ? raw.error : "";
+      if (/passcode|パスコード|lock/i.test(err))
+        return dmEmpty(
+          "error",
+          "O2のDMにパスコードが設定されているため、ここからは開けません。O2で直接確認してください",
+        );
+      return dmEmpty("error", DM_FETCH_FAILED);
+    }
+    const { conversations, hasMore } = normalizeDmConversations(raw);
+    const pollingUnread = Number(polling.dm_unread);
+    const sumUnread = conversations.reduce((total, c) => total + c.unread_count, 0);
+    return {
+      status: "ok",
+      unread_count:
+        Number.isFinite(pollingUnread) && pollingUnread >= 0
+          ? Math.floor(pollingUnread)
+          : sumUnread,
+      conversations,
+      has_more: hasMore,
+      message: null,
+    };
+  } catch (e) {
+    if (e instanceof DmStateError) return dmEmpty(e.status, e.message);
+    return dmEmpty("error", DM_FETCH_FAILED);
+  }
+}
+async function castDmSummary(cast: { id: string; store_id: string }, force: boolean) {
+  const cacheResult = await admin
+    .from("o2_dm_cache")
+    .select("status,unread_count,conversations,has_more,error,fetched_at")
+    .eq("cast_id", cast.id)
+    .maybeSingle();
+  const cached = cacheResult.error ? null : cacheResult.data;
+  if (
+    cached &&
+    !force &&
+    Date.now() - new Date(cached.fetched_at).getTime() < DM_CACHE_TTL_MS
+  )
+    return json({
+      status: cached.status,
+      unread_count: cached.unread_count ?? 0,
+      conversations: Array.isArray(cached.conversations) ? cached.conversations : [],
+      has_more: cached.has_more === true,
+      message: cached.error ?? null,
+      fetched_at: cached.fetched_at,
+      cached: true,
+    });
+  const summary = await fetchCastDmSummary(cast);
+  const fetchedAt = now();
+  const saved = await admin.from("o2_dm_cache").upsert(
+    {
+      cast_id: cast.id,
+      store_id: cast.store_id,
+      status: summary.status,
+      unread_count: summary.unread_count,
+      conversations: summary.conversations,
+      has_more: summary.has_more,
+      error: summary.message,
+      fetched_at: fetchedAt,
+    },
+    { onConflict: "cast_id" },
+  );
+  if (saved.error) console.error("o2_dm_cache upsert failed", saved.error.message);
+  return json({ ...summary, fetched_at: fetchedAt, cached: false });
+}
+async function castDmHistory(
+  cast: { id: string; store_id: string },
+  conversationId: unknown,
+) {
+  const cid =
+    typeof conversationId === "number"
+      ? String(conversationId)
+      : typeof conversationId === "string"
+        ? conversationId.trim()
+        : "";
+  if (!/^\d{1,12}$/.test(cid))
+    return json(
+      { status: "error", messages: [], truncated: false, message: "DMの指定が正しくありません" },
+      400,
+    );
+  const cred = await dmCastCredentials(cast.id, cast.store_id);
+  if (!cred?.login_id || !cred.password)
+    return json({ status: "not_configured", messages: [], truncated: false, message: DM_NOT_CONFIGURED });
+  try {
+    const session = await dmLogin(cred);
+    const raw = await dmJson(
+      session,
+      `${BASE}/cast/dm/history.php?conversation_id=${cid}`,
+    );
+    if (!raw || raw.success !== true) {
+      if (raw?.error === "forbidden")
+        return json({
+          status: "error",
+          messages: [],
+          truncated: false,
+          message: "このDMは見られません",
+        });
+      return json({
+        status: "error",
+        messages: [],
+        truncated: false,
+        message: "このDMの内容を取得できませんでした",
+      });
+    }
+    const { messages, truncated } = normalizeDmMessages(raw, raw.my_cast_id);
+    return json({ status: "ok", messages, truncated, message: null });
+  } catch (e) {
+    if (e instanceof DmStateError)
+      return json({ status: e.status, messages: [], truncated: false, message: e.message });
+    return json({ status: "error", messages: [], truncated: false, message: DM_FETCH_FAILED });
+  }
+}
+async function handleCastDm(payload: Record<string, any>) {
+  const token = typeof payload.p_token === "string" ? payload.p_token.trim() : "";
+  if (!token || token.length > 256)
+    return json({ error: "マイページのURLが正しくありません" }, 401);
+  const cast = checked(
+    await admin
+      .from("casts")
+      .select("id,store_id")
+      .eq("access_token", token)
+      .eq("is_active", true)
+      .maybeSingle(),
+  );
+  if (!cast?.id || !cast.store_id)
+    return json({ error: "無効またはアーカイブ済みのリンクです" }, 401);
+  if (payload.action === "cast-dm-history")
+    return await castDmHistory(cast, payload.conversation_id);
+  return await castDmSummary(cast, payload.refresh === true);
+}
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("", { headers: cors });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -1178,6 +1403,8 @@ Deno.serve(async (req) => {
     const payload = await req.json();
     const { action, storeId } = payload;
     if (action === "ingest") return await ingest(req, payload);
+    if (action === "cast-dm" || action === "cast-dm-history")
+      return await handleCastDm(payload);
     if (action === "worker") {
       const valid = checked(
         await admin.rpc("verify_o2_control_worker", {
