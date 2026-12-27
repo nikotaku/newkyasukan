@@ -1937,12 +1937,12 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       nominations.length
         ? `指名料:\n${nominations.map((n) => `- ${n.nomination_type} ${n.price.toLocaleString("ja-JP")}円`).join("\n")}`
         : "",
-      knowledge.length ? `ナレッジダッシュボード（正本）:\n${knowledge.map((k) => `【${k.title}】\n${String(k.content).slice(0, 1500)}`).join("\n\n")}` : "",
+      knowledge.length ? `ナレッジダッシュボード（正本）:\n${knowledge.map((k) => `【${k.title}】\n${String(k.content).slice(0, 700)}`).join("\n\n")}` : "",
       manual ? `応対マニュアル（Obsidian正本）:\n${manual}` : "",
       "予約は確定ではなく仮予約として預かり、担当者が空きを確認してSMSで確定連絡する旨を案内してください。",
     ].filter(Boolean);
 
-    return { ok: true, context_text: lines.join("\n\n").slice(0, 12000) };
+    return { ok: true, context_text: lines.join("\n\n").slice(0, 6000) };
   },
 
   /**
