@@ -6,7 +6,18 @@ import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
+import { Trash2 } from "lucide-react";
 
 interface Item {
   id: string;
@@ -31,9 +42,10 @@ interface RoomSupplyInventoryProps {
   onChanged?: () => void;
 }
 
-function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: Partial<Item>) => Promise<void>; restock: (amount: number) => Promise<boolean>; busy: boolean }) {
+function ItemEditor({ item, save, restock, remove, busy }: { item: Item; save: (patch: Partial<Item>) => Promise<void>; restock: (amount: number) => Promise<boolean>; remove: () => Promise<boolean>; busy: boolean }) {
   const [amount, setAmount] = useState("");
   const [draft, setDraft] = useState(item);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   useEffect(() => setDraft(item), [item]);
   return <div className="border rounded-lg p-3 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2"><strong>{item.name}</strong><span className="text-sm text-muted-foreground">{item.quantity_confirmed ? `${item.quantity}${item.unit || "個"}` : "個数未確認"}</span></div>
@@ -72,6 +84,39 @@ function ItemEditor({ item, save, restock, busy }: { item: Item; save: (patch: P
         void save({ minimum_quantity: draft.minimum_quantity, quantity: draft.quantity, quantity_confirmed: draft.quantity_confirmed, consumption_frequency: draft.consumption_frequency, unit: draft.unit });
       }}
     >このルームの在庫数・下限を保存</Button>
+    <div className="flex justify-end">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={busy}
+        className="h-8 px-2 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+        onClick={() => setConfirmDelete(true)}
+      >
+        <Trash2 size={13} className="mr-1" />
+        このルームから削除
+      </Button>
+    </div>
+    <AlertDialog open={confirmDelete} onOpenChange={open => { if (!open && !busy) setConfirmDelete(false); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>このルームから削除しますか？</AlertDialogTitle>
+          <AlertDialogDescription>
+            「{item.name}」をこのルームから削除しますか？元に戻せません。他のルームの在庫はそのまま残ります。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>キャンセル</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            disabled={busy}
+            onClick={async event => { event.preventDefault(); if (await remove()) setConfirmDelete(false); }}
+          >
+            削除する
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>;
 }
 
@@ -117,7 +162,24 @@ export function RoomSupplyInventory({ roomId, category, supplyName, compact = fa
     } catch { toast.error("補充を保存できませんでした"); return false; }
     finally { setBusy(false); }
   };
-  const body = loading ? <p className="text-sm">在庫を読み込み中</p> : failed ? <p role="alert" className="text-sm">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <p className="text-sm text-muted-foreground">このルームには未登録です。画面を更新するか、管理者に確認してください。</p> : items.map(item => <ItemEditor key={item.id} item={item} busy={busy} restock={amount => restock(item, amount)} save={patch => save(item, patch)} />);
+  const remove = async (item: Item) => {
+    setBusy(true);
+    try {
+      // 指定した1行（このルームのこの品目）だけを削除する。他のルームの行は残す
+      const { error } = await supabase.from("room_supplies").delete().eq("id", item.id).eq("room_id", roomId).select("id");
+      if (error) throw error;
+      setItems(rows => rows.filter(row => row.id !== item.id));
+      void queryClient.invalidateQueries({ queryKey: ["admin-notices-shopping"] });
+      toast.success("このルームから削除しました");
+      onChanged?.();
+      return true;
+    } catch (error) {
+      console.error("room_supplies delete failed", error);
+      toast.error("削除できませんでした。データは変更されていません");
+      return false;
+    } finally { setBusy(false); }
+  };
+  const body = loading ? <p className="text-sm">在庫を読み込み中</p> : failed ? <p role="alert" className="text-sm">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <p className="text-sm text-muted-foreground">このルームには未登録です。画面を更新するか、管理者に確認してください。</p> : items.map(item => <ItemEditor key={item.id} item={item} busy={busy} restock={amount => restock(item, amount)} save={patch => save(item, patch)} remove={() => remove(item)} />);
   if (compact) return <div className="space-y-3">{body}</div>;
   return <Card id="supply-inventory"><CardHeader><CardTitle>備品の在庫管理</CardTitle></CardHeader><CardContent className="space-y-4">
     <p className="text-sm">ルームごとの在庫数・最低在庫を管理できます。</p>
