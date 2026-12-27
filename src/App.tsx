@@ -56,6 +56,7 @@ import ReservationGuide from "./pages/public/ReservationGuide";
 import CastBannerRender from "./pages/public/CastBannerRender";
 import BlogIndex from "./pages/public/BlogIndex";
 import BlogArticle from "./pages/public/BlogArticle";
+import PublicTimeline from "./pages/public/Timeline";
 import NotionPageView from "./pages/NotionPageView";
 import BookingReservation from "./pages/public/BookingReservation";
 import Agreement from "./pages/Agreement";
@@ -157,6 +158,7 @@ const App = () => {
           <Route path="/casts/:id" element={<PublicCastDetail />} />
           <Route path="/casts/:id/diary" element={<PublicCastDiary />} />
           <Route path="/campaigns" element={<Campaigns />} />
+          <Route path="/timeline" element={<PublicTimeline />} />
           <Route path="/pricing" element={<PublicPricing />} />
           <Route path="/system" element={<PublicSystem />} />
           <Route path="/access" element={<PublicAccess />} />

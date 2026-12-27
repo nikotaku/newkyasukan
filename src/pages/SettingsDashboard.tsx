@@ -1,5 +1,6 @@
 import IPhoneWidgets from "./IPhoneWidgets";
 import { StorePostChannels } from "@/components/sns/StorePostChannels";
+import { StoreXTimelineSettings } from "@/components/sns/StoreXTimelineSettings";
 import { O2StoreAvailabilitySettings } from "@/components/O2StoreAvailabilitySettings";
 import StoreInfo from "./StoreInfo";
 import StoreContactMaster from "./StoreContactMaster";
@@ -45,6 +46,7 @@ const TABS: TabDef[] = [
     render: () => (
       <div className="space-y-5">
         <StorePostChannels />
+        <StoreXTimelineSettings />
         <O2StoreAvailabilitySettings />
         <HpSnsLinks embedded />
       </div>

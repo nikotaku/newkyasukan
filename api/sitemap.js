@@ -3,6 +3,7 @@ const ROUTES = [
   ["/schedule", "daily", "0.9"],
   ["/casts", "daily", "0.9"],
   ["/campaigns", "daily", "0.9"],
+  ["/timeline", "daily", "0.8"],
   ["/blog", "daily", "0.8"],
   ["/system", "monthly", "0.8"],
   ["/access", "monthly", "0.7"],

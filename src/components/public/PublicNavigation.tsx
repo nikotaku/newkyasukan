@@ -13,6 +13,7 @@ const navItems = [
   { to: "/schedule", label: "SCHEDULE", sub: "出勤情報", external: false },
   { to: "/casts", label: "THERAPIST", sub: "セラピスト", external: false },
   { to: "/campaigns", label: "CAMPAIGN", sub: "キャンペーン", external: false },
+  { to: "/timeline", label: "TIMELINE", sub: "タイムライン", external: false },
   { to: "/blog", label: "BLOG", sub: "店長ブログ", external: false },
   { to: "/voice", label: "VOICE", sub: "口コミ", external: false },
   { to: "/system", label: "SYSTEM", sub: "料金システム", external: false },
@@ -135,7 +136,7 @@ export const PublicNavigation = () => {
                 location.pathname === item.to
                 || (item.to === "/blog" && location.pathname.startsWith("/blog/"))
               );
-              const cls = `px-3 py-3 text-center transition-colors border-b-2 lg:px-4 ${
+              const cls = `px-2 py-3 text-center transition-colors border-b-2 lg:px-4 ${
                 isActive ? "bg-[var(--pub-border,#3a2f1c)] border-[var(--pub-accent,#c6a15b)]" : item.to === "/booking" ? "border-[var(--pub-accent,#c6a15b)] bg-[var(--pub-accent-a10,#c6a15b1a)] hover:bg-[var(--pub-border,#3a2f1c)]" : "border-transparent hover:bg-[var(--pub-border,#3a2f1c)] hover:border-[var(--pub-accent,#c6a15b)]"
               }`;
               const inner = (

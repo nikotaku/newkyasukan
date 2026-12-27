@@ -9,6 +9,7 @@ const PAGE_LABELS: Array<{ pattern: RegExp; label: string; description: string }
   { pattern: /^\/casts\/[^/]+\/diary\/?$/, label: "セラピスト日記", description: "セラピストの最新日記とお知らせをご覧いただけます。" },
   { pattern: /^\/casts\/[^/]+\/?$/, label: "セラピスト詳細", description: "セラピストのプロフィール、出勤予定、日記をご案内します。" },
   { pattern: /^\/campaigns\/?$/, label: "キャンペーン・クーポン", description: "現在ご利用いただけるクーポンと期間限定イベント、キャンペーンバナーをご案内します。" },
+  { pattern: /^\/timeline\/?$/, label: "タイムライン", description: "公式Xの最新投稿から、出勤・空き状況・キャンペーンなどの最新情報をお届けします。" },
   { pattern: /^\/(pricing|system)\/?$/, label: "料金・システム", description: "コース料金、オプション、割引などの料金システムをご案内します。" },
   { pattern: /^\/access\/?$/, label: "アクセス", description: "仙台市内のご利用エリアとアクセス情報をご案内します。" },
   { pattern: /^\/voice\/?$/, label: "お客様の声", description: "ご利用いただいたお客様から寄せられた口コミをご紹介します。" },

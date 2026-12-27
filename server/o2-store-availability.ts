@@ -306,8 +306,13 @@ export async function postToO2Store(
   email: string,
   password: string,
   body: string,
-  imageUrl: string,
+  imageUrlOrUrls?: string | string[] | null,
 ) {
+  // 画像は省略可（文字だけの投稿）。配列なら最大3枚（O2店舗の画像欄 image1〜image3）
+  const imageUrls = (Array.isArray(imageUrlOrUrls) ? imageUrlOrUrls : imageUrlOrUrls ? [imageUrlOrUrls] : [])
+    .map((value) => stringValue(value))
+    .filter(Boolean)
+    .slice(0, 3);
   const jar = new CookieJar();
   const loginPage = await request(jar, O2_STORE_LOGIN_URL);
   const loginHtml = await loginPage.text();
@@ -338,16 +343,24 @@ export async function postToO2Store(
 
   const found = findO2StorePostForm(createHtml, currentUrl);
   if (!found) throw new Error("O2店舗の投稿フォームが見つかりません（画面仕様変更の可能性）。投稿は行っていません");
-  const { form: postForm, bodyField, fileField } = found;
+  const { form: postForm, bodyField, fileField, fileFields } = found;
 
   // 画像欄の付き添い（tpl_image1 など）・csrf_token は hidden のまま送る。求人の項目・予約投稿の日時は送らない（すぐ公開）
   const form = new FormData();
   for (const [name, value] of hiddenFields(postForm.html)) form.set(name, value);
   form.set(bodyField, body);
-  const image = await downloadImage(imageUrl);
-  form.append(fileField, image.blob, image.name);
-  if (form.getAll(fileField).filter((item) => item instanceof Blob).length !== 1) {
-    throw new Error("O2店舗の送信フォームへ画像を1枚設定できませんでした。投稿は行っていません");
+  const attachedFields: string[] = [];
+  for (let index = 0; index < imageUrls.length; index += 1) {
+    const field = fileFields[index] || (index === 0 ? fileField : "");
+    if (!field) throw new Error("O2店舗の画像入力欄が見つかりません。投稿は行っていません");
+    const image = await downloadImage(imageUrls[index]);
+    form.append(field, image.blob, image.name);
+    attachedFields.push(field);
+  }
+  for (const field of attachedFields) {
+    if (form.getAll(field).filter((item) => item instanceof Blob).length !== 1) {
+      throw new Error("O2店舗の送信フォームへ画像を設定できませんでした。投稿は行っていません");
+    }
   }
 
   const before = await loadO2StorePostList(jar, currentUrl);
@@ -394,7 +407,7 @@ export async function postToO2Store(
         let detail = await request(jar, reference.url, { headers: { Referer: after.url } });
         detail = await follow(jar, detail, reference.url);
         const detailHtml = await detail.text();
-        if (detail.status < 400 && !isO2StoreLoginPage(detailHtml) && o2StorePostPageMatches(detailHtml, body)) {
+        if (detail.status < 400 && !isO2StoreLoginPage(detailHtml) && o2StorePostPageMatches(detailHtml, body, { expectImage: imageUrls.length > 0 })) {
           return { postId: reference.id, url: reference.url };
         }
       }
