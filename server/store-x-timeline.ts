@@ -98,7 +98,11 @@ async function readStorePosts(admin: AdminClient, storeId: string, settings: Set
 
   const result = await fxUserTweets(handle, {});
   if (!result.ok) {
-    const error = result.error ?? "FxTwitterから読み取れませんでした";
+    const rawError = result.error ?? "FxTwitterから読み取れませんでした";
+    // 一度読めているアカウントが急に「見つかりません」になったときは、FxTwitter側の一時不調として扱う
+    const error = rawError.includes("Xにこのアカウントが見つかりません") && settings.last_ok_at
+      ? "FxTwitterが一時的に応答しませんでした（一時的にアカウントを確認できませんでした）。次の回に読み直します"
+      : rawError;
     await updateSettings(admin, storeId, { last_run_at: startedAt, last_error: error, last_error_at: startedAt });
     return { read: 0, inserted: 0, handle, error };
   }

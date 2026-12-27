@@ -67,4 +67,8 @@ test("店舗Xタイムライン: 2分ごとのcron・ワーカートークン・
   assert.ok(sql.includes("create table if not exists public.store_x_timeline_settings"));
   assert.ok(sql.includes("create table if not exists public.store_x_posts"));
   assert.ok(sql.includes("revoke all on public.%I from anon"));
+  // 読み取りが失敗したあとは2分ごとにやり直す（FxTwitterの一時不調から早く戻る）
+  const dispatch = functionBody(sql, "create or replace function private.dispatch_store_x_timeline()");
+  assert.ok(dispatch.includes("s.last_error_at > s.last_ok_at"));
+  assert.ok(dispatch.includes("interval '1 minute'"));
 });

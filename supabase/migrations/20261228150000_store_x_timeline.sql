@@ -292,6 +292,12 @@ begin
        and (
          s.last_run_at is null
          or s.last_run_at < now() - make_interval(mins => greatest(1, s.read_interval_minutes - 1))
+         -- 前回の読み取りが失敗していたら、FxTwitterの一時不調から早く戻れるよう2分ごとに試す
+         or (
+           s.last_error_at is not null
+           and (s.last_ok_at is null or s.last_error_at > s.last_ok_at)
+           and (s.last_run_at is null or s.last_run_at < now() - interval '1 minute')
+         )
          or (
            s.o2_enabled and exists (
              select 1 from public.store_x_posts p
