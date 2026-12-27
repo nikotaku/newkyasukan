@@ -34,6 +34,8 @@ type PostRecord = {
   store_id: string;
   title: string | null;
   body: string;
+  /** O2だけ本文を280文字に収めたいときの本文（X自動転送で使う）。nullならbodyをそのまま使う */
+  o2_body: string | null;
   image_urls: string[] | null;
   o2_status: string;
   o2_error: string | null;
@@ -506,7 +508,7 @@ serve(async (req) => {
     if (!postId || !accessToken) return json(req, { error: "投稿IDとポータルトークンが必要です" }, 400);
     if (!['o2', 'esutama'].includes(target)) return json(req, { error: "送信先が正しくありません" }, 400);
     const { data: post, error: postError } = await admin.from("cast_posts")
-      .select("id,cast_id,store_id,title,body,image_urls,o2_status,esutama_status,o2_error,esutama_error,o2_attempts,esutama_attempts,o2_post_id,o2_post_url")
+      .select("id,cast_id,store_id,title,body,o2_body,image_urls,o2_status,esutama_status,o2_error,esutama_error,o2_attempts,esutama_attempts,o2_post_id,o2_post_url")
       .eq("id", postId)
       .maybeSingle<PostRecord>();
     if (postError) throw postError;
@@ -707,6 +709,7 @@ async function loadO2PostList(jar: CookieJar, referer: string) {
 const waitForO2 = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 async function postToO2(loginId: string, password: string, post: PostRecord) {
+  const o2Body = (post.o2_body && post.o2_body.trim()) || post.body;
   const jar = new CookieJar();
   const loginPage = await request(jar, O2_LOGIN);
   const loginHtml = await loginPage.text();
@@ -753,7 +756,7 @@ async function postToO2(loginId: string, password: string, post: PostRecord) {
   const buttons = fieldNames(postForm.html, "button");
   const bodyName = textareas.find((field) => /body|content|text|message|post|caption/i.test(field.name))?.name || textareas[0]?.name;
   if (!bodyName) throw new Error("O2の投稿本文欄を特定できません。投稿は行っていません");
-  form.set(bodyName, post.body);
+  form.set(bodyName, o2Body);
   const titleName = inputs.find((field) => /title|subject/i.test(field.name))?.name;
   if (titleName && post.title) form.set(titleName, post.title);
   const publicVisibility = inputs.find((field) =>
@@ -827,7 +830,7 @@ async function postToO2(loginId: string, password: string, post: PostRecord) {
         detail = await follow(jar, detail, candidate.url);
         const detailHtml = await detail.text();
         if (detail.status >= 400 || isO2LoginPage(detailHtml)) continue;
-        const evidence = inspectO2PostDetail(detailHtml, post.body);
+        const evidence = inspectO2PostDetail(detailHtml, o2Body);
         latestEvidence = {
           bodyMatched: latestEvidence.bodyMatched || evidence.bodyMatched,
           imageMatched: latestEvidence.imageMatched || evidence.imageMatched,

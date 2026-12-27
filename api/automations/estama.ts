@@ -18,6 +18,7 @@ import { postEstamaStoreNews } from "../../server/estama-store-news.js";
 import { publishStoreNewsToO2 } from "../../server/o2-store-news.js";
 import { requestHpBannerEstamaSync } from "../../server/estama-hp-banner-sync.js";
 import { runCrossPostWorker } from "../../server/cross-post-worker.js";
+import { runXCastCrosspostWorker } from "../../server/x-cast-crosspost.js";
 
 export const config = { maxDuration: 300 };
 
@@ -204,6 +205,11 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
   const source = req.method === "GET" ? req.query || {} : req.body || {};
   if (req.method === "POST" && stringValue(source.action) === "cross-post-worker") {
     const result = await runCrossPostWorker(stringValue(source.token).trim(), publishStoreNews);
+    res.status(result.statusCode).json(result.body);
+    return;
+  }
+  if (req.method === "POST" && stringValue(source.action) === "x-crosspost-worker") {
+    const result = await runXCastCrosspostWorker(stringValue(source.token).trim());
     res.status(result.statusCode).json(result.body);
     return;
   }

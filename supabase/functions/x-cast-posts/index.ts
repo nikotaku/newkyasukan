@@ -36,6 +36,7 @@ interface StoredTweet {
   created_at: string;
   url?: string;
   has_media: boolean;
+  photo_urls: string[];
   is_reply: boolean;
   is_retweet: boolean;
 }
@@ -94,6 +95,7 @@ async function readForCast(
         created_at: tweet.created_at,
         url: tweetUrl(username, tweet.id),
         has_media: (tweet.attachments?.media_keys?.length ?? 0) > 0,
+        photo_urls: [],
         is_reply: (tweet.referenced_tweets ?? []).some((r) => r.type === "replied_to"),
         is_retweet: (tweet.referenced_tweets ?? []).some((r) => r.type === "retweeted"),
       })),
@@ -109,6 +111,7 @@ async function readForCast(
       created_at: tweet.created_at,
       url: tweet.url,
       has_media: tweet.has_media,
+      photo_urls: tweet.photo_urls,
       is_reply: tweet.is_reply,
       is_retweet: tweet.is_retweet,
     })),
@@ -208,6 +211,7 @@ async function processStore(storeId: string, source: ReadSource) {
           is_reply: tweet.is_reply,
           is_retweet: tweet.is_retweet,
           has_media: tweet.has_media,
+          image_urls: tweet.photo_urls,
           fetched_at: nowIso,
         }));
         await admin.from("cast_x_posts").upsert(rows, { onConflict: "tweet_id", ignoreDuplicates: true });

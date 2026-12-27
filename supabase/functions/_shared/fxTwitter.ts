@@ -10,6 +10,8 @@ export interface FxTweet {
   url: string;
   author: string;
   has_media: boolean;
+  /** 静止画（photo）の画像URL。動画・GIFは含めない */
+  photo_urls: string[];
   is_reply: boolean;
   is_retweet: boolean;
 }
@@ -67,6 +69,73 @@ export function htmlToText(html: string) {
 
 const authorOfLink = (link: string) => link.match(/^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/([^/]+)\/status\//i)?.[1] ?? "";
 
+/** Xの画像URLを、原寸の pbs.twimg.com/media の写真URLに揃える（動画サムネイル等は除く） */
+export function normalizeFxPhotoUrl(raw: string | null | undefined): string | null {
+  const value = decodeXmlEntities(String(raw ?? "")).trim();
+  if (!value) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.hostname !== "pbs.twimg.com") return null;
+  if (!/^\/media\/[A-Za-z0-9_-]+(?:\.(?:jpg|jpeg|png|webp))?$/i.test(url.pathname)) return null;
+  return `${url.origin}${url.pathname}?name=orig`;
+}
+
+function tagAttr(block: string, name: string) {
+  const double = block.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "i"))?.[1];
+  if (double !== undefined) return decodeXmlEntities(double);
+  return block.match(new RegExp(`\\b${name}\\s*=\\s*'([^']*)'`, "i"))?.[1] ?? "";
+}
+
+/** RSSの1項目から写真URLを拾う。引用（blockquote）の中の写真と、動画のサムネイルは含めない */
+export function extractRssPhotoUrls(item: string, description: string): string[] {
+  const urls: string[] = [];
+  const add = (raw: string | null | undefined) => {
+    const url = normalizeFxPhotoUrl(raw);
+    if (url && !urls.includes(url)) urls.push(url);
+  };
+  for (const match of item.matchAll(/<enclosure\b([^>]*)>/gi)) {
+    const attrs = match[1];
+    const type = tagAttr(attrs, "type");
+    if (type && !/^image\//i.test(type)) continue;
+    add(tagAttr(attrs, "url"));
+  }
+  for (const match of item.matchAll(/<media:content\b([^>]*)>/gi)) {
+    const attrs = match[1];
+    const type = tagAttr(attrs, "type");
+    if (type && !/^image\//i.test(type)) continue;
+    add(tagAttr(attrs, "url"));
+  }
+  const ownDescription = description.replace(/<blockquote\b[\s\S]*?<\/blockquote>/gi, "");
+  for (const match of ownDescription.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+    add(match[1]);
+  }
+  return urls;
+}
+
+function apiMediaItems(media: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(media)) return media as Array<Record<string, unknown>>;
+  if (!media || typeof media !== "object") return [];
+  const row = media as Record<string, unknown>;
+  if (Array.isArray(row.photos)) return row.photos as Array<Record<string, unknown>>;
+  if (Array.isArray(row.all)) return row.all as Array<Record<string, unknown>>;
+  return [];
+}
+
+function apiPhotoUrls(media: unknown): string[] {
+  const urls: string[] = [];
+  for (const row of apiMediaItems(media)) {
+    if (!row || row.type !== "photo") continue;
+    const raw = typeof row.url === "string" ? row.url : typeof row.previewUrl === "string" ? row.previewUrl : "";
+    const url = normalizeFxPhotoUrl(raw);
+    if (url && !urls.includes(url)) urls.push(url);
+  }
+  return urls;
+}
+
 /** RSS 2.0 の XML を項目に分ける（本人の投稿かどうか・返信かは呼び出し側で見る） */
 export function parseFxRss(xml: string): FxTweet[] {
   const tweets: FxTweet[] = [];
@@ -82,7 +151,8 @@ export function parseFxRss(xml: string): FxTweet[] {
     const title = decodeXmlEntities(tagText(item, "title") ?? "").trim();
     const description = cdataOf(item, "description") ?? decodeXmlEntities(tagText(item, "description") ?? "");
     const text = htmlToText(description) || title;
-    const hasMedia = /<enclosure\b|<media:(?:thumbnail|content)\b/i.test(item);
+    const photoUrls = extractRssPhotoUrls(item, description);
+    const hasMedia = photoUrls.length > 0 || /<enclosure\b|<media:(?:thumbnail|content)\b/i.test(item);
     tweets.push({
       id,
       text,
@@ -90,6 +160,7 @@ export function parseFxRss(xml: string): FxTweet[] {
       url: `https://x.com/${author || "i"}/status/${id}`,
       author,
       has_media: hasMedia,
+      photo_urls: photoUrls,
       is_reply: false, // RSS は既定で返信を入れない（with_replies を付けない）
       is_retweet: false, // 作者が本人かどうかで後で判定する
     });
@@ -111,7 +182,7 @@ export function parseFxApiStatuses(body: unknown): FxTweet[] {
       ? r.created_timestamp * 1000
       : Date.parse(String(r.created_at ?? ""));
     if (!Number.isFinite(createdMs)) continue;
-    const media = Array.isArray(r.media) ? r.media : [];
+    const media = apiMediaItems(r.media);
     tweets.push({
       id: String(r.id),
       text: String(r.text ?? "").trim(),
@@ -119,6 +190,7 @@ export function parseFxApiStatuses(body: unknown): FxTweet[] {
       url: String(r.url ?? `https://x.com/${author || "i"}/status/${String(r.id)}`),
       author,
       has_media: media.length > 0,
+      photo_urls: apiPhotoUrls(r.media),
       is_reply: r.replying_to != null,
       is_retweet: r.reposted_by != null,
     });
@@ -134,11 +206,17 @@ export function compareIds(a: string, b: string) {
 function selectOwn(tweets: FxTweet[], handle: string, options: { sinceId?: string | null; startTime?: string }) {
   const since = options.sinceId && /^\d+$/.test(options.sinceId) ? options.sinceId : null;
   const startMs = !since && options.startTime ? Date.parse(options.startTime) : Number.NaN;
+  const seen = new Set<string>();
   return tweets
     .filter((tweet) => tweet.author.toLowerCase() === handle.toLowerCase())
     .filter((tweet) => !tweet.is_reply && !tweet.is_retweet)
     .filter((tweet) => (since ? compareIds(tweet.id, since) > 0 : !Number.isFinite(startMs) || Date.parse(tweet.created_at) >= startMs))
-    .sort((a, b) => compareIds(b.id, a.id));
+    .sort((a, b) => compareIds(b.id, a.id))
+    .filter((tweet) => {
+      if (seen.has(tweet.id)) return false;
+      seen.add(tweet.id);
+      return true;
+    });
 }
 
 function describeFailure(rssStatus: number, apiStatus: number, apiMessage: string) {

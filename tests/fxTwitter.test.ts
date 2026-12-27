@@ -24,9 +24,24 @@ test("FxTwitter RSS：本文のHTMLを素の文章にし、引用とメディア
   assert.equal(items[0].has_media, false);
   assert.equal(items[0].created_at, "2026-10-29T09:06:18.000Z");
   assert.equal(items[1].has_media, true);
+  assert.deepEqual(items[1].photo_urls, ["https://pbs.twimg.com/media/HVxmH4LaoAAlFQL.jpg?name=orig"]);
   assert.equal(items[1].text, "みなさんこんにちは！\n最近すっかり寒くなってきましたね〜！");
+  assert.deepEqual(items[0].photo_urls, []);
   assert.equal(items[2].author, "enka_sendai3");
   assert.equal(items[3].text, "予約枠まだあります(>ᴗ<)\nお気軽に");
+});
+
+test("FxTwitter RSS：複数枚の写真URLを拾い、引用の中の写真と動画は含めない", () => {
+  const multi = `<rss><channel><item><title>サンタ</title><link>https://x.com/enka_moe2/status/2136492947097149736</link><pubDate>Fri, 25 Dec 2026 16:03:07 GMT</pubDate><enclosure url="https://pbs.twimg.com/media/HaZYYaIakAEkEd1.jpg?name=orig" length="0" type="image/jpeg"/><description><![CDATA[<p>どっちのサンタ？ #メンエス https://enka-salon.jp/</p><blockquote><a href="https://x.com/noa_enka01/status/1"><img src="https://pbs.twimg.com/media/QUOTED.jpg?name=orig" /></a></blockquote><p><a href="https://pbs.twimg.com/media/HaZYYaIakAEkEd1.jpg?name=orig"><img src="https://pbs.twimg.com/media/HaZYYaIakAEkEd1.jpg?name=orig" alt="" /></a></p><p><a href="https://pbs.twimg.com/media/HaZYYaHa8AA5QAT.jpg?name=orig"><img src="https://pbs.twimg.com/media/HaZYYaHa8AA5QAT.jpg?name=orig" alt="" /></a></p>]]></description></item><item><title>動画</title><link>https://x.com/enka_moe2/status/2136000000000000001</link><pubDate>Fri, 25 Dec 2026 10:00:00 GMT</pubDate><enclosure url="https://video.twimg.com/ext_tw_video/123/pu/vid/avc1/720x1280/abc.mp4" length="0" type="video/mp4"/><description><![CDATA[<p>動画だけ</p><p><a href="https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/THUMB.jpg"><img src="https://pbs.twimg.com/ext_tw_video_thumb/123/pu/img/THUMB.jpg" alt="" /></a></p>]]></description></item></channel></rss>`;
+  const items = parseFxRss(multi);
+  assert.deepEqual(items[0].photo_urls, [
+    "https://pbs.twimg.com/media/HaZYYaIakAEkEd1.jpg?name=orig",
+    "https://pbs.twimg.com/media/HaZYYaHa8AA5QAT.jpg?name=orig",
+  ]);
+  assert.equal(items[0].has_media, true);
+  assert.equal(items[0].text, "どっちのサンタ？ #メンエス https://enka-salon.jp/");
+  assert.deepEqual(items[1].photo_urls, []);
+  assert.equal(items[1].has_media, true);
 });
 
 test("FxTwitter RSS：本人の投稿だけを新しい順で返し、リポストは除く。since_id と初回の開始時刻で絞る", async () => {
@@ -68,6 +83,49 @@ test("FxTwitter API の解析：created_timestamp を ISO にし、返信・リ�
   assert.equal(parsed[0].created_at, "2026-10-29T09:06:18.000Z");
   assert.equal(parsed[1].is_reply, true);
   assert.equal(parsed[2].is_retweet, true);
+  assert.deepEqual(parsed[0].photo_urls, []);
+});
+
+test("FxTwitter API v2 の media（all/photos のオブジェクト）から写真URLだけを取る", () => {
+  const body = {
+    results: [{
+      type: "status",
+      id: "2136489552000999614",
+      url: "https://x.com/enka_moe3/status/2136489552000999614",
+      text: "写真2枚",
+      created_timestamp: 1798220000,
+      author: { screen_name: "enka_moe2" },
+      replying_to: null,
+      reposted_by: null,
+      media: {
+        all: [
+          { type: "photo", url: "https://pbs.twimg.com/media/HaZV6_LbAAA7RNY.jpg?name=orig" },
+          { type: "photo", url: "https://pbs.twimg.com/media/HaZV6_KbkAAoVwr.jpg?name=orig" },
+        ],
+        photos: [
+          { type: "photo", url: "https://pbs.twimg.com/media/HaZV6_LbAAA7RNY.jpg?name=orig" },
+          { type: "photo", url: "https://pbs.twimg.com/media/HaZV6_KbkAAoVwr.jpg?name=orig" },
+        ],
+      },
+    }, {
+      type: "status",
+      id: "2136489552000999615",
+      text: "動画",
+      created_timestamp: 1798220000,
+      author: { screen_name: "enka_moe2" },
+      replying_to: null,
+      reposted_by: null,
+      media: { all: [{ type: "video", url: "https://video.twimg.com/ext_tw_video/123/pu/vid/avc1/720x1280/abc.mp4" }] },
+    }],
+  };
+  const parsed = parseFxApiStatuses(body);
+  assert.deepEqual(parsed[0].photo_urls, [
+    "https://pbs.twimg.com/media/HaZV6_LbAAA7RNY.jpg?name=orig",
+    "https://pbs.twimg.com/media/HaZV6_KbkAAoVwr.jpg?name=orig",
+  ]);
+  assert.equal(parsed[0].has_media, true);
+  assert.deepEqual(parsed[1].photo_urls, []);
+  assert.equal(parsed[1].has_media, true);
 });
 
 test("FxTwitter が凍結・不明なら止める合図、5xx は一時的な不調（次の回に読み直す）", async () => {
