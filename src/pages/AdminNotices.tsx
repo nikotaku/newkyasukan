@@ -55,7 +55,7 @@ export default function AdminNotices() {
               <h3 className="border-b bg-muted/40 px-4 py-3 font-semibold">{room.name}（{room.items.length}件）</h3>
               <div className="divide-y">
                 {room.items.map(item => (
-                  <Link key={item.id} to={"/knowledge/dashboard?"+new URLSearchParams({tab:"rooms",type:equipmentCategory(item.name),room:room.id,shopping:"1"}).toString()} className="flex items-center gap-3 p-3 hover:bg-muted/50">
+                  <Link key={item.id} to={"/knowledge/dashboard?"+new URLSearchParams({tab:"rooms",type:equipmentCategory(item.name, item.category),room:room.id,shopping:"1"}).toString()} className="flex items-center gap-3 p-3 hover:bg-muted/50">
                     <AlertTriangle size={16} className={item.quantity === 0 ? "shrink-0 text-destructive" : "shrink-0 text-amber-600"} />
                     <div className="min-w-0 flex-1"><p className="text-sm font-semibold break-words">{item.name}</p><p className="text-xs text-muted-foreground">在庫 {item.quantity}{item.unit || "個"} ／ 下限 {item.minimum_quantity}{item.unit || "個"}</p></div>
                     <span className={item.quantity === 0 ? "text-xs font-semibold text-destructive" : "text-xs font-semibold text-amber-700"}>{item.quantity === 0 ? "在庫なし" : "下限未満"}</span>

@@ -8,12 +8,13 @@ import {
 } from "../src/lib/equipmentCategory.ts";
 import { defaultEquipmentKind } from "../src/lib/facilityEquipment.ts";
 
-test("カテゴリは 施術アメニティ／日用アメニティ／設備／その他 の4区分", () => {
+test("カテゴリは 施術アメニティ／日用アメニティ／掃除用品／設備／その他 の5区分", () => {
   assert.deepEqual(
     equipmentCategories.map((c) => `${c.key}:${c.label}`),
     [
       "treatment_amenities:施術アメニティ",
       "daily_amenities:日用アメニティ",
+      "cleaning:掃除用品",
       "equipment:設備",
       "other:その他",
     ]
@@ -49,8 +50,7 @@ test("日用アメニティ：ボディソープ・シャンプー・リンス�
   }
 });
 
-test("設備：家具・家電・寝具などの本体類", () => {
-  for (const name of [
+test("設備：家具・家電・寝具などの本体類", () => {  for (const name of [
     "iPad",
     "iPadスタンド",
     "アイロン",
@@ -79,7 +79,50 @@ test("設備：家具・家電・寝具などの本体類", () => {
   }
 });
 
-test("その他：スリッパ・スリッパラック・小物・掃除用品・衣装・精算用品", () => {
+test("掃除用品：洗剤・柔軟剤・カビキラー・スクラビングバブル・トイレクイックル・フローリングペーパー・コロコロ・ゴミ袋・キッチン用ネット・アルコール・ワイパー 等", () => {
+  for (const name of [
+    "アルコール",
+    "カビキラー",
+    "防カビくん",
+    "スクラビングバブル",
+    "クイックルワイパー",
+    "トイレクイックル",
+    "フローリングペーパー",
+    "コロコロ",
+    "ゴミ袋(緑)",
+    "ゴミ袋（黒）",
+    "キッチン用ネット",
+    "ジェルボール",
+    "柔軟剤",
+    "洗濯用洗剤",
+    "食器用洗剤",
+    "トイレ用洗剤",
+    "トイレブラシ",
+    "スポンジ",
+    "浴室用スポンジ",
+  ]) {
+    assert.equal(equipmentCategory(name), "cleaning", name);
+  }
+});
+
+test("掃除用品を追加しても、日用アメニティ・施術アメニティの品名は変わらない", () => {
+  for (const name of ["トイレットペーパー", "キッチンペーパー", "ハンドペーパー", "ティッシュ", "水(2L)"]) {
+    assert.equal(equipmentCategory(name), "daily_amenities", name);
+  }
+  for (const name of ["ボディスポンジ", "オイル", "極液", "マウスウォッシュ", "紙パンツ"]) {
+    assert.equal(equipmentCategory(name), "treatment_amenities", name);
+  }
+  // 掃除機は設備のまま
+  assert.equal(equipmentCategory("掃除機"), "equipment");
+});
+
+test("掃除用品を追加しても、設備の判別を壊さない", () => {
+  assert.equal(equipmentCategory("掃除機"), "equipment");
+  assert.equal(equipmentCategory("オイルウォーマー"), "equipment");
+  assert.equal(equipmentCategory("ドラム式洗濯機"), "equipment");
+});
+
+test("その他：スリッパ・小物・衣装・精算用品", () => {
   for (const name of [
     "スリッパ①",
     "スリッパ②",
@@ -88,23 +131,7 @@ test("その他：スリッパ・スリッパラック・小物・掃除用品�
     "浴室設置白スリッパラック",
     "オイルボトル（500ml）",
     "スプレーボトル①",
-    "スポンジ",
-    "浴室用スポンジ",
-    "アルコール",
-    "カビキラー",
-    "クイックルワイパー",
-    "コロコロ",
-    "ゴミ袋(緑)",
-    "ゴミ袋（黒）",
-    "ジェルボール",
     "ジェルゴール（品名確認待ち）",
-    "柔軟剤",
-    "洗濯用洗剤",
-    "食器用洗剤",
-    "トイレ用洗剤",
-    "トイレブラシ",
-    "フローリングペーパー",
-    "キッチン用ネット",
     "バスタオル",
     "フェイスタオル",
     "バスマット",
@@ -133,18 +160,21 @@ test("旧区分の保存値は品名から判定し直し、新区分の保存�
   assert.equal(equipmentCategory("マウスウォッシュ", "amenities"), "treatment_amenities");
   assert.equal(equipmentCategory("ドライヤー", "furniture"), "equipment");
   assert.equal(equipmentCategory("シャンプー本体", "備品"), "daily_amenities");
-  // 新区分で保存された値はそのまま使う
+  // 新区分で保存された値はそのまま使う（カテゴリの振り分けを保存値で上書きできる）
   assert.equal(equipmentCategory("何か新しい品目", "daily_amenities"), "daily_amenities");
   assert.equal(equipmentCategory("何か新しい品目", "equipment"), "equipment");
+  assert.equal(equipmentCategory("カビキラー", "other"), "other");
+  assert.equal(equipmentCategory("スリッパ①", "cleaning"), "cleaning");
+  assert.equal(equipmentCategory("スリッパ①", "daily_amenities"), "daily_amenities");
 });
 
-test("旧タブのURL・区分値は新しい4区分へ読み替える", () => {
+test("旧タブのURL・区分値は新しい区分へ読み替える（掃除用品は正式区分）", () => {
   assert.equal(legacyEquipmentCategory("amenities"), "treatment_amenities");
   assert.equal(legacyEquipmentCategory("consumables"), "treatment_amenities");
   assert.equal(legacyEquipmentCategory("furniture"), "equipment");
   assert.equal(legacyEquipmentCategory("furnishings"), "equipment");
   assert.equal(legacyEquipmentCategory("appliances"), "equipment");
-  assert.equal(legacyEquipmentCategory("cleaning"), "other");
+  assert.equal(legacyEquipmentCategory("cleaning"), "cleaning");
   assert.equal(legacyEquipmentCategory("costumes"), "other");
   assert.equal(legacyEquipmentCategory("checkout"), "other");
   assert.equal(legacyEquipmentCategory("equipment"), "equipment");
@@ -155,9 +185,11 @@ test("旧タブのURL・区分値は新しい4区分へ読み替える", () => {
 test("区分の自動判定（消耗品／常設品）は新区分でも同じように動く", () => {
   assert.equal(defaultEquipmentKind("水", "daily_amenities"), "consumable");
   assert.equal(defaultEquipmentKind("オイル", "treatment_amenities"), "consumable");
+  assert.equal(defaultEquipmentKind("何か", "cleaning"), "consumable");
   // 「シャンプー本体」は品名の「本体」で常設品（既存の判定どおり）
   assert.equal(defaultEquipmentKind("シャンプー本体", "daily_amenities"), "fixed");
   assert.equal(defaultEquipmentKind("客用ソファ", "equipment"), "fixed");
   assert.equal(defaultEquipmentKind("スリッパ①", "other"), "fixed");
   assert.equal(defaultEquipmentKind("封筒", "other"), "consumable");
+  assert.equal(defaultEquipmentKind("トイレブラシ", "cleaning"), "fixed");
 });

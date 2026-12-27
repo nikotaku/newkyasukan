@@ -142,7 +142,7 @@ export function RoomSupplyInventory({ roomId, category, supplyName, compact = fa
     supabase.from("room_supplies").select("*").eq("room_id", roomId).order("created_at").then(({ data, error }) => {
       if (!active) return;
       if (error) { setFailed(true); toast.error("在庫を読み込めませんでした"); }
-      else setItems(((data || []) as unknown as Item[]).filter(item => (!category || item.category === category || equipmentCategory(item.name) === category) && (!supplyName || item.name === supplyName)));
+      else setItems(((data || []) as unknown as Item[]).filter(item => (!category || equipmentCategory(item.name, item.category) === category) && (!supplyName || item.name === supplyName)));
       setLoading(false);
     });
     return () => { active = false; };
