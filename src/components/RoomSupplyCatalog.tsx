@@ -457,7 +457,7 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
           <Card className={`shadow-sm transition-shadow ${isDragging ? "relative z-10 ring-2 ring-primary shadow-lg" : ""}`}>
             <CardContent className="p-3 sm:p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex min-w-0 flex-1 items-start gap-1">
+                <div className="flex min-w-0 items-start gap-1">
                   {items.length > 1 && (
                     <button
                       type="button"
@@ -507,7 +507,7 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
                     </div>
                   </div>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => openSupplyDetail(item.name)}>ルーム別在庫を開く</Button>
+                <Button className="ml-auto" variant="outline" size="sm" onClick={() => openSupplyDetail(item.name)}>ルーム別在庫を開く</Button>
               </div>
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {orderedRooms.map(room => {
