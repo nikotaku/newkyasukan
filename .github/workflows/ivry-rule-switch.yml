@@ -3,9 +3,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "open=受付中（ルール③） / closed=本日受付終了（ルール④） / verify=切り替えずに確認"
+        description: "open=①俺（ルール③） / closed=②折り返し（ルール④） / forward=③転送（ルール⑤） / verify=切り替えずに確認"
         type: choice
-        options: [open, closed, verify]
+        options: [open, closed, forward, verify]
         default: verify
       open_rule:
         description: 受付中のルール名（タブの表示）
