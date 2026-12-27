@@ -92,6 +92,10 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
   const [movingName, setMovingName] = useState<string | null>(null);
   // ドラッグ並べ替え中の品名
   const [draggingName, setDraggingName] = useState<string | null>(null);
+  // ルーム別在庫モーダルの横スワイプ：今見えているルーム
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const roomScrollerRef = useRef<HTMLDivElement | null>(null);
+  const roomSlideRefs = useRef(new Map<string, HTMLDivElement>());
   const [searchParams, setSearchParams] = useSearchParams();
 
   // ドラッグ並べ替え用の参照（イベントリスナーから常に最新を見る）
@@ -138,6 +142,50 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
 
   // 画面を離れるときはドラッグ中のグローバルリスナーを片付ける
   useEffect(() => () => { dragCleanupRef.current?.(); }, []);
+
+  // ルーム別在庫モーダルを開いたら、先頭のルーム（華月）から表示する
+  useEffect(() => {
+    if (!selectedName) return;
+    setActiveRoomId(orderedRooms[0]?.id ?? null);
+    const frame = window.requestAnimationFrame(() => {
+      const scroller = roomScrollerRef.current;
+      if (scroller) scroller.scrollLeft = 0;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [selectedName, orderedRooms]);
+
+  // 横スワイプでいちばん中央に来ているルームをインジケーターに合わせる
+  const handleRoomScroll = () => {
+    const scroller = roomScrollerRef.current;
+    if (!scroller) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const center = scrollerRect.left + scrollerRect.width / 2;
+    let closestId: string | null = null;
+    let closestDistance = Number.POSITIVE_INFINITY;
+    for (const room of orderedRooms) {
+      const slide = roomSlideRefs.current.get(room.id);
+      if (!slide) continue;
+      const slideRect = slide.getBoundingClientRect();
+      const distance = Math.abs(slideRect.left + slideRect.width / 2 - center);
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closestId = room.id;
+      }
+    }
+    if (closestId) setActiveRoomId(previous => (previous === closestId ? previous : closestId));
+  };
+
+  // インジケーターをタップしたらそのルームへ滑らかにスクロール
+  const scrollToRoom = (roomId: string) => {
+    const scroller = roomScrollerRef.current;
+    const slide = roomSlideRefs.current.get(roomId);
+    if (!scroller || !slide) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const slideRect = slide.getBoundingClientRect();
+    const delta = slideRect.left + slideRect.width / 2 - (scrollerRect.left + scrollerRect.width / 2);
+    scroller.scrollTo({ left: scroller.scrollLeft + delta, behavior: "smooth" });
+    setActiveRoomId(roomId);
+  };
 
   const addItem = async () => {
     const name = newName.trim();
@@ -489,13 +537,42 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
           以前の一覧に保存されていた数量は、ルーム別の内訳がない値も含みます。推測で各室に配分せず、未確認のルームは実数を入力して保存してください。
           {legacyItem && <span className="mt-1 block text-xs">旧画面の共通表示：{legacyItem.quantity}{legacyItem.unit || "個"}（参考）</span>}
         </div>}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          {orderedRooms.map(room => <Card key={room.id}>
-            <CardContent className="p-3">
-              <h3 className="mb-3 font-bold">{room.name}</h3>
-              <RoomSupplyInventory roomId={room.id} category={category} supplyName={selectedName || undefined} compact onChanged={() => void fetchRows()} />
-            </CardContent>
-          </Card>)}
+        <p className="text-center text-[11px] text-muted-foreground md:hidden">ルームは横にスワイプして切り替えできます</p>
+        <div className="flex items-center justify-center gap-1.5 md:hidden" role="tablist" aria-label="在庫を見るルームを切り替え">
+          {orderedRooms.map(room => {
+            const active = room.id === activeRoomId;
+            return <button
+              key={room.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => scrollToRoom(room.id)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${active ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
+            >
+              {room.name}
+            </button>;
+          })}
+        </div>
+        <div
+          ref={roomScrollerRef}
+          onScroll={handleRoomScroll}
+          className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth overscroll-x-contain px-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:mx-0 md:grid md:grid-cols-3 md:overflow-visible md:px-0 md:pb-0"
+        >
+          {orderedRooms.map(room => <div
+            key={room.id}
+            ref={element => {
+              if (element) roomSlideRefs.current.set(room.id, element);
+              else roomSlideRefs.current.delete(room.id);
+            }}
+            className="w-[calc(100%-16px)] shrink-0 snap-center md:w-auto"
+          >
+            <Card className="h-full">
+              <CardContent className="p-3">
+                <h3 className="mb-3 font-bold">{room.name}</h3>
+                <RoomSupplyInventory roomId={room.id} category={category} supplyName={selectedName || undefined} compact onChanged={() => void fetchRows()} />
+              </CardContent>
+            </Card>
+          </div>)}
         </div>
         <div className="flex justify-end"><Button variant="outline" onClick={closeSupplyDetail}>閉じる</Button></div>
       </DialogContent>
