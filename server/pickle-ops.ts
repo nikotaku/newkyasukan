@@ -1862,9 +1862,9 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       loadBusinessDayReservations(store.id, date),
       admin()
         .from("knowledge_articles")
-        .select("title, content")
+        .select("title, content, category")
         .eq("store_id", store.id)
-        .eq("category", "LINE受付Q&A")
+        .in("category", ["マニュアル", "ルール", "顧客対応", "LINE受付Q&A", "トラブル"])
         .order("created_at", { ascending: true }),
       loadObsidianManual(),
     ]);
