@@ -320,3 +320,121 @@ export function registerErrorHint(html: string, secrets: string[] = []): string 
   for (const secret of secrets) if (secret && secret.length >= 4) out = out.split(secret).join("＊＊＊");
   return out.slice(0, 160);
 }
+
+// ─── セラピストマイページの「O2のDM」（読み取り専用で確認した実際の画面・APIの形） ───
+// 一覧: /cast/dm/（Vue）→ GET /api/dm/conversations.php?t=&search=&sort=unread&offset=0&limit=30
+//   { success, conversations: [{ id, partner: { type, id, username, noshow, name, avatar, area_name },
+//     last_message, last_message_at, unread_count, is_pinned, can_send }], has_more, offset, limit }
+// 未読数: GET /api/polling.php → { success, viewer: "cast", dm_unread, notif_unread, ... }
+// 既読をつけずに履歴を見る: GET /cast/dm/history.php?conversation_id=<id>
+//   { success, messages: [{ id, sender_type: "user"|"cast", sender_id, message, image_url, sticker_id, sticker_url, created_at }], my_cast_id }
+// 返信画面: https://m-sns.net/cast/dm/chat/?id=<conversation_id>
+export const O2_DM_HOME_URL = `${BASE}/cast/dm/`;
+export const O2_DM_AVATAR_BASE = "https://depd38ojj418o.cloudfront.net/";
+export const O2_DM_HISTORY_LIMIT = 60;
+export const o2DmChatUrl = (id: string | number) =>
+  `${BASE}/cast/dm/chat/?id=${encodeURIComponent(String(id))}`;
+
+/** 相対パスの画像（アバターはCloudFront、/ 始まりは02本体）を https の URL に。https以外は使わない */
+export function o2DmMediaUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (!v) return null;
+  if (/^https:\/\//i.test(v)) {
+    try {
+      const u = new URL(v);
+      return u.protocol === "https:" ? u.href : null;
+    } catch {
+      return null;
+    }
+  }
+  if (v.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(v)) return null;
+  return v.startsWith("/") ? `${BASE}${v}` : `${O2_DM_AVATAR_BASE}${v.replace(/^\/+/, "")}`;
+}
+
+export type O2DmConversation = {
+  id: string;
+  partner: {
+    name: string;
+    username: string | null;
+    area_name: string | null;
+    avatar_url: string | null;
+    noshow: number;
+  };
+  last_message: string;
+  last_message_at: string | null;
+  unread_count: number;
+  is_pinned: boolean;
+  can_send: boolean;
+  chat_url: string;
+};
+
+export function normalizeDmConversations(raw: unknown): {
+  conversations: O2DmConversation[];
+  hasMore: boolean;
+} {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const list = Array.isArray(data.conversations) ? data.conversations : [];
+  const conversations = list.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const c = item as Record<string, any>;
+    const id = c.id !== undefined && c.id !== null ? String(c.id) : "";
+    if (!/^\d+$/.test(id)) return [];
+    const p = (c.partner && typeof c.partner === "object" ? c.partner : {}) as Record<string, any>;
+    const unread = Number(c.unread_count);
+    const noshow = Number(p.noshow);
+    const username = typeof p.username === "string" && p.username.trim() ? p.username.trim() : null;
+    const rawName = typeof p.name === "string" ? p.name.trim() : "";
+    return [{
+      id,
+      partner: {
+        name: rawName || username || "お客様",
+        username,
+        area_name: typeof p.area_name === "string" && p.area_name.trim() ? p.area_name.trim() : null,
+        avatar_url: o2DmMediaUrl(p.avatar),
+        noshow: Number.isFinite(noshow) && noshow > 0 ? Math.floor(noshow) : 0,
+      },
+      last_message: typeof c.last_message === "string" ? c.last_message : "",
+      last_message_at: typeof c.last_message_at === "string" && c.last_message_at.trim() ? c.last_message_at.trim() : null,
+      unread_count: Number.isFinite(unread) && unread > 0 ? Math.floor(unread) : 0,
+      is_pinned: Boolean(Number(c.is_pinned)) || c.is_pinned === true,
+      can_send: c.can_send !== false,
+      chat_url: o2DmChatUrl(id),
+    }];
+  });
+  return { conversations, hasMore: data.has_more === true };
+}
+
+export type O2DmMessage = {
+  id: string;
+  mine: boolean;
+  body: string;
+  image_url: string | null;
+  sticker_url: string | null;
+  created_at: string | null;
+};
+
+export function normalizeDmMessages(
+  raw: unknown,
+  myCastId?: number | string | null,
+): { messages: O2DmMessage[]; truncated: boolean } {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const list = Array.isArray(data.messages) ? data.messages : [];
+  const messages = list.flatMap((item, index) => {
+    if (!item || typeof item !== "object") return [];
+    const m = item as Record<string, any>;
+    const id = m.id !== undefined && m.id !== null ? String(m.id) : `msg-${index}`;
+    const mine = m.sender_type === "cast" ||
+      (myCastId !== undefined && myCastId !== null && String(m.sender_id) === String(myCastId));
+    return [{
+      id,
+      mine,
+      body: typeof m.message === "string" ? m.message : "",
+      image_url: o2DmMediaUrl(m.image_url),
+      sticker_url: o2DmMediaUrl(m.sticker_url),
+      created_at: typeof m.created_at === "string" && m.created_at.trim() ? m.created_at.trim() : null,
+    }];
+  });
+  const truncated = messages.length > O2_DM_HISTORY_LIMIT;
+  return { messages: truncated ? messages.slice(-O2_DM_HISTORY_LIMIT) : messages, truncated };
+}

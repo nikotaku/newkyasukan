@@ -445,6 +445,8 @@
 - お店が作った X・O2 のログインID・パスワード（`cast_site_credentials`、スタッフ画面のセラピスト編集の「O2・X・魂セラピスト」で保存）を、セラピストのマイページのメニュー「プロフィール・写真・SNS」の「SNS」タブ（`?view=sns`）で本人が見られる。RPC `get_therapist_sns_account(p_token)`（anon可・トークンで本人確認）。画面は `src/components/therapist/TherapistSnsAccount.tsx`、例文・データは `src/lib/therapistSns.ts`
 - SNS連携の各セラピストの「設定完了を通知」（一覧と「設定」画面の「セラピストに知らせる」。XかO2を登録して保存したときのお知らせの「セラピストに通知」からも）→ RPC `notify_therapist_sns_ready(p_cast_id)` → `therapist_notifications`（kind = `sns_ready`）。届け方は予約通知と同じ（マイページのプッシュ → 本人のLINEグループ → 届かなければ管理画面の左下）。通知日時と「確認済み」は `therapist_sns_setup_notices`（マイページで開くと `mark_therapist_sns_setup_seen`）
 - 設定マニュアルは画像4枚（`public/therapist-guide/sns-setup-*.png`：Xのトップ・O2のトップ・自己紹介（BIO）・初回ポスト）。艶華向けの文面。マイページの例文（BIO・初回ポスト）には本人の名前と専用予約リンクが入る
+- **O2のDM**（2026-12-28〜）：マイページの「SNS」タブに、本人のO2 DMの受信一覧・未読数・最終メッセージ・相手を出す（`src/components/therapist/TherapistSnsO2Dm.tsx`、`src/lib/therapistO2Dm.ts`）。「SNS」タブとメニューに未読バッジ（`TherapistSectionTabs` の `count`）。会話をタップすると**既読をつけずに**履歴を見られる（O2の `history.php` は開いても `dm_unread` が変わらないことを確認済み）。返信は `https://m-sns.net/cast/dm/chat/?id=<会話ID>` を開く（O2で開くと既読になる）
+- O2のDMの取得は Edge Function `o2-control` の action `cast-dm`（一覧・未読数＝`/api/dm/conversations.php?sort=unread&offset=0&limit=30` と `/api/polling.php` の `dm_unread`）／`cast-dm-history`（`/cast/dm/history.php?conversation_id=`）。どちらもマイページのトークン `casts.access_token` で本人を確かめ、本人の `cast_site_credentials`（site=o2）でログインし、`assertCastIdentity` でログイン先が本人であることを確認してから読む。一覧は60秒キャッシュ（表 `o2_dm_cache`、service_roleのみ・anon/authenticatedは不可）。O2未設定・ログイン失敗・O2側の確認画面は `status`（not_configured / login_failed / blocked 等）として返し、画面に理由を出す。`20261228150000_o2_dm_cache.sql`、テスト `npm run test:o2`
 
 ## Claude用のブラウザ操作（jev-ultrafast）
 

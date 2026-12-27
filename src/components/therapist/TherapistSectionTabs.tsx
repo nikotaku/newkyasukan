@@ -8,6 +8,8 @@ export type SectionTab<T extends string> = {
   icon: LucideIcon;
   /** 赤い点（まだ見ていないお知らせがあるなど） */
   badge?: boolean;
+  /** 数字のバッジ（O2のDMの未読数など）。1件以上なら赤い点より優先して出す */
+  count?: number;
 };
 
 export function TherapistSectionTabs<T extends string>({ tabs, value, onChange, idPrefix, ariaLabel }: {
@@ -30,7 +32,7 @@ export function TherapistSectionTabs<T extends string>({ tabs, value, onChange, 
       className="grid gap-1 rounded-lg bg-muted p-1"
       style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
     >
-      {tabs.map(({ value: tab, label, icon: Icon, badge }) => (
+      {tabs.map(({ value: tab, label, icon: Icon, badge, count }) => (
         <button
           key={tab}
           type="button"
@@ -43,7 +45,16 @@ export function TherapistSectionTabs<T extends string>({ tabs, value, onChange, 
         >
           <Icon size={15} className="shrink-0" />
           {label}
-          {badge && <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" aria-label="まだ見ていないお知らせがあります" />}
+          {typeof count === "number" && count > 0 ? (
+            <span
+              className="inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold leading-4 text-white"
+              aria-label={`未読${count}件`}
+            >
+              {count > 99 ? "99+" : count}
+            </span>
+          ) : badge ? (
+            <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" aria-label="まだ見ていないお知らせがあります" />
+          ) : null}
         </button>
       ))}
     </div>

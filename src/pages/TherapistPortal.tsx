@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Plus, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera, Sparkles } from "lucide-react";
+import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Plus, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera, Sparkles, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { format, addDays } from "date-fns";
@@ -29,6 +29,7 @@ import { TherapistNotices, fetchTherapistNotices } from "@/components/therapist/
 import type { PortalNotice } from "@/lib/therapistNotices";
 import { TherapistSnsAccount } from "@/components/therapist/TherapistSnsAccount";
 import { hasUnseenSnsNotice, useTherapistSnsAccount } from "@/lib/therapistSns";
+import { useTherapistO2Dm } from "@/lib/therapistO2Dm";
 import { normalizeKeyType, normalizeRouteSteps, normalizeWifiSecurity, type EntryRouteStep, type RoomKeyType, type WifiSecurity } from "@/lib/roomEntry";
 import { EntryRouteSteps } from "@/components/entry/EntryRouteSteps";
 import { RoomKeySection } from "@/components/entry/RoomKeySection";
@@ -195,11 +196,18 @@ export default function TherapistPortal() {
   // お店が用意した X・O2 のアカウント（スマホ通知の「SNSアカウントの準備ができました」から ?view=sns で開く）
   const snsAccount = useTherapistSnsAccount(token);
   const { reload: reloadSnsAccount } = snsAccount;
+  // O2のDM（本人のトークンで o2-control の cast-dm を呼ぶ）。未読数はメニューのお知らせと「SNS」タブのバッジにも使う
+  const o2Dm = useTherapistO2Dm(token);
+  const { reload: reloadO2Dm } = o2Dm;
+  const o2DmUnread = o2Dm.summary?.status === "ok" ? o2Dm.summary.unread_count : 0;
   const markSnsSeen = useCallback(() => {
     void reloadSnsAccount();
   }, [reloadSnsAccount]);
   useEffect(() => {
-    if (view === "sns") void reloadSnsAccount();
+    if (view === "sns") {
+      void reloadSnsAccount();
+      void reloadO2Dm(false);
+    }
     if (!isProfileTab(view) && view !== "photo-review" && view !== "notices" && view !== "promotion" && view !== "banner" && searchParams.get("view")) setSearchParams({}, { replace: true });
     // 「プロフィール・写真・SNS」のタブは、一度開いたものを切り替えても開いたままにする（入力中の内容を消さない）
     setOpenedProfileTabs((prev) => (isProfileTab(view) ? (prev.includes(view) ? prev : [...prev, view]) : []));
@@ -595,7 +603,7 @@ export default function TherapistPortal() {
   const menuItems = [
     { title: "バック表", description: "コース別・オプション別のバック率を確認", icon: Receipt, action: () => setShowBackRates(true) },
     { title: "顧客カルテ", description: "担当したお客様の好み・来店履歴を確認", icon: Users, action: () => setView("customers") },
-    { title: "プロフィール・写真・SNS", description: "プロフィールの入力・写真を送る・X/O2のログイン情報", icon: PencilLine, action: () => setView("profile") },
+    { title: "プロフィール・写真・SNS", description: "プロフィールの入力・写真を送る・X/O2のログイン情報・O2のDM", icon: PencilLine, action: () => setView("profile") },
     { title: "出勤告知バナーを作る", description: "写真と背景を選ぶだけで、確定シフト入りのHP用・SNS用バナーが2枚できる", icon: Sparkles, action: () => setView("banner") },
     { title: "お知らせ", description: unreadNotices.length ? `お店からのお知らせ（まだ確認していない ${unreadNotices.length}件）` : "お店からのお知らせ・注意事項", icon: Megaphone, action: () => setView("notices") },
     { title: "入室方法・マニュアル", description: "入室手順・鍵・入室後のマニュアル（動画）と精算の流れ", icon: DoorOpen, action: () => setView("entry") },
@@ -605,7 +613,7 @@ export default function TherapistPortal() {
   const profileTabs: SectionTab<ProfileTab>[] = [
     { value: "profile", label: "プロフィール", icon: PencilLine },
     { value: "photos", label: "写真", icon: ImagePlus },
-    { value: "sns", label: "SNS", icon: AtSign, badge: hasUnseenSnsNotice(snsAccount.account) },
+    { value: "sns", label: "SNS", icon: AtSign, badge: hasUnseenSnsNotice(snsAccount.account), count: o2DmUnread },
   ];
   const entryTabs: SectionTab<EntryTab>[] = [
     { value: "entry", label: "入室方法", icon: DoorOpen },
@@ -695,6 +703,18 @@ export default function TherapistPortal() {
             >
               <p className="flex items-center gap-2 text-sm font-bold"><AtSign size={16} className="text-sky-600" />XとO2のアカウントの準備ができました</p>
               <p className="mt-0.5 text-xs text-muted-foreground">ログインIDとパスワード・設定マニュアルを確認する <ChevronRight size={12} className="inline" /></p>
+            </button>
+          )}
+
+          {/* O2のDMに未読があるとき（メニューの上に出す。開いても既読にはならない） */}
+          {o2DmUnread > 0 && (
+            <button
+              type="button"
+              onClick={() => setView("sns")}
+              className="w-full rounded-xl border-2 border-rose-400/60 bg-rose-50 px-4 py-3 text-left dark:bg-rose-950/30"
+            >
+              <p className="flex items-center gap-2 text-sm font-bold"><MessageCircle size={16} className="text-rose-600" />O2のDMに未読が {o2DmUnread}件あります</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">内容を確認する（この画面では既読になりません） <ChevronRight size={12} className="inline" /></p>
             </button>
           )}
 
@@ -1169,6 +1189,12 @@ export default function TherapistPortal() {
                     account={snsAccount.account}
                     loading={snsAccount.loading}
                     onSeen={markSnsSeen}
+                    o2Dm={{
+                      summary: o2Dm.summary,
+                      loading: o2Dm.loading,
+                      error: o2Dm.error,
+                      reload: o2Dm.reload,
+                    }}
                   />
                 )}
               </div>
