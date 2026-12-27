@@ -30,6 +30,10 @@ const IVRY_PHONE = "050-1721-2589";
 // ワークフローの OIDC トークン（audience / workflow_ref）で本人確認する
 const IVRY_RULE_AUDIENCE = "https://enka-salon.jp/ivry-rule-switch";
 const IVRY_RULE_WORKFLOW = "nikotaku/newkyasukan/.github/workflows/ivry-rule-switch.yml@refs/heads/main";
+// Muse の電話番号（AgentPhone hosted 音声AI）専用キー。平文は置かず SHA-256（hex）だけを持つ。
+// プレースホルダの間は一致しないので、この経路は無効。差し替えると agentphone_* の2 action だけ使える。
+const AGENTPHONE_KEY_SHA256 = "84b9081e845e9e3f799a68e9f03abb83167176cea09de450107d58927bf6607e";
+const AGENTPHONE_ACTIONS = new Set(["agentphone_context", "agentphone_reserve"]);
 const SUPABASE_BASE = (
   process.env.SUPABASE_URL ||
   process.env.VITE_SUPABASE_URL ||
@@ -126,7 +130,11 @@ const headerValue = (req: RequestLike, name: string) => {
 };
 
 // ── 認証 ───────────────────────────────────────────────────────────
-type Caller = { mode: "secret" } | { mode: "user"; userId: string; roles: Record<string, string> } | { mode: "runner"; runId: string };
+type Caller =
+  | { mode: "secret" }
+  | { mode: "user"; userId: string; roles: Record<string, string> }
+  | { mode: "runner"; runId: string }
+  | { mode: "agentphone" };
 
 let adminClient: SupabaseClient | null = null;
 function admin(): SupabaseClient {
@@ -141,7 +149,19 @@ function admin(): SupabaseClient {
   return adminClient;
 }
 
-async function authenticate(req: RequestLike): Promise<Caller> {
+async function authenticate(req: RequestLike, action = ""): Promise<Caller> {
+  // AgentPhone 専用キー: agentphone_* の2 action だけ。他の action には使えない
+  const agentphoneKey = headerValue(req, "x-agentphone-key");
+  if (agentphoneKey) {
+    const digest = createHash("sha256").update(agentphoneKey, "utf8").digest("hex");
+    if (!constantTimeEquals(digest, AGENTPHONE_KEY_SHA256)) {
+      throw new ApiError(401, "x-agentphone-key が一致しません", "invalid_agentphone_key");
+    }
+    if (!AGENTPHONE_ACTIONS.has(action)) {
+      throw new ApiError(403, "このキーは agentphone_context / agentphone_reserve 専用です", "forbidden_action");
+    }
+    return { mode: "agentphone" };
+  }
   const bearer = /^Bearer\s+(.+)$/i.exec(headerValue(req, "authorization"))?.[1]?.trim() || "";
   const presented = headerValue(req, "x-pickle-secret") || bearer;
   if (!presented) {
@@ -683,6 +703,54 @@ async function sendLineReplyWithSecret(threadId: string, text: string) {
     throw new ApiError(502, `LINEに送信しましたが履歴の確定に失敗しました: ${completeError.message}`, "line_history_complete_failed");
   }
   return { message_id: retryKey, thread_id: thread.id, text: preview };
+}
+
+// ── AgentPhone（Museの電話番号）向け ───────────────────────────────
+/** JST の現在時刻と営業日（朝6時前は前日の営業日） */
+function jstNow() {
+  const jst = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  const date = jst.toISOString().slice(0, 10);
+  const minutes = jst.getUTCHours() * 60 + jst.getUTCMinutes();
+  return {
+    date,
+    time: `${String(jst.getUTCHours()).padStart(2, "0")}:${String(jst.getUTCMinutes()).padStart(2, "0")}`,
+    minutes,
+    businessDate: minutes < 360 ? addDaysKey(date, -1) : date,
+    businessMinutes: minutes < 360 ? minutes + 1440 : minutes,
+  };
+}
+
+/**
+ * Obsidian 応対マニュアル（正本）。OBSIDIAN_MANUAL_TOKEN があるときだけ GitHub API で読む。
+ * 無い・失敗したときは null（エラーにしない）。storeManual.ts と同じ取得先・整形。
+ */
+async function loadObsidianManual(): Promise<string | null> {
+  const token = process.env.OBSIDIAN_MANUAL_TOKEN || "";
+  if (!token) return null;
+  const path = "業務コンテキスト/艶華_公式LINE応対マニュアル.md";
+  const url =
+    process.env.OBSIDIAN_MANUAL_URL ||
+    `https://api.github.com/repos/nikotaku/obsidian-vault/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=main`;
+  try {
+    const response = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github.raw+json" },
+      signal: AbortSignal.timeout(4_000),
+    });
+    if (!response.ok) return null;
+    let text = (await response.text()).replace(/\r\n?/g, "\n");
+    if (text.startsWith("---\n")) {
+      const end = text.indexOf("\n---", 4);
+      const after = end >= 0 ? text.indexOf("\n", end + 4) : -1;
+      if (after >= 0) text = text.slice(after + 1).replace(/^\n+/, "");
+    }
+    text = text
+      .replace(/\[\[([^|\]]+)\|([^\]]+)\]\]/g, "$2")
+      .replace(/\[\[([^\]]+)\]\]/g, (_all, target: string) => target.split("/").pop() ?? target)
+      .trim();
+    return text ? text.slice(0, 8_000) : null;
+  } catch {
+    return null;
+  }
 }
 
 // ── アクション ─────────────────────────────────────────────────────
@@ -1769,6 +1837,206 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
     return { ok: true, store_id: store.id, phone: IVRY_PHONE, result: data };
   },
 
+  /**
+   * Museの電話番号（AgentPhone hosted 音声AI）が通話中に読む文脈。
+   * 本日（JST・営業日）の出勤・空き・料金・Q&A・マニュアルだけ。顧客の個人情報は返さない。
+   * params: date?（営業日 YYYY-MM-DD、省略時は本日）, duration_minutes?（空き計算のコース長、既定60）
+   */
+  async agentphone_context({ caller, params }) {
+    const store = await resolveStore(caller, {});
+    const now = jstNow();
+    const date = stringValue(params.date) || now.businessDate;
+    if (!DATE_RE.test(date)) throw new ApiError(400, "date は YYYY-MM-DD（営業日）で指定してください", "invalid_date");
+    const duration = numberValue(params.duration_minutes) ?? numberValue(params.course_minutes) ?? 60;
+    if (duration < 10 || duration > 600) throw new ApiError(400, "duration_minutes は10〜600で指定してください", "invalid_duration");
+
+    const settings = await loadShopSettings(store.id);
+    const [masters, shiftsResult, reservations, knowledgeResult, manual] = await Promise.all([
+      loadMasters(store.id),
+      admin()
+        .from("shifts")
+        .select("cast_id, shift_date, start_time, end_time, room, break_start, break_end, casts(name)")
+        .eq("store_id", store.id)
+        .eq("shift_date", date)
+        .order("start_time", { ascending: true }),
+      loadBusinessDayReservations(store.id, date),
+      admin()
+        .from("knowledge_articles")
+        .select("title, content")
+        .eq("store_id", store.id)
+        .eq("category", "LINE受付Q&A")
+        .order("created_at", { ascending: true }),
+      loadObsidianManual(),
+    ]);
+    if (shiftsResult.error) throw new ApiError(500, shiftsResult.error.message, "shifts_lookup_failed");
+    const shifts = (shiftsResult.data || []) as Row[];
+    const activeCastIds = new Set(masters.casts.filter((row) => row.is_active).map((row) => row.id));
+    const isToday = date === now.businessDate;
+
+    const byCast = new Map<string, { cast_name: string; shifts: Array<{ start: string; end: string }>; open_start_times: string[]; free_ranges: Array<{ from: string; to: string }> }>();
+    for (const shift of shifts) {
+      if (!activeCastIds.has(shift.cast_id)) continue;
+      const name = shift.casts?.name || masters.casts.find((row) => row.id === shift.cast_id)?.name || "";
+      const entry = byCast.get(shift.cast_id) || { cast_name: name, shifts: [], open_start_times: [], free_ranges: [] };
+      const slots = openSlotsForShift(shift, reservations, duration, settings.guide_interval_minutes);
+      entry.shifts.push({
+        start: formatMinutes((minutesOfTime(String(shift.start_time || "")) ?? 0) < 360 ? (minutesOfTime(String(shift.start_time || "")) ?? 0) + 1440 : minutesOfTime(String(shift.start_time || "")) ?? 0),
+        end: String(shift.end_time || "").slice(0, 5),
+      });
+      entry.open_start_times.push(...slots.open_start_times);
+      entry.free_ranges.push(...slots.free_ranges);
+      byCast.set(shift.cast_id, entry);
+    }
+
+    const casts = [...byCast.values()].map((entry) => {
+      const open = [...new Set(entry.open_start_times)].sort();
+      const upcoming = isToday
+        ? open.filter((start) => (minutesOfTime(start) ?? 0) + (start < "06:00" ? 1440 : 0) >= now.businessMinutes)
+        : open;
+      return {
+        cast_name: entry.cast_name,
+        shifts: entry.shifts,
+        next_available: upcoming[0] ?? null,
+        open_start_times: upcoming,
+        free_ranges: entry.free_ranges,
+        fully_booked: upcoming.length === 0,
+      };
+    });
+
+    const courses = masters.courses
+      .filter((row) => row.is_visible !== false)
+      .map((row) => ({ course_type: row.course_type, duration_minutes: Number(row.duration), price: Number(row.customer_price) || 0 }));
+    const options = masters.options
+      .filter((row) => row.is_visible !== false)
+      .map((row) => ({ option_name: row.option_name, price: Number(row.customer_price) || 0 }));
+    const nominations = masters.nominations.map((row) => ({
+      nomination_type: row.nomination_type,
+      price: Number(row.customer_price) || 0,
+    }));
+    const knowledge = ((knowledgeResult.data || []) as Row[]).map((row) => ({
+      title: stringValue(row.title),
+      content: stringValue(row.content),
+    }));
+
+    const lines = [
+      `現在 ${now.date} ${now.time}（日本時間）。営業日は ${date} です。`,
+      casts.length
+        ? `本日の出勤と空き（${duration}分コースで開始できる時刻）:\n` +
+          casts
+            .map(
+              (cast) =>
+                `- ${cast.cast_name}（${cast.shifts.map((s) => `${s.start}〜${s.end}`).join("、")}）: ` +
+                (cast.fully_booked ? "空きなし" : `最短 ${cast.next_available}〜、開始可能 ${cast.open_start_times.join("、")}`),
+            )
+            .join("\n")
+        : "本日の出勤はありません。",
+      courses.length
+        ? `コース料金:\n${courses.map((c) => `- ${c.course_type} ${c.duration_minutes}分 ${c.price.toLocaleString("ja-JP")}円`).join("\n")}`
+        : "",
+      options.length ? `オプション:\n${options.map((o) => `- ${o.option_name} ${o.price.toLocaleString("ja-JP")}円`).join("\n")}` : "",
+      nominations.length
+        ? `指名料:\n${nominations.map((n) => `- ${n.nomination_type} ${n.price.toLocaleString("ja-JP")}円`).join("\n")}`
+        : "",
+      knowledge.length ? `受付Q&A:\n${knowledge.map((k) => `【${k.title}】\n${k.content}`).join("\n\n")}` : "",
+      manual ? `応対マニュアル（Obsidian正本）:\n${manual}` : "",
+      "予約は確定ではなく仮予約として預かり、担当者が空きを確認してSMSで確定連絡する旨を案内してください。",
+    ].filter(Boolean);
+
+    return {
+      ok: true,
+      store_name: store.name,
+      now_jst: `${now.date} ${now.time}`,
+      business_date: date,
+      duration_minutes: duration,
+      casts,
+      courses,
+      options,
+      nominations,
+      knowledge,
+      manual_included: Boolean(manual),
+      context_text: lines.join("\n\n"),
+    };
+  },
+
+  /**
+   * Museの電話番号で聞き取った予約希望を仮予約にする（確定予約は作らない）。
+   * params: date（営業日）, time（HH:MM。0:00〜5:59は翌暦日）, cast_name?, course_minutes,
+   *         customer_name, customer_phone, note?, option_label?
+   * create_phone_reservation_request は通話行が前提のため、phone_ai_calls に1行作ってから呼ぶ。
+   */
+  async agentphone_reserve({ caller, params }) {
+    const store = await resolveStore(caller, {});
+    const date = stringValue(params.date);
+    if (!DATE_RE.test(date)) throw new ApiError(400, "date は YYYY-MM-DD（営業日）で指定してください", "invalid_date");
+    const parsed = parseBusinessStart(stringValue(params.time));
+    if (!parsed) throw new ApiError(400, "time は HH:MM で指定してください", "invalid_time");
+    const courseMinutes = numberValue(params.course_minutes);
+    if (!courseMinutes || courseMinutes < 10 || courseMinutes > 600) {
+      throw new ApiError(400, "course_minutes が必要です（10〜600）", "invalid_course_minutes");
+    }
+    const castName = stringValue(params.cast_name) || null;
+    const customerName = stringValue(params.customer_name);
+    if (!customerName) throw new ApiError(400, "customer_name が必要です", "invalid_customer_name");
+    const customerPhone = phoneDigits(stringValue(params.customer_phone));
+    if (customerPhone.length < 10) throw new ApiError(400, "customer_phone が電話番号として正しくありません", "invalid_customer_phone");
+    const note = stringValue(params.note) || null;
+    const optionLabel = stringValue(params.option_label) || null;
+
+    const masters = await loadMasters(store.id);
+    const course = masters.courses.find((row) => Number(row.duration) === courseMinutes && row.is_visible !== false);
+    const courseLabel = course ? `${course.course_type} ${courseMinutes}分` : `${courseMinutes}分`;
+
+    const { data: call, error: callError } = await admin()
+      .from("phone_ai_calls")
+      .insert({
+        store_id: store.id,
+        call_sid: `agentphone:${randomUUID()}`,
+        caller_phone: customerPhone,
+        status: "completed",
+        intent: "reservation",
+        summary: `AgentPhone受付：${date} ${formatMinutes(parsed.minutes)} ${castName || "フリー"} ${courseMinutes}分`,
+        ended_at: new Date().toISOString(),
+      })
+      .select("id")
+      .single();
+    if (callError || !call) throw new ApiError(500, callError?.message || "通話行を作れませんでした", "phone_call_insert_failed");
+
+    const { data, error } = await admin().rpc("create_phone_reservation_request", {
+      p_call_id: call.id,
+      p_hope_date: addDaysKey(date, parsed.dateOffset),
+      p_hope_time: parsed.storedTime,
+      p_is_free: !castName,
+      p_cast_name: castName,
+      p_course_label: courseLabel,
+      p_course_minutes: courseMinutes,
+      p_customer_name: customerName,
+      p_customer_phone: customerPhone,
+      p_request_note: ["AgentPhone（Museの電話番号）で聞き取り", note].filter(Boolean).join("："),
+      p_option_label: optionLabel,
+    });
+    if (error) {
+      await admin()
+        .from("phone_ai_calls")
+        .update({ handoff: true, handoff_reason: `仮予約を作れませんでした：${error.message}` })
+        .eq("id", call.id);
+      throw new ApiError(500, `仮予約を作れませんでした：${error.message}`, "reservation_request_failed");
+    }
+    const result = (data || {}) as Row;
+    return {
+      ok: true,
+      provisional: true,
+      reservation_request_id: result.id ?? null,
+      check_status: result.status ?? null,
+      check_note: result.note ?? null,
+      business_date: date,
+      start: formatMinutes(parsed.minutes),
+      cast_name: castName,
+      course_label: courseLabel,
+      speak:
+        "仮予約としてお預かりしました。担当の者が空き状況を確認して、確定のご連絡をショートメッセージでお送りしますので、少々お待ちください。",
+    };
+  },
+
   // GitHub Actions のランナー（scripts/ivry-rule-switch.ts）が結果を書き戻す。ランナーの OIDC かシークレット認証のみ
   async finish_phone_reception({ caller, params }) {
     if (caller.mode !== "secret" && caller.mode !== "runner") {
@@ -1869,7 +2137,7 @@ export default async function handler(req: RequestLike, res: ResponseLike) {
   }
 
   try {
-    const caller = await authenticate(req);
+    const caller = await authenticate(req, action);
     const data = await run({ caller, params: body, req });
     res.status(200).json(data);
   } catch (error) {
