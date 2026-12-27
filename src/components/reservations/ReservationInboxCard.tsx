@@ -642,7 +642,7 @@ export function ReservationInboxCard({
                 className="px-2 text-xs sm:text-sm"
                 onClick={() => {
                   const dateKey = scheduleDateOf(item);
-                  if (dateKey) actions.openSchedule(dateKey);
+                  if (dateKey) actions.openSchedule(dateKey, item.row.id);
                 }}
               >
                 <CalendarDays className="mr-1.5 h-4 w-4 shrink-0" />
@@ -803,7 +803,8 @@ export function ReservationInboxCard({
                 className="px-2 text-xs sm:text-sm"
                 onClick={() => {
                   const dateKey = scheduleDateOf(item);
-                  if (dateKey) actions.openSchedule(dateKey);
+                  // エスたま仮予約が予約表に登録済みなら、その予約（reservation_id）へスクロールする
+                  if (dateKey) actions.openSchedule(dateKey, item.row.reservation_id ?? undefined);
                 }}
               >
                 <CalendarDays className="mr-1.5 h-4 w-4 shrink-0" />

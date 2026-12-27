@@ -49,6 +49,7 @@ import {
   type WebFormReservationRow,
 } from "@/lib/reservationInbox";
 import { cn } from "@/lib/utils";
+import { scheduleOpenUrl } from "@/lib/scheduleOpenLink";
 
 export type StatusFilter = HandlingFilter;
 
@@ -371,7 +372,7 @@ export default function WebBookings({
       restoreEstama: (row) => void handleEstamaRestore(row),
       reviewLiff: (row, action) => void handleLiffReview(row, action),
       editReservation: (reservationId) => setEditingReservationId(reservationId),
-      openSchedule: (dateKey) => navigate(`/admin-schedule?date=${dateKey}`),
+      openSchedule: (dateKey, reservationId) => navigate(scheduleOpenUrl(dateKey, reservationId)),
     }),
     [
       handleEstamaDismiss,

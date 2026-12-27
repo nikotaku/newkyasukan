@@ -4,7 +4,7 @@
   "short_name": "艶華 管理",
   "description": "艶華の管理画面（予約・SMSの通知をこの端末で受け取る）",
   "lang": "ja",
-  "start_url": "/admin-schedule",
+  "start_url": "/schedule-dashboard",
   "scope": "/",
   "display": "standalone",
   "background_color": "#1a0f14",
