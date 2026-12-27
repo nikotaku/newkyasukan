@@ -9,8 +9,18 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
-import { Loader2, Plus, X } from "lucide-react";
+import { Loader2, Plus, Trash2, X } from "lucide-react";
 
 interface RoomOption {
   id: string;
@@ -55,6 +65,9 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
   const [newName, setNewName] = useState("");
   const [newUnit, setNewUnit] = useState("個");
   const [selectedName, setSelectedName] = useState<string | null>(null);
+  // 全ルーム削除の確認ダイアログ（品名と、削除するルーム数）
+  const [deleteTarget, setDeleteTarget] = useState<{ name: string; count: number } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const orderedRooms = useMemo(() => [...rooms].sort((a, b) => {
@@ -135,6 +148,29 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
   };
 
   const selectedRows = selectedName ? rows.filter(row => row.name === selectedName) : [];
+
+  // 各品目カードの「削除」：同じ店舗の同じ品名の行（全ルーム分）をまとめて削除する。
+  // カテゴリは、品名から判定された区分と保存区分が違う行も同じカードに集まるため、品名で絞る。
+  const confirmDeleteAllRooms = async () => {
+    const target = deleteTarget;
+    if (!target) return;
+    if (!storeId) { toast.error("店舗情報を取得できませんでした"); return; }
+    setDeleting(true);
+    try {
+      const { error } = await supabase.from("room_supplies").delete().eq("store_id", storeId).eq("name", target.name).select("id");
+      if (error) throw error;
+      setRows(previous => previous.filter(row => row.name !== target.name));
+      if (selectedName === target.name) closeSupplyDetail();
+      setDeleteTarget(null);
+      toast.success(`「${target.name}」を全ルームから削除しました`);
+      await fetchRows();
+    } catch (error) {
+      console.error("room_supplies delete all failed", error);
+      toast.error("削除できませんでした。データは変更されていません");
+    } finally {
+      setDeleting(false);
+    }
+  };
   const hasUnconfirmedRoom = selectedRows.some(row => !row.quantity_confirmed) || orderedRooms.some(room => !selectedRows.some(row => row.room_id === room.id));
   const legacyItem = legacyInventory.find(item => item.name === selectedName);
   const openSupplyDetail = (name: string) => {
@@ -187,7 +223,19 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
         <CardContent className="p-3 sm:p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">
-              <h3 className="font-bold">{item.name}</h3>
+              <div className="flex items-center gap-0.5">
+                <h3 className="min-w-0 truncate font-bold">{item.name}</h3>
+                <button
+                  type="button"
+                  aria-label={`${item.name}を全ルームから削除`}
+                  title="全ルームから削除"
+                  onClick={() => setDeleteTarget({ name: item.name, count: item.supplies.length })}
+                  className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2 size={12} />
+                  削除
+                </button>
+              </div>
               <p className="text-xs text-muted-foreground">品目の種類は共通、在庫数はルーム別</p>
             </div>
             <Button variant="outline" size="sm" onClick={() => openSupplyDetail(item.name)}>ルーム別在庫を開く</Button>
@@ -229,5 +277,27 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
         <div className="flex justify-end"><Button variant="outline" onClick={closeSupplyDetail}>閉じる</Button></div>
       </DialogContent>
     </Dialog>
+
+    <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open && !deleting) setDeleteTarget(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>全ルームから削除しますか？</AlertDialogTitle>
+          <AlertDialogDescription>
+            「{deleteTarget?.name}」を全ルーム（{deleteTarget?.count}室）から削除しますか？元に戻せません。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={deleting}>キャンセル</AlertDialogCancel>
+          <AlertDialogAction
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            disabled={deleting}
+            onClick={event => { event.preventDefault(); void confirmDeleteAllRooms(); }}
+          >
+            {deleting ? <Loader2 size={14} className="mr-1 animate-spin" /> : null}
+            削除する
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </div>;
 }
