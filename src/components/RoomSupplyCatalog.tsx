@@ -485,9 +485,8 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
                         削除
                       </button>
                     </div>
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
-                      <span>品目の種類は共通、在庫数はルーム別</span>
-                      <label className="inline-flex items-center gap-1">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+                      <label className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
                         <span>カテゴリ</span>
                         <select
                           aria-label={`${item.name}のカテゴリを変更`}
@@ -504,6 +503,7 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
                           {supplyCatalogCategories.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
                         </select>
                       </label>
+                      <span className="whitespace-nowrap">在庫数はルーム別</span>
                     </div>
                   </div>
                 </div>
