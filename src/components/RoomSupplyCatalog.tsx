@@ -1,6 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { equipmentCategory } from "@/lib/equipmentCategory";
+import {
+  equipmentCategoryLabel,
+  isSupplyCatalogCategoryKey,
+  supplyCatalogCategories,
+  type SupplyCatalogCategoryKey,
+} from "@/lib/equipmentCategory";
+import {
+  applySortOrderToRows,
+  buildSupplyCatalog,
+  sortOrderByNames,
+} from "@/lib/roomSupplyCatalog";
 import { isBelowMinimum } from "@/lib/supplyMinimum";
 import { supabase } from "@/integrations/supabase/client";
 import { RoomSupplyInventory } from "@/components/RoomSupplyInventory";
@@ -20,7 +30,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "sonner";
-import { Loader2, Plus, Trash2, X } from "lucide-react";
+import { GripVertical, Loader2, Plus, Trash2, X } from "lucide-react";
 
 interface RoomOption {
   id: string;
@@ -38,6 +48,7 @@ interface SupplyRow {
   quantity_confirmed: boolean;
   minimum_quantity: number | null;
   consumption_frequency: "visit" | "day" | null;
+  sort_order: number | null;
 }
 
 interface LegacyInventoryItem {
@@ -49,9 +60,18 @@ interface LegacyInventoryItem {
 interface RoomSupplyCatalogProps {
   storeId: string | null;
   rooms: RoomOption[];
-  category: "treatment_amenities" | "daily_amenities" | "other";
+  category: SupplyCatalogCategoryKey;
   label: string;
   legacyInventory?: LegacyInventoryItem[];
+}
+
+interface DragState {
+  name: string;
+  pointerId: number;
+  lastY: number;
+  moved: boolean;
+  initialOrder: string[];
+  currentOrder: string[];
 }
 
 const ROOM_ORDER = ["華月", "朧月", "艶月"];
@@ -68,7 +88,21 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
   // 全ルーム削除の確認ダイアログ（品名と、削除するルーム数）
   const [deleteTarget, setDeleteTarget] = useState<{ name: string; count: number } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  // カテゴリ移動中の品名（連打防止）
+  const [movingName, setMovingName] = useState<string | null>(null);
+  // ドラッグ並べ替え中の品名
+  const [draggingName, setDraggingName] = useState<string | null>(null);
+  // ルーム別在庫モーダルの横スワイプ：今見えているルーム
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const roomScrollerRef = useRef<HTMLDivElement | null>(null);
+  const roomSlideRefs = useRef(new Map<string, HTMLDivElement>());
   const [searchParams, setSearchParams] = useSearchParams();
+
+  // ドラッグ並べ替え用の参照（イベントリスナーから常に最新を見る）
+  const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  const dragRef = useRef<DragState | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+  const autoScrollFrame = useRef<number | null>(null);
 
   const orderedRooms = useMemo(() => [...rooms].sort((a, b) => {
     const aIndex = ROOM_ORDER.indexOf(a.name);
@@ -97,20 +131,61 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
 
   useEffect(() => { void fetchRows(); }, [fetchRows]);
 
-  const items = useMemo(() => {
-    const groups = new Map<string, SupplyRow[]>();
-    rows.filter(row => row.category === category || equipmentCategory(row.name) === category).forEach(row => {
-      const current = groups.get(row.name) || [];
-      current.push(row);
-      groups.set(row.name, current);
-    });
-    return [...groups.entries()].map(([name, supplies]) => ({ name, supplies })).sort((a, b) => a.name.localeCompare(b.name, "ja"));
-  }, [rows, category]);
+  // 1品名は保存された区分（新区分を最優先）で1つのタブにだけ入れる。
+  // sort_order が入っていればその順、未設定（null）は従来どおり品名順で後ろに並べる。
+  const items = useMemo(() => buildSupplyCatalog(rows)[category] ?? [], [rows, category]);
 
   useEffect(() => {
     const requestedName = searchParams.get("supply");
     setSelectedName(requestedName && items.some(item => item.name === requestedName) ? requestedName : null);
   }, [items, searchParams]);
+
+  // 画面を離れるときはドラッグ中のグローバルリスナーを片付ける
+  useEffect(() => () => { dragCleanupRef.current?.(); }, []);
+
+  // ルーム別在庫モーダルを開いたら、先頭のルーム（華月）から表示する
+  useEffect(() => {
+    if (!selectedName) return;
+    setActiveRoomId(orderedRooms[0]?.id ?? null);
+    const frame = window.requestAnimationFrame(() => {
+      const scroller = roomScrollerRef.current;
+      if (scroller) scroller.scrollLeft = 0;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [selectedName, orderedRooms]);
+
+  // 横スワイプでいちばん中央に来ているルームをインジケーターに合わせる
+  const handleRoomScroll = () => {
+    const scroller = roomScrollerRef.current;
+    if (!scroller) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const center = scrollerRect.left + scrollerRect.width / 2;
+    let closestId: string | null = null;
+    let closestDistance = Number.POSITIVE_INFINITY;
+    for (const room of orderedRooms) {
+      const slide = roomSlideRefs.current.get(room.id);
+      if (!slide) continue;
+      const slideRect = slide.getBoundingClientRect();
+      const distance = Math.abs(slideRect.left + slideRect.width / 2 - center);
+      if (distance < closestDistance) {
+        closestDistance = distance;
+        closestId = room.id;
+      }
+    }
+    if (closestId) setActiveRoomId(previous => (previous === closestId ? previous : closestId));
+  };
+
+  // インジケーターをタップしたらそのルームへ滑らかにスクロール
+  const scrollToRoom = (roomId: string) => {
+    const scroller = roomScrollerRef.current;
+    const slide = roomSlideRefs.current.get(roomId);
+    if (!scroller || !slide) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const slideRect = slide.getBoundingClientRect();
+    const delta = slideRect.left + slideRect.width / 2 - (scrollerRect.left + scrollerRect.width / 2);
+    scroller.scrollTo({ left: scroller.scrollLeft + delta, behavior: "smooth" });
+    setActiveRoomId(roomId);
+  };
 
   const addItem = async () => {
     const name = newName.trim();
@@ -171,6 +246,154 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
       setDeleting(false);
     }
   };
+
+  // カテゴリの振り分け：全ルームの同じ品名の行をまとめて別カテゴリへ移動する
+  const changeItemCategory = async (name: string, target: SupplyCatalogCategoryKey, undoCategory?: SupplyCatalogCategoryKey) => {
+    if (!storeId) { toast.error("店舗情報を取得できませんでした"); return; }
+    setMovingName(name);
+    setRows(previous => previous.map(row => (row.name === name ? { ...row, category: target } : row)));
+    const { data, error } = await supabase
+      .from("room_supplies")
+      .update({ category: target } as never)
+      .eq("store_id", storeId)
+      .eq("name", name)
+      .select("id");
+    setMovingName(null);
+    if (error || !data || data.length === 0) {
+      console.error("room_supplies category update failed", error);
+      toast.error("カテゴリを変更できませんでした");
+      await fetchRows();
+      return;
+    }
+    if (selectedName === name) closeSupplyDetail();
+    const message = `「${name}」を「${equipmentCategoryLabel(target)}」へ移動しました`;
+    if (undoCategory) {
+      toast.success(message, { action: { label: "元に戻す", onClick: () => { void changeItemCategory(name, undoCategory); } } });
+    } else {
+      toast.success(message);
+    }
+  };
+
+  // 並べ替え結果（品名の並び）を全ルームの行へ保存する
+  const persistSortOrder = async (names: string[]) => {
+    if (!storeId || names.length === 0) return;
+    const ordered = sortOrderByNames(names);
+    const results = await Promise.all(ordered.map(entry => supabase
+      .from("room_supplies")
+      .update({ sort_order: entry.sortOrder } as never)
+      .eq("store_id", storeId)
+      .eq("name", entry.name)
+      .select("id")));
+    const failed = results.find(result => result.error || !result.data || result.data.length === 0);
+    if (failed) {
+      console.error("room_supplies sort_order update failed", failed.error);
+      toast.error("並び順を保存できませんでした");
+      await fetchRows();
+      return;
+    }
+    toast.success("並び順を保存しました");
+  };
+
+  // ドラッグ中の指の位置から、掴んでいる品名を入れる位置を決め直す
+  const updateDragTarget = useCallback(() => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const others = drag.currentOrder.filter(name => name !== drag.name);
+    let insertAt = others.length;
+    for (let index = 0; index < others.length; index += 1) {
+      const element = cardRefs.current.get(others[index]);
+      if (!element) continue;
+      const rect = element.getBoundingClientRect();
+      if (drag.lastY < rect.top + rect.height / 2) { insertAt = index; break; }
+    }
+    const next = [...others.slice(0, insertAt), drag.name, ...others.slice(insertAt)];
+    if (next.join("\u0000") === drag.currentOrder.join("\u0000")) return;
+    drag.currentOrder = next;
+    drag.moved = true;
+    setRows(previous => applySortOrderToRows(previous, sortOrderByNames(next)));
+  }, []);
+
+  // 画面の端まで指を運んだときの自動スクロール
+  const startAutoScroll = useCallback(() => {
+    if (autoScrollFrame.current !== null) return;
+    const step = () => {
+      const drag = dragRef.current;
+      if (!drag) { autoScrollFrame.current = null; return; }
+      const edge = 90;
+      const maxSpeed = 16;
+      let delta = 0;
+      if (drag.lastY < edge) delta = -Math.ceil(((edge - drag.lastY) / edge) * maxSpeed);
+      else if (drag.lastY > window.innerHeight - edge) delta = Math.ceil(((drag.lastY - (window.innerHeight - edge)) / edge) * maxSpeed);
+      if (delta !== 0) {
+        const before = window.scrollY;
+        window.scrollBy(0, delta);
+        if (window.scrollY !== before) updateDragTarget();
+      }
+      autoScrollFrame.current = window.requestAnimationFrame(step);
+    };
+    autoScrollFrame.current = window.requestAnimationFrame(step);
+  }, [updateDragTarget]);
+
+  // 掴むハンドルの pointerdown で並べ替えを開始（タッチ・マウス両対応）
+  const startDrag = (event: ReactPointerEvent<HTMLButtonElement>, name: string) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.preventDefault();
+    const order = items.map(item => item.name);
+    if (order.length < 2 || !order.includes(name)) return;
+    dragCleanupRef.current?.();
+    const drag: DragState = {
+      name,
+      pointerId: event.pointerId,
+      lastY: event.clientY,
+      moved: false,
+      initialOrder: order,
+      currentOrder: order,
+    };
+    dragRef.current = drag;
+    setDraggingName(name);
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
+
+    const handleMove = (moveEvent: PointerEvent) => {
+      if (moveEvent.pointerId !== drag.pointerId) return;
+      drag.lastY = moveEvent.clientY;
+      updateDragTarget();
+    };
+    function cleanup() {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+      if (autoScrollFrame.current !== null) {
+        window.cancelAnimationFrame(autoScrollFrame.current);
+        autoScrollFrame.current = null;
+      }
+      document.body.style.userSelect = previousUserSelect;
+      dragCleanupRef.current = null;
+    }
+    function finish(endEvent: PointerEvent) {
+      if (endEvent.pointerId !== drag.pointerId) return;
+      cleanup();
+      dragRef.current = null;
+      setDraggingName(null);
+      if (!drag.moved) return;
+      if (drag.currentOrder.join("\u0000") === drag.initialOrder.join("\u0000")) return;
+      void persistSortOrder(drag.currentOrder);
+    }
+    function cancel(cancelEvent: PointerEvent) {
+      if (cancelEvent.pointerId !== drag.pointerId) return;
+      cleanup();
+      dragRef.current = null;
+      setDraggingName(null);
+      // 途中で中断されたら元の並びに戻す
+      if (drag.moved) setRows(previous => applySortOrderToRows(previous, sortOrderByNames(drag.initialOrder)));
+    }
+    dragCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+    startAutoScroll();
+  };
+
   const hasUnconfirmedRoom = selectedRows.some(row => !row.quantity_confirmed) || orderedRooms.some(room => !selectedRows.some(row => row.room_id === room.id));
   const legacyItem = legacyInventory.find(item => item.name === selectedName);
   const openSupplyDetail = (name: string) => {
@@ -195,7 +418,10 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
         <p className="text-sm font-semibold">全ルーム共通の品目を、ルームごとに在庫管理</p>
-        <p className="text-xs text-muted-foreground">数量・使用頻度・最低在庫は各ルームで個別に設定できます。</p>
+        <p className="text-xs text-muted-foreground">
+          数量・使用頻度・最低在庫は各ルームで個別に設定できます。
+          {items.length > 1 && <span className="ml-1">左の ≡ ハンドルをドラッグすると並べ替え、「カテゴリ」から別のタブへ移動できます。</span>}
+        </p>
       </div>
       <Button size="sm" className="h-8 text-xs" onClick={() => setShowAddForm(open => !open)} disabled={loading || failed || busy}>
         {showAddForm ? <X size={14} className="mr-1" /> : <Plus size={14} className="mr-1" />}
@@ -205,7 +431,7 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
 
     {showAddForm && <Card className="border-primary/30">
       <CardContent className="pt-4 space-y-3">
-        <p className="text-sm font-semibold">品目を全ルームに追加</p>
+        <p className="text-sm font-semibold">品目を全ルームに追加（分類：{label}）</p>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_9rem]">
           <label className="space-y-1 text-xs font-semibold">品名<Input value={newName} maxLength={100} placeholder="例：ハンドペーパー" onChange={event => setNewName(event.target.value)} /></label>
           <label className="space-y-1 text-xs font-semibold">単位<Input value={newUnit} maxLength={20} onChange={event => setNewUnit(event.target.value)} /></label>
@@ -218,45 +444,90 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
       </CardContent>
     </Card>}
 
-    {loading ? <div className="py-12 text-center text-sm text-muted-foreground"><Loader2 size={18} className="mr-2 inline animate-spin" />読み込み中...</div> : failed ? <p role="alert" className="rounded-lg border p-4 text-sm text-destructive">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">登録されている{label}はありません。<div className="mt-2"><Button size="sm" variant="outline" onClick={() => setShowAddForm(true)}>＋ {label}を追加する</Button></div></CardContent></Card> : <div className="space-y-2">
-      {items.map(item => <Card key={item.name} className="shadow-sm">
-        <CardContent className="p-3 sm:p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <div className="flex items-center gap-0.5">
-                <h3 className="min-w-0 truncate font-bold">{item.name}</h3>
-                <button
-                  type="button"
-                  aria-label={`${item.name}を全ルームから削除`}
-                  title="全ルームから削除"
-                  onClick={() => setDeleteTarget({ name: item.name, count: item.supplies.length })}
-                  className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                >
-                  <Trash2 size={12} />
-                  削除
-                </button>
+    {loading ? <div className="py-12 text-center text-sm text-muted-foreground"><Loader2 size={18} className="mr-2 inline animate-spin" />読み込み中...</div> : failed ? <p role="alert" className="rounded-lg border p-4 text-sm text-destructive">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">登録されている{label}はありません。<div className="mt-2"><Button size="sm" variant="outline" onClick={() => setShowAddForm(true)}>＋ {label}を追加する</Button></div></CardContent></Card> : <div className={`space-y-2 ${draggingName ? "select-none" : ""}`}>
+      {items.map(item => {
+        const isDragging = draggingName === item.name;
+        return <div
+          key={item.name}
+          ref={element => {
+            if (element) cardRefs.current.set(item.name, element);
+            else cardRefs.current.delete(item.name);
+          }}
+        >
+          <Card className={`shadow-sm transition-shadow ${isDragging ? "relative z-10 ring-2 ring-primary shadow-lg" : ""}`}>
+            <CardContent className="p-3 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 items-start gap-1">
+                  {items.length > 1 && (
+                    <button
+                      type="button"
+                      aria-label={`${item.name}をドラッグして並べ替え`}
+                      title="ドラッグして並べ替え"
+                      className="mt-0.5 inline-flex h-8 w-7 shrink-0 touch-none cursor-grab select-none items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                      style={{ WebkitUserSelect: "none", WebkitTouchCallout: "none" }}
+                      onPointerDown={event => startDrag(event, item.name)}
+                      onContextMenu={event => event.preventDefault()}
+                    >
+                      <GripVertical size={17} />
+                    </button>
+                  )}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-0.5">
+                      <h3 className="min-w-0 truncate font-bold">{item.name}</h3>
+                      <button
+                        type="button"
+                        aria-label={`${item.name}を全ルームから削除`}
+                        title="全ルームから削除"
+                        onClick={() => setDeleteTarget({ name: item.name, count: item.supplies.length })}
+                        className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1.5 text-[11px] text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      >
+                        <Trash2 size={12} />
+                        削除
+                      </button>
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
+                      <span>品目の種類は共通、在庫数はルーム別</span>
+                      <label className="inline-flex items-center gap-1">
+                        <span>カテゴリ</span>
+                        <select
+                          aria-label={`${item.name}のカテゴリを変更`}
+                          value={category}
+                          disabled={movingName === item.name || draggingName !== null}
+                          onChange={event => {
+                            const next = event.target.value;
+                            if (isSupplyCatalogCategoryKey(next) && next !== category) {
+                              void changeItemCategory(item.name, next, category);
+                            }
+                          }}
+                          className="h-6 rounded border bg-background px-1 text-[11px] font-semibold text-foreground disabled:opacity-60"
+                        >
+                          {supplyCatalogCategories.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+                <Button variant="outline" size="sm" onClick={() => openSupplyDetail(item.name)}>ルーム別在庫を開く</Button>
               </div>
-              <p className="text-xs text-muted-foreground">品目の種類は共通、在庫数はルーム別</p>
-            </div>
-            <Button variant="outline" size="sm" onClick={() => openSupplyDetail(item.name)}>ルーム別在庫を開く</Button>
-          </div>
-          <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {orderedRooms.map(room => {
-              const roomItem = item.supplies.find(row => row.room_id === room.id);
-              const low = roomItem ? isBelowMinimum(roomItem) : false;
-              const amount = !roomItem ? "未登録" : !roomItem.quantity_confirmed ? "未確認" : `${roomItem.quantity}${roomItem.unit || "個"}`;
-              return <button key={room.id} type="button" onClick={() => openSupplyDetail(item.name)} className="flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2 text-left hover:border-primary/50 hover:bg-primary/5">
-                <span className="text-sm font-semibold">{room.name}</span>
-                <span className="flex items-center gap-1.5">
-                  {low && <Badge variant="destructive" className="px-1.5 py-0 text-[10px]">不足</Badge>}
-                  {roomItem?.quantity_confirmed && roomItem.quantity === 0 && <Badge variant="destructive" className="px-1.5 py-0 text-[10px]">在庫なし</Badge>}
-                  <span className={`text-sm tabular-nums ${!roomItem?.quantity_confirmed ? "text-muted-foreground" : low || roomItem.quantity === 0 ? "font-bold text-destructive" : "font-semibold"}`}>{amount}</span>
-                </span>
-              </button>;
-            })}
-          </div>
-        </CardContent>
-      </Card>)}
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {orderedRooms.map(room => {
+                  const roomItem = item.supplies.find(row => row.room_id === room.id);
+                  const low = roomItem ? isBelowMinimum(roomItem) : false;
+                  const amount = !roomItem ? "未登録" : !roomItem.quantity_confirmed ? "未確認" : `${roomItem.quantity}${roomItem.unit || "個"}`;
+                  return <button key={room.id} type="button" onClick={() => openSupplyDetail(item.name)} className="flex items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2 text-left hover:border-primary/50 hover:bg-primary/5">
+                    <span className="text-sm font-semibold">{room.name}</span>
+                    <span className="flex items-center gap-1.5">
+                      {low && <Badge variant="destructive" className="px-1.5 py-0 text-[10px]">不足</Badge>}
+                      {roomItem?.quantity_confirmed && roomItem.quantity === 0 && <Badge variant="destructive" className="px-1.5 py-0 text-[10px]">在庫なし</Badge>}
+                      <span className={`text-sm tabular-nums ${!roomItem?.quantity_confirmed ? "text-muted-foreground" : low || roomItem.quantity === 0 ? "font-bold text-destructive" : "font-semibold"}`}>{amount}</span>
+                    </span>
+                  </button>;
+                })}
+              </div>
+            </CardContent>
+          </Card>
+        </div>;
+      })}
     </div>}
 
     <Dialog open={!!selectedName} onOpenChange={open => !open && closeSupplyDetail()}>
@@ -266,13 +537,42 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
           以前の一覧に保存されていた数量は、ルーム別の内訳がない値も含みます。推測で各室に配分せず、未確認のルームは実数を入力して保存してください。
           {legacyItem && <span className="mt-1 block text-xs">旧画面の共通表示：{legacyItem.quantity}{legacyItem.unit || "個"}（参考）</span>}
         </div>}
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          {orderedRooms.map(room => <Card key={room.id}>
-            <CardContent className="p-3">
-              <h3 className="mb-3 font-bold">{room.name}</h3>
-              <RoomSupplyInventory roomId={room.id} category={category} supplyName={selectedName || undefined} compact onChanged={() => void fetchRows()} />
-            </CardContent>
-          </Card>)}
+        <p className="text-center text-[11px] text-muted-foreground md:hidden">ルームは横にスワイプして切り替えできます</p>
+        <div className="flex items-center justify-center gap-1.5 md:hidden" role="tablist" aria-label="在庫を見るルームを切り替え">
+          {orderedRooms.map(room => {
+            const active = room.id === activeRoomId;
+            return <button
+              key={room.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => scrollToRoom(room.id)}
+              className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${active ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
+            >
+              {room.name}
+            </button>;
+          })}
+        </div>
+        <div
+          ref={roomScrollerRef}
+          onScroll={handleRoomScroll}
+          className="-mx-1 flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth overscroll-x-contain px-1 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:mx-0 md:grid md:grid-cols-3 md:overflow-visible md:px-0 md:pb-0"
+        >
+          {orderedRooms.map(room => <div
+            key={room.id}
+            ref={element => {
+              if (element) roomSlideRefs.current.set(room.id, element);
+              else roomSlideRefs.current.delete(room.id);
+            }}
+            className="w-[calc(100%-16px)] shrink-0 snap-center md:w-auto"
+          >
+            <Card className="h-full">
+              <CardContent className="p-3">
+                <h3 className="mb-3 font-bold">{room.name}</h3>
+                <RoomSupplyInventory roomId={room.id} category={category} supplyName={selectedName || undefined} compact onChanged={() => void fetchRows()} />
+              </CardContent>
+            </Card>
+          </div>)}
         </div>
         <div className="flex justify-end"><Button variant="outline" onClick={closeSupplyDetail}>閉じる</Button></div>
       </DialogContent>

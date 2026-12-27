@@ -20,7 +20,7 @@ export function sharedRooms(item: { custom_fields: Record<string, string> | null
 
 // 設置して繰り返し使うもの（常設品）を示すキーワード
 const FIXED_PATTERN =
-  /本体|ラック|BOX|ボックス|ケース|入れ|スタンド|棚|ソファ|テーブル|椅子|ベッド|布団|鏡|マットレス|掃除機|スリッパ|マッキー|ペン$|電卓|カゴ|ゴミ箱|植物|時計|充電器|スピーカー|ヒーター|ドライヤー|ウォーマー|洗濯機|乾燥機|アイロン|照明|カーテン|ハンガー|タオル|衣装|ベビードール|ビキニ|部屋着/i;
+  /本体|ラック|BOX|ボックス|ケース|入れ|スタンド|棚|ソファ|テーブル|椅子|ベッド|布団|鏡|マットレス|掃除機|スリッパ|マッキー|ペン$|電卓|カゴ|ゴミ箱|植物|時計|充電器|スピーカー|ヒーター|ドライヤー|ウォーマー|洗濯機|乾燥機|アイロン|照明|カーテン|ハンガー|タオル|衣装|ベビードール|ビキニ|部屋着|トイレブラシ/i;
 
 // 1回ずつ減って補充するもの（消耗品）を示すキーワード
 const CONSUMABLE_PATTERN =
@@ -34,7 +34,7 @@ export function defaultEquipmentKind(name: string, category?: string | null): Eq
   const normalized = (name || "").normalize("NFKC");
   if (FIXED_PATTERN.test(normalized)) return "fixed";
   if (CONSUMABLE_PATTERN.test(normalized)) return "consumable";
-  if (category === "treatment_amenities" || category === "daily_amenities") return "consumable";
+  if (category === "treatment_amenities" || category === "daily_amenities" || category === "cleaning") return "consumable";
   return "fixed";
 }
 

@@ -3,7 +3,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { isBelowMinimum, type SupplyMinimum } from "@/lib/supplyMinimum";
 
-type Supply = SupplyMinimum & { id: string; room_id: string; name: string; unit: string };
+type Supply = SupplyMinimum & { id: string; room_id: string; name: string; unit: string; category: string | null };
 export function useSupplyAlerts(storeId: string | undefined) {
   const { user, isAdmin } = useAuth();
   return useQuery({
@@ -15,7 +15,7 @@ export function useSupplyAlerts(storeId: string | undefined) {
     queryFn: async () => {
       const [rooms, supplies] = await Promise.all([
         supabase.from("rooms").select("id,name").eq("store_id", storeId!).order("name"),
-        supabase.from("room_supplies").select("id,room_id,name,quantity,unit,quantity_confirmed,minimum_quantity").eq("store_id", storeId!).order("name"),
+        supabase.from("room_supplies").select("id,room_id,name,unit,category,quantity,quantity_confirmed,minimum_quantity").eq("store_id", storeId!).order("name"),
       ]);
       if (rooms.error) throw rooms.error;
       if (supplies.error) throw supplies.error;

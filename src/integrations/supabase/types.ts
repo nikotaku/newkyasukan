@@ -5180,6 +5180,7 @@ export type Database = {
           quantity_confirmed: boolean
           minimum_quantity: number | null
           room_id: string
+          sort_order: number | null
           storage_code: string | null
           storage_location: string | null
           stock_level: string | null
@@ -5198,6 +5199,7 @@ export type Database = {
           quantity_confirmed?: boolean
           minimum_quantity?: number | null
           room_id: string
+          sort_order?: number | null
           storage_code?: string | null
           storage_location?: string | null
           stock_level?: string | null
@@ -5216,6 +5218,7 @@ export type Database = {
           quantity_confirmed?: boolean
           minimum_quantity?: number | null
           room_id?: string
+          sort_order?: number | null
           storage_code?: string | null
           storage_location?: string | null
           stock_level?: string | null

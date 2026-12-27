@@ -1,6 +1,6 @@
 import { r2Storage } from "@/lib/r2Storage";
 import FacilitiesRooms from "./FacilitiesRooms";
-import { equipmentCategories as ITEM_TYPES, equipmentCategory, legacyEquipmentCategory } from "@/lib/equipmentCategory";
+import { equipmentCategories as ITEM_TYPES, equipmentCategory, legacyEquipmentCategory, isSupplyCatalogCategoryKey, type SupplyCatalogCategoryKey } from "@/lib/equipmentCategory";
 import { useState, useEffect, useMemo } from "react";
 import { AdminPageShell } from "@/components/AdminPageShell";
 import { Card, CardContent } from "@/components/ui/card";
@@ -81,13 +81,20 @@ const QUICK_PRESETS: Record<string, Array<{ name: string; unit: string }>> = {
     { name: "テーブル", unit: "台" },
     { name: "姿見鏡", unit: "枚" },
   ],
-  other: [
+  cleaning: [
     { name: "クイックルワイパー", unit: "枚" },
+    { name: "フローリングペーパー", unit: "枚" },
     { name: "コロコロ", unit: "個" },
     { name: "カビキラー", unit: "本" },
+    { name: "スクラビングバブル", unit: "個" },
+    { name: "トイレクイックル", unit: "枚" },
+    { name: "食器用洗剤", unit: "本" },
     { name: "ジェルボール", unit: "袋" },
     { name: "アルコール", unit: "L" },
     { name: "ゴミ袋", unit: "枚" },
+    { name: "キッチン用ネット", unit: "枚" },
+  ],
+  other: [
     { name: "出迎え衣装", unit: "着" },
     { name: "ベビードール", unit: "着" },
     { name: "封筒", unit: "枚" },
@@ -96,11 +103,9 @@ const QUICK_PRESETS: Record<string, Array<{ name: string; unit: string }>> = {
 
 const COMMON_UNITS = ["個", "本", "枚", "リットル", "袋", "箱", "着", "台"];
 
-// ルームごとの在庫カタログで管理する区分（施術アメニティ・日用アメニティ・その他）
-const isPerRoomSupplyCategory = (
-  category: string
-): category is "treatment_amenities" | "daily_amenities" | "other" =>
-  category === "treatment_amenities" || category === "daily_amenities" || category === "other";
+// ルームごとの在庫カタログ（room_supplies）で管理する区分（施術アメニティ・日用アメニティ・掃除用品・その他）
+const isPerRoomSupplyCategory = (category: string): category is SupplyCatalogCategoryKey =>
+  isSupplyCatalogCategoryKey(category);
 
 const emptyForm = () => ({
   category: "",
@@ -1182,8 +1187,14 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
           </TabsContent>
 
           {ITEM_TYPES.map(({ key, label }) => {
-            // 施術アメニティ・日用アメニティは、ルーム別在庫カタログ（room_supplies）だけを表示
-            if (key === "treatment_amenities" || key === "daily_amenities") {
+            // 施術アメニティ・日用アメニティ・掃除用品は、ルーム別在庫カタログ（room_supplies）を中心に表示
+            if (key === "treatment_amenities" || key === "daily_amenities" || key === "cleaning") {
+              // 掃除用品タブは、設備・備品一覧に個別登録された品目（カタログに同じ品名がないもの）も置き去りにしない
+              const leftoverItems = key === "cleaning"
+                ? items.filter(item => equipmentCategory(item.name, item.item_type) === key && !supplyNames.has(item.name.trim()))
+                : [];
+              const leftoverConsumable = leftoverItems.filter(item => equipmentKind(item, equipmentCategory(item.name, item.item_type)) === "consumable");
+              const leftoverFixed = leftoverItems.filter(item => equipmentKind(item, equipmentCategory(item.name, item.item_type)) === "fixed");
               return (
                 <TabsContent key={key} value={key} className="space-y-3">
                   <RoomSupplyCatalog
@@ -1195,6 +1206,15 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                       .filter(item => equipmentCategory(item.name, item.item_type) === key)
                       .map(({ name, quantity, unit }) => ({ name, quantity, unit }))}
                   />
+                  {leftoverItems.length > 0 && (
+                    <div className="space-y-4">
+                      <p className="text-xs text-muted-foreground">
+                        設備・備品一覧に個別登録されている{label}：<strong className="text-foreground ml-1">{leftoverItems.length}件</strong>
+                      </p>
+                      {leftoverConsumable.length > 0 && renderKindSection("consumable", leftoverConsumable)}
+                      {leftoverFixed.length > 0 && renderKindSection("fixed", leftoverFixed)}
+                    </div>
+                  )}
                 </TabsContent>
               );
             }
