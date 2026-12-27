@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 
 // 管理画面を開いている間だけ「艶華 管理」アプリの manifest とアイコンを head に入れる。
-// ホーム画面に追加すると管理画面（/admin-schedule）が開くアプリになる。公開サイトには影響しない。
+// ホーム画面に追加すると管理画面のトップ（/schedule-dashboard）が開くアプリになる。公開サイトには影響しない。
 const TAGS: Array<{ tag: "link" | "meta"; attrs: Record<string, string> }> = [
   { tag: "link", attrs: { rel: "manifest", href: "/admin-app/manifest.webmanifest" } },
   { tag: "link", attrs: { rel: "apple-touch-icon", href: "/admin-app/apple-touch-icon.png" } },

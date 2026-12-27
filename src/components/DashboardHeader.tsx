@@ -50,7 +50,8 @@ export const DashboardHeader = ({ onToggleSidebar }: DashboardHeaderProps) => {
             <Menu size={18} />
           </Button>
 
-          <a href="/dashboard" className="block flex-shrink-0">
+          {/* ロゴを押したら管理画面（OS）のトップ＝スケジュールダッシュボードへ */}
+          <a href="/schedule-dashboard" className="block flex-shrink-0">
             <img 
               src={caskanLogo} 
               alt="Caskan" 

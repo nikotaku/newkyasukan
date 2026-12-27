@@ -7,6 +7,7 @@ import { PhoneCallLink } from "@/components/phone/PhoneCallLink";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { AI_REQUEST_KIND_LABEL, aiRequestDayLabel, type LineAiRequest } from "@/lib/lineInbox";
+import { scheduleOpenUrl } from "@/lib/scheduleOpenLink";
 
 // LINEのAI受付が聞き取った依頼（予約の変更・キャンセル／求人の応募）。AIは予約を変えないので、
 // スタッフが予約表で対応して「対応済みにする」を押す（line_ai_requests、20261207130000_line_ai_requests.sql）。
@@ -67,7 +68,7 @@ export function LineAiRequestCards({ storeId, threadId, refreshKey }: { storeId:
                 {r.matches.length ? r.matches.map((m) => (
                   <div key={m.id} className="flex items-center gap-2">
                     <span>該当の予約：{aiRequestDayLabel(m.date)} {m.time}〜 {m.cast ?? "（担当なし）"}{m.customer ? `／${m.customer}様` : ""}{m.course ? `・${m.course}` : ""}</span>
-                    <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => navigate(`/admin-schedule?date=${m.date}`)}>
+                    <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => navigate(scheduleOpenUrl(m.date, m.id))}>
                       <CalendarDays size={12} className="mr-1" />予約表で開く
                     </Button>
                   </div>
@@ -75,7 +76,7 @@ export function LineAiRequestCards({ storeId, threadId, refreshKey }: { storeId:
                   <div className="flex items-center gap-2">
                     <span className="text-rose-700">電話番号と日付で予約が見つかりません。予約表で確かめてください</span>
                     {r.reservation_date && (
-                      <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => navigate(`/admin-schedule?date=${r.reservation_date}`)}>
+                      <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" onClick={() => navigate(scheduleOpenUrl(r.reservation_date))}>
                         <CalendarDays size={12} className="mr-1" />予約表で開く
                       </Button>
                     )}

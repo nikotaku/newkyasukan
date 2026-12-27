@@ -254,6 +254,7 @@ function DailyReservationList({
   onRetryNotification,
   retryingNotificationId,
   isAdmin,
+  focusId,
 }: {
   reservations: Reservation[];
   castNameMap: Map<string, string>;
@@ -266,6 +267,8 @@ function DailyReservationList({
   onRetryNotification: (res: Reservation) => void;
   retryingNotificationId: string | null;
   isAdmin: boolean;
+  /** 予約一覧の「予約表で開く」で指定された予約ID（数秒間ハイライトする） */
+  focusId: string | null;
 }) {
   return (
     <div className="rounded-lg border bg-card flex flex-col">
@@ -277,8 +280,17 @@ function DailyReservationList({
         {reservations.length === 0 ? (
           <p className="text-center text-muted-foreground text-xs py-4">なし</p>
         ) : (
-          reservations.map((res) => (
-            <div key={res.id} className="bg-gray-50 rounded-md p-2 text-xs border border-gray-100">
+          reservations.map((res) => {
+            const isFocused = focusId === res.id;
+            return (
+            <div
+              key={res.id}
+              data-reservation-id={res.id}
+              className={cn(
+                "bg-gray-50 rounded-md p-2 text-xs border border-gray-100",
+                isFocused && "border-rose-500 bg-rose-50 ring-4 ring-rose-400/80 shadow-lg animate-pulse",
+              )}
+            >
               <div className="font-semibold mb-0.5 flex flex-wrap items-center gap-1.5">
                 <span>{res.customer_name}</span>
                 <span className={cn("rounded-full border px-1.5 py-0.5 text-[10px] font-bold", reservationOriginBadge(res).style)}>
@@ -402,7 +414,8 @@ function DailyReservationList({
                 )}
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>
@@ -414,6 +427,15 @@ function DailyReservationList({
 export default function Schedule({ embedded = false }: { embedded?: boolean } = {}) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
+  // 予約一覧の「予約表で開く」：?date=…&focus=<予約ID> で開いたとき、その予約を
+  // ひと目でわかるよう数秒間ハイライトし、読み込み後に画面の中央まで自動スクロールする。
+  const initialFocusId = (() => {
+    const raw = new URLSearchParams(window.location.search).get("focus");
+    return raw && raw.trim() ? raw.trim() : null;
+  })();
+  const [focusReservationId, setFocusReservationId] = useState<string | null>(initialFocusId);
+  const focusScrolledRef = useRef<string | null>(null);
+  const focusClearTimerRef = useRef<number | null>(null);
   const [shifts, setShifts] = useState<(Shift & { cast: Cast })[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
   const [monthlyTotal, setMonthlyTotal] = useState(0);
@@ -585,6 +607,31 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
   useEffect(() => {
     if (user && adminStore?.id && storeDayStartLoaded) fetchData();
   }, [user, selectedDate, adminStore?.id, storeDayStartLoaded, dayStartTime]);
+
+  // 予約表の該当予約（タイムラインの枠。無ければ当日の予約カード）が描画されてから、
+  // 画面の中央へスクロールする。同じ予約で強制スクロールを繰り返さないようIDごとに1回だけ。
+  useEffect(() => {
+    const focusId = focusReservationId;
+    if (!focusId || loading || !storeDayStartLoaded) return;
+    if (focusScrolledRef.current === focusId) return;
+    if (!reservations.some((r) => r.id === focusId)) return;
+    focusScrolledRef.current = focusId;
+    const raf = window.requestAnimationFrame(() => {
+      const escaped = CSS.escape(focusId);
+      const target =
+        document.querySelector<HTMLElement>(`[data-reservation-slot-id="${escaped}"]`) ??
+        document.querySelector<HTMLElement>(`[data-reservation-id="${escaped}"]`);
+      target?.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+      // ハイライトはスクロールが始まってから数秒見えるようにして消す
+      if (focusClearTimerRef.current) window.clearTimeout(focusClearTimerRef.current);
+      focusClearTimerRef.current = window.setTimeout(() => setFocusReservationId(null), 4500);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [focusReservationId, loading, storeDayStartLoaded, reservations]);
+
+  useEffect(() => () => {
+    if (focusClearTimerRef.current) window.clearTimeout(focusClearTimerRef.current);
+  }, []);
 
   useEffect(() => {
     if (user && adminStore?.id) fetchFormData();
@@ -1471,6 +1518,7 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
                   onRetryNotification={handleRetryNotification}
                   retryingNotificationId={retryingNotificationId}
                   isAdmin={isAdmin}
+                  focusId={focusReservationId}
                 />
               </div>
 
@@ -1608,12 +1656,16 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
                                   res.status,
                                   Boolean(res.settlement_submitted),
                                 );
+                                const isFocused = focusReservationId === res.id;
                                 return (
                                   <div
                                     key={res.id}
+                                    data-reservation-slot-id={res.id}
+                                    data-reservation-id={res.id}
                                     className={cn(
                                       "absolute left-1 right-1 rounded border-t-4 px-1.5 py-0.5 overflow-hidden cursor-pointer hover:shadow-md transition-shadow active:scale-[0.98] z-10",
-                                      roomColors(room)
+                                      roomColors(room),
+                                      isFocused && "z-30 ring-4 ring-rose-500 ring-offset-2 ring-offset-background shadow-[0_0_16px_rgba(244,63,94,0.55)] animate-pulse",
                                     )}
                                     style={{ top: resTop + 2, height: resH - 4 }}
                                     onClick={(e) => {

@@ -186,7 +186,8 @@ const App = () => {
           
           {/* Admin/Staff Pages */}
           <Route path="/login" element={<Auth />} />
-          <Route path="/dashboard" element={<Navigate to="/admin-schedule" replace />} />
+          {/* 管理画面（OS）のトップはスケジュールダッシュボード。公開HPの / はそのまま（StoreTop） */}
+          <Route path="/dashboard" element={<Navigate to="/schedule-dashboard" replace />} />
           <Route path="/schedule-dashboard" element={<ScheduleDashboard />} />
           <Route path="/admin-schedule" element={<SchedulePage />} />
           <Route path="/schedule/monthly-shift" element={<MonthlyShift />} />
