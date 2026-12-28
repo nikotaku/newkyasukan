@@ -11,6 +11,21 @@ import {
   buildSupplyCatalog,
   sortOrderByNames,
 } from "@/lib/roomSupplyCatalog";
+import {
+  applyBulkConsumption,
+  consumptionFrequencyLabel,
+  consumptionSnapshot,
+  consumptionStateSelectValue,
+  isKyuekiSupplyItem,
+  MIXED_CONSUMPTION_LABEL,
+  MIXED_CONSUMPTION_SELECT_VALUE,
+  parseConsumptionSelectValue,
+  restoreConsumption,
+  roomSupplyConsumptionOptions,
+  supplyConsumptionState,
+  type ConsumptionSnapshotEntry,
+  type RoomSupplyConsumptionFrequency,
+} from "@/lib/roomSupplyConsumption";
 import { isBelowMinimum } from "@/lib/supplyMinimum";
 import { supabase } from "@/integrations/supabase/client";
 import { RoomSupplyInventory } from "@/components/RoomSupplyInventory";
@@ -90,6 +105,8 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
   const [deleting, setDeleting] = useState(false);
   // カテゴリ移動中の品名（連打防止）
   const [movingName, setMovingName] = useState<string | null>(null);
+  // 全ルーム一括の自動減算を変更中の品名（連打防止）
+  const [deductBusyName, setDeductBusyName] = useState<string | null>(null);
   // ドラッグ並べ替え中の品名
   const [draggingName, setDraggingName] = useState<string | null>(null);
   // ルーム別在庫モーダルの横スワイプ：今見えているルーム
@@ -274,6 +291,61 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
     }
   };
 
+  // 自動減算（consumption_frequency）を、その品目の全ルームの行（存在する行すべて）へ一括で適用する。
+  // 「元に戻す」では、ルームごとに値が混在していた場合も含めて変更前の値へ戻す。
+  // 極液は専用トリガー（極液OP連動）で動くため、ここからは変更しない。
+  const changeItemAutoDeduct = async (
+    name: string,
+    frequency: RoomSupplyConsumptionFrequency,
+    restoreSnapshot?: ConsumptionSnapshotEntry[],
+  ) => {
+    if (isKyuekiSupplyItem(name)) {
+      toast.error("「極液」は極液OP連動で自動減算されます（一括変更の対象外）");
+      return;
+    }
+    if (!storeId) { toast.error("店舗情報を取得できませんでした"); return; }
+    const snapshot = restoreSnapshot ?? consumptionSnapshot(rows.filter(row => row.name === name));
+    if (snapshot.length === 0) { toast.error("変更する在庫がありません"); return; }
+    setDeductBusyName(name);
+    setRows(previous => restoreSnapshot
+      ? restoreConsumption(previous, restoreSnapshot)
+      : applyBulkConsumption(previous, name, frequency));
+    let failed = false;
+    if (restoreSnapshot) {
+      const results = await Promise.all(restoreSnapshot.map(entry => supabase
+        .from("room_supplies")
+        .update({ consumption_frequency: entry.consumption_frequency } as never)
+        .eq("id", entry.id)
+        .eq("store_id", storeId)
+        .eq("name", name)
+        .select("id")));
+      failed = results.some(result => result.error || !result.data || result.data.length === 0);
+      if (failed) console.error("room_supplies consumption_frequency restore failed", results.find(result => result.error)?.error);
+    } else {
+      const { data, error } = await supabase
+        .from("room_supplies")
+        .update({ consumption_frequency: frequency } as never)
+        .eq("store_id", storeId)
+        .eq("name", name)
+        .select("id");
+      failed = Boolean(error || !data || data.length === 0);
+      if (failed) console.error("room_supplies consumption_frequency update failed", error);
+    }
+    setDeductBusyName(null);
+    if (failed) {
+      toast.error("自動減算を変更できませんでした");
+      await fetchRows();
+      return;
+    }
+    if (restoreSnapshot) {
+      toast.success(`「${name}」の自動減算を元に戻しました`);
+    } else {
+      toast.success(`「${name}」の自動減算を全ルーム「${consumptionFrequencyLabel(frequency)}」に変更しました`, {
+        action: { label: "元に戻す", onClick: () => { void changeItemAutoDeduct(name, frequency, snapshot); } },
+      });
+    }
+  };
+
   // 並べ替え結果（品名の並び）を全ルームの行へ保存する
   const persistSortOrder = async (names: string[]) => {
     if (!storeId || names.length === 0) return;
@@ -419,7 +491,7 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
       <div>
         <p className="text-sm font-semibold">全ルーム共通の品目を、ルームごとに在庫管理</p>
         <p className="text-xs text-muted-foreground">
-          数量・使用頻度・最低在庫は各ルームで個別に設定できます。
+          数量・使用頻度・最低在庫は各ルームで個別に設定できます。自動減算はカードの「自動減算」から全ルーム一括でも変更できます。
           {items.length > 1 && <span className="ml-1">左の ≡ ハンドルをドラッグすると並べ替え、「カテゴリ」から別のタブへ移動できます。</span>}
         </p>
       </div>
@@ -447,6 +519,8 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
     {loading ? <div className="py-12 text-center text-sm text-muted-foreground"><Loader2 size={18} className="mr-2 inline animate-spin" />読み込み中...</div> : failed ? <p role="alert" className="rounded-lg border p-4 text-sm text-destructive">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">登録されている{label}はありません。<div className="mt-2"><Button size="sm" variant="outline" onClick={() => setShowAddForm(true)}>＋ {label}を追加する</Button></div></CardContent></Card> : <div className={`space-y-2 ${draggingName ? "select-none" : ""}`}>
       {items.map(item => {
         const isDragging = draggingName === item.name;
+        const consumptionState = supplyConsumptionState(item.supplies);
+        const consumptionValue = consumptionStateSelectValue(consumptionState);
         return <div
           key={item.name}
           ref={element => {
@@ -503,6 +577,34 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
                           {supplyCatalogCategories.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
                         </select>
                       </label>
+                      {isKyuekiSupplyItem(item.name) ? (
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap"
+                          title="極液OP付きの予約完了時に自動減算（通常1本・双艶／艶結は2本）"
+                        >
+                          <span>自動減算</span>
+                          <span className="rounded border bg-muted/50 px-1.5 py-0.5 text-[11px] font-semibold text-foreground">極液OP連動（固定）</span>
+                        </span>
+                      ) : (
+                        <label className="inline-flex max-w-full items-center gap-1">
+                          <span className="shrink-0 whitespace-nowrap">自動減算</span>
+                          <select
+                            aria-label={`${item.name}の自動減算を全ルーム一括で変更`}
+                            title="この品目の全ルーム（登録済みの全室）の自動減算をまとめて変更"
+                            value={consumptionValue}
+                            disabled={deductBusyName === item.name || draggingName !== null}
+                            onChange={event => {
+                              const next = parseConsumptionSelectValue(event.target.value);
+                              if (next === undefined || next === consumptionState) return;
+                              void changeItemAutoDeduct(item.name, next);
+                            }}
+                            className="h-6 max-w-full rounded border bg-background px-1 text-[11px] font-semibold text-foreground disabled:opacity-60"
+                          >
+                            {consumptionState === "mixed" && <option value={MIXED_CONSUMPTION_SELECT_VALUE} disabled>{MIXED_CONSUMPTION_LABEL}</option>}
+                            {roomSupplyConsumptionOptions.map(option => <option key={option.selectValue} value={option.selectValue}>{option.label}</option>)}
+                          </select>
+                        </label>
+                      )}
                       <span className="whitespace-nowrap">在庫数はルーム別</span>
                     </div>
                   </div>
