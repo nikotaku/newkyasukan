@@ -696,30 +696,6 @@ export default function EnkaHome() {
 
             {activeNewsTab === "news" && (
               <div role="tabpanel" id="home-news-panel-news" aria-labelledby="home-news-tab-news">
-            {featuredDiscount && (
-              <div
-                className="mb-4 flex flex-col gap-3 rounded-xl border px-4 py-4 sm:flex-row sm:items-center"
-                style={{ borderColor: "var(--pub-accent,#d4547a)", backgroundColor: "var(--pub-accent-a10,#d4547a1a)" }}
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <TicketPercent size={24} className="shrink-0" style={{ color: "var(--pub-accent-light,#f2a0bc)" }} />
-                  <div className="min-w-0">
-                    <p className="text-[11px]" style={{ color: "var(--pub-text-muted,#a98496)" }}>予約時に使えるクーポン</p>
-                    <p className="font-bold" style={{ color: "var(--pub-text,#f7e9f0)" }}>
-                      {featuredDiscount.name} <span style={{ color: "var(--pub-accent-light,#f2a0bc)" }}>{discountLabel(featuredDiscount)}</span>
-                    </p>
-                  </div>
-                </div>
-                <Link
-                  to={bookingPath({ source: "hp_coupon", medium: "cta", campaign: featuredDiscount.name, content: "home_news_coupon" })}
-                  onClick={() => trackPublicEvent("booking_cta_click", { placement: "home_news_coupon", method: "web" })}
-                  className="shrink-0 rounded-lg px-4 py-2.5 text-center text-sm font-bold text-white"
-                  style={{ backgroundColor: "var(--pub-accent,#d4547a)" }}
-                >
-                  クーポンを使って予約
-                </Link>
-              </div>
-            )}
             <div className="space-y-3">
               {articles.map((article) => {
                 const expanded = expandedArticle === article.id;
