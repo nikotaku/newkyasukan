@@ -1,7 +1,7 @@
 // 電話受付（IVRy 050-1721-2589）の受電ルール切り替え。GitHub Actions のランナー（.github/workflows/ivry-rule-switch.yml）。
 //
 //   IVRY_TARGET=open    ① 俺：ルール③「アプリ呼び出し＋折り返しアナウンス」を適用して受付を再開する
-//   IVRY_TARGET=closed  ② 折り返し：ルール④「本日の受付終了」を適用して本日の受付を終える
+//   IVRY_TARGET=closed  ② 折り返し：ルール④「出られない時→折り返し」を適用して、出られない時はピクルが折り返す案内にする
 //   IVRY_TARGET=forward ③ 転送：ルール⑤「転送（+18383129003）」を適用して直接転送にする
 //   IVRY_TARGET=verify  何も変えずに、いま適用されているルールを確かめるだけ
 //
