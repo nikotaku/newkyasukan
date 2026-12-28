@@ -42,7 +42,7 @@ export interface ReceptionMode {
 /** 3モードの並び順（画面のボタンはこの順に横並び） */
 export const RECEPTION_MODES: readonly ReceptionMode[] = [
   { target: "open", badge: "①", title: "俺", label: "① 俺", hint: "受付中（アプリ呼び出し）" },
-  { target: "closed", badge: "②", title: "折り返し", label: "② 折り返し", hint: "出られない時→ピクルが折り返し" },
+  { target: "closed", badge: "②", title: "折り返し", label: "② 折り返し", hint: "出られない時用" },
   { target: "forward", badge: "③", title: "転送", label: "③ 転送", hint: `${FORWARD_NUMBER} へ直接転送` },
 ];
 

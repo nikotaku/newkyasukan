@@ -65,10 +65,11 @@ test("3モードの並びは ①俺→②折り返し→③転送", () => {
     ["① 俺", "② 折り返し", "③ 転送"],
   );
   assert.equal(modeLabel("forward"), "③ 転送");
-  // ②折り返しは「受付終了」ではなく「出られない時→ピクルが折り返し」
+  // ②折り返しは「受付終了」ではなく「出られない時用」（390px幅でも切れない7文字）
   const closed = RECEPTION_MODES.find((mode) => mode.target === "closed");
-  assert.equal(closed?.hint, "出られない時→ピクルが折り返し");
+  assert.equal(closed?.hint, "出られない時用");
   assert.doesNotMatch(closed?.hint ?? "", /受付終了/);
+  assert.ok([...(closed?.hint ?? "")].length <= 8);
   // ③転送の補足には転送先番号を出す
   assert.match(RECEPTION_MODES[2].hint, /\+18383129003/);
   assert.equal(FORWARD_NUMBER, "+18383129003");
