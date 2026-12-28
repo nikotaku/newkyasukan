@@ -87,6 +87,8 @@ export function buildSupplyCatalog<T extends SupplyCatalogRow>(
     treatment_amenities: [],
     daily_amenities: [],
     cleaning: [],
+    refill: [],
+    paper: [],
     equipment: [],
     other: [],
   };

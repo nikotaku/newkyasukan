@@ -1,10 +1,19 @@
-export type EquipmentCategoryKey = "treatment_amenities" | "daily_amenities" | "cleaning" | "equipment" | "other";
+export type EquipmentCategoryKey =
+  | "treatment_amenities"
+  | "daily_amenities"
+  | "cleaning"
+  | "refill"
+  | "paper"
+  | "equipment"
+  | "other";
 
-// タブの表示順：施術アメニティ / 日用アメニティ / 掃除用品 / 設備 / その他
+// タブの表示順：施術アメニティ / 日用アメニティ / 掃除用品 / 詰め替え系 / ペーパー系 / 設備 / その他
 export const equipmentCategories: Array<{ key: EquipmentCategoryKey; label: string }> = [
   { key: "treatment_amenities", label: "施術アメニティ" },
   { key: "daily_amenities", label: "日用アメニティ" },
   { key: "cleaning", label: "掃除用品" },
+  { key: "refill", label: "詰め替え系" },
+  { key: "paper", label: "ペーパー系" },
   { key: "equipment", label: "設備" },
   { key: "other", label: "その他" },
 ];
@@ -21,7 +30,14 @@ export function isEquipmentCategoryKey(value: string | null | undefined): value 
 }
 
 export function isSupplyCatalogCategoryKey(value: string | null | undefined): value is SupplyCatalogCategoryKey {
-  return value === "treatment_amenities" || value === "daily_amenities" || value === "cleaning" || value === "other";
+  return (
+    value === "treatment_amenities" ||
+    value === "daily_amenities" ||
+    value === "cleaning" ||
+    value === "refill" ||
+    value === "paper" ||
+    value === "other"
+  );
 }
 
 export function equipmentCategoryLabel(key: EquipmentCategoryKey): string {
@@ -70,6 +86,8 @@ const DAILY_AMENITY_PATTERN =
  */
 export function equipmentCategory(name: string, storedType?: string | null): EquipmentCategoryKey {
   if (isEquipmentCategoryKey(storedType)) return storedType;
+  // 詰め替え系（refill）・ペーパー系（paper）は品名からの自動判定をしない。
+  // 既存の備品を勝手に別タブへ移動させないため、ユーザーが「カテゴリ」セレクトで振り分けた保存値のときだけ使う。
   const normalized = (name || "").normalize("NFKC");
   if (OTHER_PATTERN.test(normalized)) return "other";
   if (APPLIANCE_PATTERN.test(normalized) || FURNITURE_PATTERN.test(normalized)) return "equipment";
