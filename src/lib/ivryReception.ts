@@ -2,7 +2,7 @@
 // DB の public.ivry_reception_settings / get_ivry_reception_state() が返す状態を、画面の言葉と次の操作に直す。
 // モードは3つ:
 //   ① 俺（open）       … ルール③「アプリ呼び出し＋折り返しアナウンス」＝受付中
-//   ② 折り返し（closed）… ルール④「本日の受付終了」＝受付終了の案内（ピクルが着信を折り返す）
+//   ② 折り返し（closed）… ルール④「出られない時→折り返し」＝「ただいま電話に出ることができません。すぐに折り返しお電話いたします」と案内してピクルが折り返す
 //   ③ 転送（forward）   … ルール⑤「転送（+18383129003）」へ直接転送
 // 状態は open / closed / forward のほか、switching（切り替え中）／error（失敗・不明）がある。
 
@@ -42,7 +42,7 @@ export interface ReceptionMode {
 /** 3モードの並び順（画面のボタンはこの順に横並び） */
 export const RECEPTION_MODES: readonly ReceptionMode[] = [
   { target: "open", badge: "①", title: "俺", label: "① 俺", hint: "受付中（アプリ呼び出し）" },
-  { target: "closed", badge: "②", title: "折り返し", label: "② 折り返し", hint: "受付終了→ピクルが折り返し" },
+  { target: "closed", badge: "②", title: "折り返し", label: "② 折り返し", hint: "出られない時→ピクルが折り返し" },
   { target: "forward", badge: "③", title: "転送", label: "③ 転送", hint: `${FORWARD_NUMBER} へ直接転送` },
 ];
 
@@ -115,7 +115,7 @@ export function receptionConfirmMessage(
     return `① 俺（受付中）に切り替えます。\nIVRy（050-1721-2589）を ${rule}「アプリ呼び出し＋折り返しアナウンス」に切り替えます。`;
   }
   if (target === "closed") {
-    return `② 折り返し（本日の受付終了）に切り替えます。\nIVRy（050-1721-2589）を ${rule}「本日の受付終了」に切り替えます。`;
+    return `② 折り返し（出られない時→ピクルが折り返し）に切り替えます。\nIVRy（050-1721-2589）を ${rule}「出られない時→折り返し」に切り替えます。\n電話には「ただいま電話に出ることができません。すぐに折り返しお電話いたします」と流れます。`;
   }
   return `③ 転送に切り替えます。\nIVRy（050-1721-2589）を ${rule}「転送（${FORWARD_NUMBER}）」へ直接転送する設定に切り替えます。`;
 }

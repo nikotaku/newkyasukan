@@ -65,6 +65,10 @@ test("3モードの並びは ①俺→②折り返し→③転送", () => {
     ["① 俺", "② 折り返し", "③ 転送"],
   );
   assert.equal(modeLabel("forward"), "③ 転送");
+  // ②折り返しは「受付終了」ではなく「出られない時→ピクルが折り返し」
+  const closed = RECEPTION_MODES.find((mode) => mode.target === "closed");
+  assert.equal(closed?.hint, "出られない時→ピクルが折り返し");
+  assert.doesNotMatch(closed?.hint ?? "", /受付終了/);
   // ③転送の補足には転送先番号を出す
   assert.match(RECEPTION_MODES[2].hint, /\+18383129003/);
   assert.equal(FORWARD_NUMBER, "+18383129003");
@@ -103,8 +107,11 @@ test("確認文言は3モードそれぞれの名前・ルール名・転送先�
 
   const close = receptionConfirmMessage("closed", status);
   assert.match(close, /② 折り返し/);
+  assert.match(close, /出られない時→ピクルが折り返し/);
   assert.match(close, /ルール④/);
   assert.match(close, /050-1721-2589/);
+  assert.match(close, /ただいま電話に出ることができません。すぐに折り返しお電話いたします/);
+  assert.doesNotMatch(close, /受付終了/);
 
   const forward = receptionConfirmMessage("forward", status);
   assert.match(forward, /③ 転送/);
