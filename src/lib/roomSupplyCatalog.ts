@@ -4,7 +4,7 @@
  */
 import {
   equipmentCategory,
-  isEquipmentCategoryKey,
+  storedEquipmentCategory,
   type EquipmentCategoryKey,
 } from "./equipmentCategory.ts";
 
@@ -29,11 +29,12 @@ export interface SortOrderEntry {
 /**
  * 1品名ぶんの行（全ルーム分）をまとめ、所属する区分を1つに決める。
  * DBに新しい区分キーが保存されていれば保存値を最優先し、旧区分の値しかなければ品名から判定する。
+ * 旧「その他」の保存値は設備として読み替える。
  */
 export function supplyItemCategory<T extends SupplyCatalogRow>(supplies: T[]): EquipmentCategoryKey {
   const stored = supplies
-    .map((row) => row.category)
-    .filter((value): value is EquipmentCategoryKey => isEquipmentCategoryKey(value));
+    .map((row) => storedEquipmentCategory(row.category))
+    .filter((value): value is EquipmentCategoryKey => value !== null);
   if (stored.length > 0) {
     // ルームによって保存値が食い違う場合は、最も多い値（同数なら先頭）を使う
     let best = stored[0];
@@ -90,7 +91,6 @@ export function buildSupplyCatalog<T extends SupplyCatalogRow>(
     refill: [],
     paper: [],
     equipment: [],
-    other: [],
   };
   for (const [name, supplies] of groups) {
     const category = supplyItemCategory(supplies);

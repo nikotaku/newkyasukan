@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
+  equipmentCategories,
   equipmentCategoryLabel,
-  isSupplyCatalogCategoryKey,
-  supplyCatalogCategories,
-  type SupplyCatalogCategoryKey,
+  isEquipmentCategoryKey,
+  type EquipmentCategoryKey,
 } from "@/lib/equipmentCategory";
 import {
   applySortOrderToRows,
@@ -75,8 +75,10 @@ interface LegacyInventoryItem {
 interface RoomSupplyCatalogProps {
   storeId: string | null;
   rooms: RoomOption[];
-  category: SupplyCatalogCategoryKey;
+  category: EquipmentCategoryKey;
   label: string;
+  /** 追加ボタンの文言（省略時は「{label}を追加」）。設備タブでは設備本体の追加ボタンと区別するために使う */
+  addLabel?: string;
   legacyInventory?: LegacyInventoryItem[];
 }
 
@@ -91,7 +93,7 @@ interface DragState {
 
 const ROOM_ORDER = ["華月", "朧月", "艶月"];
 
-export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInventory = [] }: RoomSupplyCatalogProps) {
+export function RoomSupplyCatalog({ storeId, rooms, category, label, addLabel, legacyInventory = [] }: RoomSupplyCatalogProps) {
   const [rows, setRows] = useState<SupplyRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -139,7 +141,7 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
     const { data, error } = await supabase.from("room_supplies").select("*").eq("store_id", storeId).order("name");
     if (error) {
       setFailed(true);
-      toast.error("ルーム別の消耗品を読み込めませんでした");
+      toast.error("ルーム別の在庫を読み込めませんでした");
     } else {
       setRows((data || []) as unknown as SupplyRow[]);
     }
@@ -265,7 +267,8 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
   };
 
   // カテゴリの振り分け：全ルームの同じ品名の行をまとめて別カテゴリへ移動する
-  const changeItemCategory = async (name: string, target: SupplyCatalogCategoryKey, undoCategory?: SupplyCatalogCategoryKey) => {
+  // 設備へ移すと設備タブのルーム別在庫カタログ側に表示される（設備は消耗品ではないので設備タブに消耗品の見出しは出さない）。
+  const changeItemCategory = async (name: string, target: EquipmentCategoryKey, undoCategory?: EquipmentCategoryKey) => {
     if (!storeId) { toast.error("店舗情報を取得できませんでした"); return; }
     setMovingName(name);
     setRows(previous => previous.map(row => (row.name === name ? { ...row, category: target } : row)));
@@ -497,7 +500,7 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
       </div>
       <Button size="sm" className="h-8 text-xs" onClick={() => setShowAddForm(open => !open)} disabled={loading || failed || busy}>
         {showAddForm ? <X size={14} className="mr-1" /> : <Plus size={14} className="mr-1" />}
-        {showAddForm ? "追加を閉じる" : `${label}を追加`}
+        {showAddForm ? "追加を閉じる" : addLabel ?? `${label}を追加`}
       </Button>
     </div>
 
@@ -516,7 +519,7 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
       </CardContent>
     </Card>}
 
-    {loading ? <div className="py-12 text-center text-sm text-muted-foreground"><Loader2 size={18} className="mr-2 inline animate-spin" />読み込み中...</div> : failed ? <p role="alert" className="rounded-lg border p-4 text-sm text-destructive">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">登録されている{label}はありません。<div className="mt-2"><Button size="sm" variant="outline" onClick={() => setShowAddForm(true)}>＋ {label}を追加する</Button></div></CardContent></Card> : <div className={`space-y-2 ${draggingName ? "select-none" : ""}`}>
+    {loading ? <div className="py-12 text-center text-sm text-muted-foreground"><Loader2 size={18} className="mr-2 inline animate-spin" />読み込み中...</div> : failed ? <p role="alert" className="rounded-lg border p-4 text-sm text-destructive">読み込みに失敗しました。ページを再読み込みしてください。</p> : items.length === 0 ? <Card><CardContent className="py-10 text-center text-sm text-muted-foreground">登録されている{label}はありません。<div className="mt-2"><Button size="sm" variant="outline" onClick={() => setShowAddForm(true)}>＋ {addLabel ?? `${label}を追加する`}</Button></div></CardContent></Card> : <div className={`space-y-2 ${draggingName ? "select-none" : ""}`}>
       {items.map(item => {
         const isDragging = draggingName === item.name;
         const consumptionState = supplyConsumptionState(item.supplies);
@@ -568,13 +571,13 @@ export function RoomSupplyCatalog({ storeId, rooms, category, label, legacyInven
                           disabled={movingName === item.name || draggingName !== null}
                           onChange={event => {
                             const next = event.target.value;
-                            if (isSupplyCatalogCategoryKey(next) && next !== category) {
+                            if (isEquipmentCategoryKey(next) && next !== category) {
                               void changeItemCategory(item.name, next, category);
                             }
                           }}
                           className="h-6 rounded border bg-background px-1 text-[11px] font-semibold text-foreground disabled:opacity-60"
                         >
-                          {supplyCatalogCategories.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+                          {equipmentCategories.map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
                         </select>
                       </label>
                       {isKyuekiSupplyItem(item.name) ? (

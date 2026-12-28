@@ -107,16 +107,11 @@ const QUICK_PRESETS: Record<string, Array<{ name: string; unit: string }>> = {
     { name: "キッチンペーパー", unit: "本" },
     { name: "ペーパータオル", unit: "個" },
   ],
-  other: [
-    { name: "出迎え衣装", unit: "着" },
-    { name: "ベビードール", unit: "着" },
-    { name: "封筒", unit: "枚" },
-  ],
 };
 
 const COMMON_UNITS = ["個", "本", "枚", "リットル", "袋", "箱", "着", "台"];
 
-// ルームごとの在庫カタログ（room_supplies）で管理する区分（施術アメニティ・日用アメニティ・掃除用品・詰め替え系・ペーパー系・その他）
+// ルームごとの在庫カタログ（room_supplies）で管理する消耗品の区分（施術アメニティ・日用アメニティ・掃除用品・詰め替え系・ペーパー系）
 const isPerRoomSupplyCategory = (category: string): category is SupplyCatalogCategoryKey =>
   isSupplyCatalogCategoryKey(category);
 
@@ -153,8 +148,6 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
   const [roomFilter, setRoomFilter] = useState(searchParams.get("room") || "all");
   const [loadError, setLoadError] = useState(false);
   const [updatingQuantityId, setUpdatingQuantityId] = useState<string | null>(null);
-  // 種類（消耗品／常設品）の切り替えフィルター
-  const [kindFilter, setKindFilter] = useState<"all" | EquipmentKind>("all");
   // 追加・編集モーダルでユーザーが区分を手動で切り替えたか
   const [kindTouched, setKindTouched] = useState(false);
 
@@ -307,8 +300,8 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
     setFormData({
       ...emptyForm(),
       category: itemType,
-      // 現在の絞り込み（消耗品／常設品）を優先し、なければタブに応じた既定値
-      kind: kindFilter !== "all" ? kindFilter : defaultEquipmentKind("", itemType),
+      // 設備は常設品のみ（設備に消耗品はない）
+      kind: itemType === "equipment" ? "fixed" : defaultEquipmentKind("", itemType),
       room_id: defaultRoomId,
     });
     setFormType(itemType);
@@ -393,10 +386,12 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
       return;
     }
     setSaving(true);
-    const kind = formData.kind || defaultEquipmentKind(formData.name, formData.category || itemType);
+    const category = formData.category || itemType;
+    // 設備は消耗品ではないので常設品（fixed）で保存する
+    const kind: EquipmentKind = category === "equipment" ? "fixed" : formData.kind || defaultEquipmentKind(formData.name, category);
     const custom_fields = equipmentFields(formData.customFields, formData.room_id, formData.shared, kind);
     const payload = {
-      item_type: formData.category || itemType,
+      item_type: category,
       store_id: storeId,
       name: formData.name.trim(),
       quantity: formData.quantity,
@@ -456,28 +451,6 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
     return map;
   }, [items]);
 
-  // 「種類で絞り込み」ボタン用: 現在のタブ・ルーム条件での消耗品／常設品の件数
-  const kindCounts = useMemo(() => {
-    const counts: Record<"all" | EquipmentKind, number> = { all: 0, consumable: 0, fixed: 0 };
-    if (activeTab === "rooms" || isPerRoomSupplyCategory(activeTab)) return counts;
-    for (const item of items) {
-      const category = equipmentCategory(item.name, item.item_type);
-      if (category !== activeTab) continue;
-      if (roomFilter !== "all") {
-        if (
-          roomFilter === "unassigned"
-            ? !!equipmentRoomId(item)
-            : !(equipmentRoomId(item) === roomFilter || sharedRooms(item).includes(roomFilter))
-        ) {
-          continue;
-        }
-      }
-      counts.all += 1;
-      counts[equipmentKind(item, category)] += 1;
-    }
-    return counts;
-  }, [items, activeTab, roomFilter]);
-
   // 各ルームごとの総アイテム数
   const roomItemCountMap = useMemo(() => {
     const map: Record<string, number> = {};
@@ -494,12 +467,14 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
   // どのスクロール位置の編集ボタンからでも画面内に開くよう、タブ内の先頭ではなくモーダル（Dialog）で表示する
   const renderForm = (itemType: string) => {
     const presets = QUICK_PRESETS[itemType] || [];
+    // 設備は常設品のみ（消耗品の区分選択肢を出さない）
+    const isEquipment = (formData.category || itemType) === "equipment";
     return (
       <>
         <DialogHeader className="border-b pb-3 pr-8 text-left">
           <DialogTitle className="font-bold text-base flex items-center gap-1.5">
             <Sparkles size={16} className="text-primary" />
-            {editingId ? "備品を編集" : "備品・消耗品を追加"}
+            {editingId ? (isEquipment ? "設備を編集" : "備品を編集") : isEquipment ? "設備を追加" : "備品・消耗品を追加"}
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-4">
@@ -556,11 +531,21 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                 className="mt-1 block w-full rounded-md border bg-background p-2 text-sm"
                 value={formData.category || itemType}
                 onChange={(e) =>
-                  setFormData((prev) => ({
-                    ...prev,
-                    category: e.target.value,
-                    kind: !editingId && !kindTouched ? defaultEquipmentKind(prev.name, e.target.value) : prev.kind,
-                  }))
+                  setFormData((prev) => {
+                    const nextCategory = e.target.value;
+                    // 設備を選んだら常設品に固定。設備から別の区分へ変えたら品名から判定し直す
+                    if (nextCategory === "equipment") {
+                      return { ...prev, category: nextCategory, kind: "fixed" };
+                    }
+                    if (prev.category === "equipment") {
+                      return { ...prev, category: nextCategory, kind: defaultEquipmentKind(prev.name, nextCategory) };
+                    }
+                    return {
+                      ...prev,
+                      category: nextCategory,
+                      kind: !editingId && !kindTouched ? defaultEquipmentKind(prev.name, nextCategory) : prev.kind,
+                    };
+                  })
                 }
               >
                 {ITEM_TYPES.map((t) => (
@@ -572,7 +557,8 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
             </div>
           </div>
 
-          {/* 区分（消耗品 / 常設品） */}
+          {/* 区分（消耗品 / 常設品）。設備は消耗品ではないので出さない */}
+          {!isEquipment && (
           <div>
             <Label className="text-xs font-semibold">区分</Label>
             <div className="mt-1 grid grid-cols-2 gap-1.5">
@@ -602,6 +588,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
               })}
             </div>
           </div>
+          )}
 
           {/* 品名 */}
           <div>
@@ -1133,46 +1120,6 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
           </div>
         </div>}
 
-        {/* 種類（消耗品／常設品）の切り替えフィルター（ルーム絞り込みのすぐ下・消耗品を扱うタブを除く） */}
-        {activeTab !== "rooms" && !isPerRoomSupplyCategory(activeTab) && (
-          <div className="mb-4">
-            <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-              種類で絞り込み
-            </span>
-            <div className="flex gap-1.5 mt-1.5">
-              {([
-                { key: "all", label: "すべて" },
-                { key: "consumable", label: "消耗品" },
-                { key: "fixed", label: "常設品" },
-              ] as Array<{ key: "all" | EquipmentKind; label: string }>).map((opt) => {
-                const selected = kindFilter === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    aria-pressed={selected}
-                    className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-full text-xs font-semibold transition-all border ${
-                      selected
-                        ? "bg-primary text-primary-foreground border-primary shadow-sm"
-                        : "bg-muted/50 hover:bg-muted text-foreground border-transparent"
-                    }`}
-                    onClick={() => setKindFilter(opt.key)}
-                  >
-                    <span>{opt.label}</span>
-                    <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
-                      selected
-                        ? "bg-primary-foreground/20 text-primary-foreground"
-                        : "bg-background text-muted-foreground border"
-                    }`}>
-                      {kindCounts[opt.key]}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
         {/* 3. メインタブ（ルーム設定 ＆ 各備品カテゴリ） */}
         <Tabs
           value={activeTab}
@@ -1237,50 +1184,38 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                 </TabsContent>
               );
             }
-            const listLabel = key === "other" ? "その他の備品" : label;
-            const appliesRoomFilter = !isPerRoomSupplyCategory(key);
-            // 絞り込みアイテム（ルーム×種類）。「その他」はカタログ側と同じ品名を除いて二重表示を防ぐ
+            // 設備（旧「その他」は設備へ統合済み）。設備に消耗品はないので常設品のみを表示する。
+            const listLabel = label;
+            // ルーム別在庫カタログ（room_supplies）に同じ品名があるものは、上のカタログ側で管理するため一覧から除く（二重表示を防ぐ）
             const roomMatchedItems = items.filter(
               (i) =>
                 equipmentCategory(i.name, i.item_type) === key &&
-                (key !== "other" || !supplyNames.has(i.name.trim())) &&
-                (!appliesRoomFilter ||
-                  roomFilter === "all" ||
+                !supplyNames.has(i.name.trim()) &&
+                (roomFilter === "all" ||
                   (roomFilter === "unassigned"
                     ? !equipmentRoomId(i)
                     : equipmentRoomId(i) === roomFilter || sharedRooms(i).includes(roomFilter)))
             );
-            const typeItems = roomMatchedItems.filter(
-              (i) =>
-                kindFilter === "all" ||
-                equipmentKind(i, equipmentCategory(i.name, i.item_type)) === kindFilter
-            );
-            const consumableItems = typeItems.filter(
-              (i) => equipmentKind(i, equipmentCategory(i.name, i.item_type)) === "consumable"
-            );
-            const fixedItems = typeItems.filter(
-              (i) => equipmentKind(i, equipmentCategory(i.name, i.item_type)) === "fixed"
-            );
+            const fixedItems = roomMatchedItems;
             return (
               <TabsContent key={key} value={key} className="space-y-3">
-                {/* その他は、スリッパ・スリッパラック等をルーム別在庫カタログで管理する */}
-                {key === "other" && (
-                  <RoomSupplyCatalog
-                    storeId={storeId}
-                    rooms={rooms}
-                    category="other"
-                    label="その他"
-                    legacyInventory={items
-                      .filter(item => equipmentCategory(item.name, item.item_type) === "other")
-                      .map(({ name, quantity, unit }) => ({ name, quantity, unit }))}
-                  />
-                )}
+                {/* ルーム別在庫カタログで管理している設備（旧「その他」のスリッパラック・タオル等を含む） */}
+                <RoomSupplyCatalog
+                  storeId={storeId}
+                  rooms={rooms}
+                  category={key}
+                  label={label}
+                  addLabel="ルーム別の品目を追加"
+                  legacyInventory={items
+                    .filter(item => equipmentCategory(item.name, item.item_type) === key)
+                    .map(({ name, quantity, unit }) => ({ name, quantity, unit }))}
+                />
 
                 {/* 追加ボタン */}
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-muted-foreground">
-                    {roomFilter === "all" || !appliesRoomFilter ? "全ルーム" : rooms.find((r) => r.id === roomFilter)?.name || "共通"}の{listLabel}：
-                    <strong className="text-foreground ml-1">{typeItems.length}件</strong>
+                    {roomFilter === "all" ? "全ルーム" : rooms.find((r) => r.id === roomFilter)?.name || "共通"}の{listLabel}：
+                    <strong className="text-foreground ml-1">{fixedItems.length}件</strong>
                   </span>
                   <Button
                     size="sm"
@@ -1293,7 +1228,7 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                   </Button>
                 </div>
 
-                {/* アイテム一覧 */}
+                {/* アイテム一覧（設備は常設品のみ） */}
                 {loading ? (
                   <div className="py-12 text-center text-muted-foreground text-sm">
                     <Loader2 size={18} className="animate-spin inline mr-2" />
@@ -1306,12 +1241,10 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                       再読み込み
                     </Button>
                   </p>
-                ) : typeItems.length === 0 ? (
+                ) : fixedItems.length === 0 ? (
                   <Card>
                     <CardContent className="py-10 text-center text-muted-foreground text-sm">
-                      {kindFilter === "all"
-                        ? `登録されている${listLabel}はありません`
-                        : `条件に合う${listLabel}（${kindFilter === "consumable" ? "消耗品" : "常設品"}）はありません`}
+                      登録されている{listLabel}はありません
                       <div className="mt-2">
                         <Button size="sm" variant="outline" onClick={() => openAdd(key)}>
                           ＋ {listLabel}を追加する
@@ -1321,13 +1254,12 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
                   </Card>
                 ) : (
                   <div className="space-y-4">
-                    {consumableItems.length > 0 && renderKindSection("consumable", consumableItems)}
-                    {fixedItems.length > 0 && renderKindSection("fixed", fixedItems)}
+                    {renderKindSection("fixed", fixedItems)}
                   </div>
                 )}
 
                 {/* 4. 過去の在庫補充マニュアル・収納番号一覧（旧room_suppliesを折りたたみで格納） */}
-                {key !== "other" && roomFilter !== "unassigned" && (
+                {roomFilter !== "unassigned" && (
                   <details className="mt-6 rounded-lg border bg-muted/20 p-3 text-xs">
                     <summary className="font-semibold cursor-pointer text-muted-foreground hover:text-foreground">
                       ▼ 過去の在庫補充マニュアル・収納番号一覧（配置案）

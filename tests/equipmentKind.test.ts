@@ -59,3 +59,24 @@ test("複数ルーム共有でも __kind は残る", () => {
   assert.deepEqual(fields, { __kind: "fixed", __shared_rooms: "room-1,room-2" });
   assert.equal(equipmentKind({ name: "何か", custom_fields: fields }), "fixed");
 });
+
+test("設備区分（旧その他を含む）は消耗品扱いしない：保存済みの __kind が consumable でも常設品として扱う", () => {
+  // 設備に消耗品はない。DBの __kind は消さず、表示・集計上だけ常設品にする
+  assert.equal(
+    equipmentKind({ name: "封筒", item_type: "equipment", custom_fields: { __kind: "consumable" } }),
+    "fixed"
+  );
+  assert.equal(
+    equipmentKind({ name: "封筒", item_type: "other", custom_fields: null }),
+    "fixed"
+  );
+  assert.equal(
+    equipmentKind({ name: "封筒", item_type: "consumables", custom_fields: null }, "equipment"),
+    "fixed"
+  );
+  // 設備以外の区分では従来どおり保存済みの __kind を優先する
+  assert.equal(
+    equipmentKind({ name: "封筒", item_type: "checkout", custom_fields: { __kind: "consumable" } }),
+    "consumable"
+  );
+});

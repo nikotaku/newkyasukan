@@ -22,36 +22,35 @@ function roomRows(name: string, category: string | null, sortOrder: number | nul
   }));
 }
 
-test("1品名は保存された区分を最優先して1つの区分にだけ入る", () => {
+test("1品名は保存された区分を最優先して1つの区分にだけ入る（旧その他は設備へ）", () => {
   const rows = [
     ...roomRows("カビキラー", "備品"), // 旧区分の保存値 → 品名判定（掃除用品）
-    ...roomRows("スリッパ①", "amenities"), // 旧区分の保存値 → 品名判定（その他）
-    ...roomRows("アルコール", "cleaning"), // 掃除用品になった正式キー
+    ...roomRows("スリッパ①", "amenities"), // 旧区分の保存値 → 品名判定（設備）
+    ...roomRows("アルコール", "cleaning"), // 掃除用品の正式キー
     ...roomRows("何か新しい品目", "daily_amenities"), // 新区分の保存値（品名判定に負けない）
-    ...roomRows("オリジナル洗剤", "other"), // 洗剤でも保存値の「その他」が優先
+    ...roomRows("オリジナル洗剤", "other"), // 旧「その他」の保存値 → 設備（洗剤でも設備として確実に表示）
   ];
   const catalog = buildSupplyCatalog(rows);
 
   assert.deepEqual(catalog.cleaning.map((item) => item.name), ["アルコール", "カビキラー"]);
-  assert.deepEqual(catalog.other.map((item) => item.name), ["オリジナル洗剤", "スリッパ①"]);
+  assert.deepEqual(catalog.equipment.map((item) => item.name), ["オリジナル洗剤", "スリッパ①"]);
   assert.deepEqual(catalog.daily_amenities.map((item) => item.name), ["何か新しい品目"]);
   assert.equal(catalog.treatment_amenities.length, 0);
-  assert.equal(catalog.equipment.length, 0);
   assert.equal(catalog.refill.length, 0);
   assert.equal(catalog.paper.length, 0);
 
-  // どの品名も合計で1回だけ出てくる
-  const all = [
-    ...catalog.treatment_amenities,
-    ...catalog.daily_amenities,
-    ...catalog.cleaning,
-    ...catalog.refill,
-    ...catalog.paper,
-    ...catalog.equipment,
-    ...catalog.other,
-  ];
+  // どの品名も合計で1回だけ出てくる（その他のバケットはもうない）
+  const all = Object.values(catalog).flat();
   assert.equal(all.length, 5);
   assert.equal(new Set(all.map((item) => item.name)).size, 5);
+  assert.deepEqual(Object.keys(catalog).sort(), [
+    "cleaning",
+    "daily_amenities",
+    "equipment",
+    "paper",
+    "refill",
+    "treatment_amenities",
+  ]);
 });
 
 test("詰め替え系・ペーパー系は保存された区分で1タブにだけ入る（既存の旧保存値は移動しない）", () => {
@@ -71,17 +70,9 @@ test("詰め替え系・ペーパー系は保存された区分で1タブにだ�
   // リンス詰め替え・ティッシュは品名判定（日用アメニティ）のまま
   assert.deepEqual(catalog.daily_amenities.map((item) => item.name), ["ティッシュ", "リンス詰め替え"]);
   assert.equal(catalog.cleaning.length, 0);
-  assert.equal(catalog.other.length, 0);
+  assert.equal(catalog.equipment.length, 0);
 
-  const all = [
-    ...catalog.treatment_amenities,
-    ...catalog.daily_amenities,
-    ...catalog.cleaning,
-    ...catalog.refill,
-    ...catalog.paper,
-    ...catalog.equipment,
-    ...catalog.other,
-  ];
+  const all = Object.values(catalog).flat();
   assert.equal(all.length, 6);
   assert.equal(new Set(all.map((item) => item.name)).size, 6);
 });
@@ -120,16 +111,52 @@ test("保存値がどれも旧区分なら品名から判定し、行が分か�
   assert.equal(supplyItemCategory(rows), "cleaning");
 });
 
-test("区分の振り分けを保存したら、移動先の区分にだけ出る", () => {
+test("旧「その他」の品目（スリッパラック・タオル・封筒）と旧区分値は設備のバケットにまとまる", () => {
+  const catalog = buildSupplyCatalog([
+    ...roomRows("スリッパラック❶", "other"),
+    ...roomRows("スリッパラック❷", "amenities"),
+    ...roomRows("バスタオル", "備品"),
+    ...roomRows("フェイスタオル", "備品"),
+    ...roomRows("封筒", "other"),
+    ...roomRows("オイルウォーマー", "amenities"),
+  ]);
+  assert.deepEqual(catalog.equipment.map((item) => item.name), [
+    "オイルウォーマー",
+    "スリッパラック❶",
+    "スリッパラック❷",
+    "バスタオル",
+    "フェイスタオル",
+    "封筒",
+  ]);
+  // 他のバケットには流れない
+  assert.equal(catalog.treatment_amenities.length, 0);
+  assert.equal(catalog.daily_amenities.length, 0);
+  assert.equal(catalog.cleaning.length, 0);
+  assert.equal(catalog.refill.length, 0);
+  assert.equal(catalog.paper.length, 0);
+});
+
+test("区分の振り分けを保存したら、移動先の区分にだけ出る（設備への移動も可）", () => {
   const original = roomRows("カビキラー", "cleaning");
   assert.equal(buildSupplyCatalog(original).cleaning.length, 1);
-  assert.equal(buildSupplyCatalog(original).other.length, 0);
+  assert.equal(buildSupplyCatalog(original).equipment.length, 0);
 
-  // 全ルーム分の category を other へ更新（eq("store_id").eq("name") の一括更新と同じ結果）
-  const moved = original.map((row) => ({ ...row, category: "other" }));
+  // 全ルーム分の category を equipment へ更新（eq("store_id").eq("name") の一括更新と同じ結果）
+  const moved = original.map((row) => ({ ...row, category: "equipment" }));
   const catalog = buildSupplyCatalog(moved);
   assert.equal(catalog.cleaning.length, 0);
-  assert.deepEqual(catalog.other.map((item) => item.name), ["カビキラー"]);
+  assert.deepEqual(catalog.equipment.map((item) => item.name), ["カビキラー"]);
+
+  // 旧「その他」の保存値（other）へ移しても設備として表示される（欠損しない）
+  const movedLegacy = original.map((row) => ({ ...row, category: "other" }));
+  const legacyCatalog = buildSupplyCatalog(movedLegacy);
+  assert.equal(legacyCatalog.cleaning.length, 0);
+  assert.deepEqual(legacyCatalog.equipment.map((item) => item.name), ["カビキラー"]);
+
+  // 元に戻すと掃除用品へ戻る
+  const restored = moved.map((row) => ({ ...row, category: "cleaning" }));
+  assert.equal(buildSupplyCatalog(restored).equipment.length, 0);
+  assert.deepEqual(buildSupplyCatalog(restored).cleaning.map((item) => item.name), ["カビキラー"]);
 });
 
 test("並び順：sort_order が入っている品名が数字順で先、未設定（null）は品名順で後ろ", () => {
