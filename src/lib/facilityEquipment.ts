@@ -26,11 +26,16 @@ const FIXED_PATTERN =
 const CONSUMABLE_PATTERN =
   /封筒|オイル|極液|紙パン|スポンジ|マウスウォッシュ|シャンプー|リンス|ソープ|ティッシュ|トイレットペーパー|ハンドペーパー|ペーパー|紙コップ|洗剤|柔軟剤|カビ|ゴミ袋|コロコロ|ジェルボール|アルコール|フローリング|クイックル|ワイパー|シート|詰め?替え|替え|領収書|伝票|レシート|用紙|おしぼり|ウェット|ローション|パウダー|綿棒|コットン|爪やすり|カミソリ|歯ブラシ|水\(|水（|[0-9]L\b/i;
 
+// 設備は消耗品ではないので、設備区分（旧「その他」を含む）は常に常設品として扱う。
+const isEquipmentCategory = (category: string | null | undefined) => category === "equipment" || category === "other";
+
 /**
  * 区分（__kind）が未設定のアイテムを、品名と分類から自動で判定する。
  * 例: 封筒 → 消耗品、レジBOX / 釣り銭入れ / マッキーペン / スリッパラック → 常設品
+ * 設備区分のアイテムは品名に関わらず常設品（設備に消耗品はない）。
  */
 export function defaultEquipmentKind(name: string, category?: string | null): EquipmentKind {
+  if (isEquipmentCategory(category)) return "fixed";
   const normalized = (name || "").normalize("NFKC");
   if (FIXED_PATTERN.test(normalized)) return "fixed";
   if (CONSUMABLE_PATTERN.test(normalized)) return "consumable";
@@ -54,9 +59,12 @@ export function equipmentKind(
   item: { name: string; item_type?: string | null; custom_fields: Record<string, string> | null },
   category?: string | null
 ): EquipmentKind {
+  const effectiveCategory = category ?? item.item_type ?? null;
+  // 設備区分は保存済みの __kind が残っていても表示・集計上は常設品として扱う（DBの値は消さない）
+  if (isEquipmentCategory(effectiveCategory)) return "fixed";
   const stored = storedEquipmentKind(item);
   if (stored) return stored;
-  return defaultEquipmentKind(item.name, category ?? item.item_type ?? null);
+  return defaultEquipmentKind(item.name, effectiveCategory);
 }
 
 export function equipmentProperties(fields: Record<string, string> | null): Record<string, string> {
