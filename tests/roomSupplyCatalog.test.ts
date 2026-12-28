@@ -37,11 +37,74 @@ test("1品名は保存された区分を最優先して1つの区分にだけ入
   assert.deepEqual(catalog.daily_amenities.map((item) => item.name), ["何か新しい品目"]);
   assert.equal(catalog.treatment_amenities.length, 0);
   assert.equal(catalog.equipment.length, 0);
+  assert.equal(catalog.refill.length, 0);
+  assert.equal(catalog.paper.length, 0);
 
   // どの品名も合計で1回だけ出てくる
-  const all = [...catalog.treatment_amenities, ...catalog.daily_amenities, ...catalog.cleaning, ...catalog.equipment, ...catalog.other];
+  const all = [
+    ...catalog.treatment_amenities,
+    ...catalog.daily_amenities,
+    ...catalog.cleaning,
+    ...catalog.refill,
+    ...catalog.paper,
+    ...catalog.equipment,
+    ...catalog.other,
+  ];
   assert.equal(all.length, 5);
   assert.equal(new Set(all.map((item) => item.name)).size, 5);
+});
+
+test("詰め替え系・ペーパー系は保存された区分で1タブにだけ入る（既存の旧保存値は移動しない）", () => {
+  const rows = [
+    ...roomRows("シャンプー詰め替え", "refill"),
+    ...roomRows("ボディソープ詰め替え", "refill"),
+    ...roomRows("トイレットペーパー", "paper"),
+    ...roomRows("ハンドペーパー", "paper"),
+    // 旧保存値（備品）のままの既存品は従来の判定のまま
+    ...roomRows("リンス詰め替え", "備品"),
+    ...roomRows("ティッシュ", "備品"),
+  ];
+  const catalog = buildSupplyCatalog(rows);
+
+  assert.deepEqual(catalog.refill.map((item) => item.name), ["シャンプー詰め替え", "ボディソープ詰め替え"]);
+  assert.deepEqual(catalog.paper.map((item) => item.name), ["トイレットペーパー", "ハンドペーパー"]);
+  // リンス詰め替え・ティッシュは品名判定（日用アメニティ）のまま
+  assert.deepEqual(catalog.daily_amenities.map((item) => item.name), ["ティッシュ", "リンス詰め替え"]);
+  assert.equal(catalog.cleaning.length, 0);
+  assert.equal(catalog.other.length, 0);
+
+  const all = [
+    ...catalog.treatment_amenities,
+    ...catalog.daily_amenities,
+    ...catalog.cleaning,
+    ...catalog.refill,
+    ...catalog.paper,
+    ...catalog.equipment,
+    ...catalog.other,
+  ];
+  assert.equal(all.length, 6);
+  assert.equal(new Set(all.map((item) => item.name)).size, 6);
+});
+
+test("詰め替え系・ペーパー系への振り分けを保存したら、移動先のタブにだけ出る", () => {
+  const original = roomRows("シャンプー詰め替え", "daily_amenities");
+  assert.equal(buildSupplyCatalog(original).daily_amenities.length, 1);
+  assert.equal(buildSupplyCatalog(original).refill.length, 0);
+
+  // 全ルーム分の category を refill へ更新（セレクトでの振り分けと同じ）
+  const moved = original.map((row) => ({ ...row, category: "refill" }));
+  const catalog = buildSupplyCatalog(moved);
+  assert.equal(catalog.daily_amenities.length, 0);
+  assert.deepEqual(catalog.refill.map((item) => item.name), ["シャンプー詰め替え"]);
+
+  // paper への振り分けも同様（元に戻す操作で daily_amenities へ戻る）
+  const movedPaper = roomRows("ティッシュ", "daily_amenities").map((row) => ({ ...row, category: "paper" }));
+  const paperCatalog = buildSupplyCatalog(movedPaper);
+  assert.equal(paperCatalog.daily_amenities.length, 0);
+  assert.deepEqual(paperCatalog.paper.map((item) => item.name), ["ティッシュ"]);
+  const restored = movedPaper.map((row) => ({ ...row, category: "daily_amenities" }));
+  assert.equal(buildSupplyCatalog(restored).paper.length, 0);
+  assert.deepEqual(buildSupplyCatalog(restored).daily_amenities.map((item) => item.name), ["ティッシュ"]);
 });
 
 test("保存値がどれも旧区分なら品名から判定し、行が分かれていても1つの品目としてまとまる", () => {

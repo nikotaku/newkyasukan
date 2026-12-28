@@ -94,6 +94,19 @@ const QUICK_PRESETS: Record<string, Array<{ name: string; unit: string }>> = {
     { name: "ゴミ袋", unit: "枚" },
     { name: "キッチン用ネット", unit: "枚" },
   ],
+  refill: [
+    { name: "ボディソープ詰め替え", unit: "本" },
+    { name: "ハンドソープ詰め替え", unit: "本" },
+    { name: "シャンプー詰め替え", unit: "本" },
+    { name: "リンス詰め替え", unit: "本" },
+  ],
+  paper: [
+    { name: "ティッシュ", unit: "箱" },
+    { name: "トイレットペーパー", unit: "個" },
+    { name: "ハンドペーパー", unit: "個" },
+    { name: "キッチンペーパー", unit: "本" },
+    { name: "ペーパータオル", unit: "個" },
+  ],
   other: [
     { name: "出迎え衣装", unit: "着" },
     { name: "ベビードール", unit: "着" },
@@ -103,7 +116,7 @@ const QUICK_PRESETS: Record<string, Array<{ name: string; unit: string }>> = {
 
 const COMMON_UNITS = ["個", "本", "枚", "リットル", "袋", "箱", "着", "台"];
 
-// ルームごとの在庫カタログ（room_supplies）で管理する区分（施術アメニティ・日用アメニティ・掃除用品・その他）
+// ルームごとの在庫カタログ（room_supplies）で管理する区分（施術アメニティ・日用アメニティ・掃除用品・詰め替え系・ペーパー系・その他）
 const isPerRoomSupplyCategory = (category: string): category is SupplyCatalogCategoryKey =>
   isSupplyCatalogCategoryKey(category);
 
@@ -1187,10 +1200,16 @@ export default function FacilitiesEquipment({ embedded = false }: { embedded?: b
           </TabsContent>
 
           {ITEM_TYPES.map(({ key, label }) => {
-            // 施術アメニティ・日用アメニティ・掃除用品は、ルーム別在庫カタログ（room_supplies）を中心に表示
-            if (key === "treatment_amenities" || key === "daily_amenities" || key === "cleaning") {
-              // 掃除用品タブは、設備・備品一覧に個別登録された品目（カタログに同じ品名がないもの）も置き去りにしない
-              const leftoverItems = key === "cleaning"
+            // 施術アメニティ・日用アメニティ・掃除用品・詰め替え系・ペーパー系は、ルーム別在庫カタログ（room_supplies）を中心に表示
+            if (
+              key === "treatment_amenities" ||
+              key === "daily_amenities" ||
+              key === "cleaning" ||
+              key === "refill" ||
+              key === "paper"
+            ) {
+              // 掃除用品・詰め替え系・ペーパー系タブは、設備・備品一覧に個別登録された品目（カタログに同じ品名がないもの）も置き去りにしない
+              const leftoverItems = key === "cleaning" || key === "refill" || key === "paper"
                 ? items.filter(item => equipmentCategory(item.name, item.item_type) === key && !supplyNames.has(item.name.trim()))
                 : [];
               const leftoverConsumable = leftoverItems.filter(item => equipmentKind(item, equipmentCategory(item.name, item.item_type)) === "consumable");

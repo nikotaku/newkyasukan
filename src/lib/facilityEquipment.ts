@@ -34,7 +34,14 @@ export function defaultEquipmentKind(name: string, category?: string | null): Eq
   const normalized = (name || "").normalize("NFKC");
   if (FIXED_PATTERN.test(normalized)) return "fixed";
   if (CONSUMABLE_PATTERN.test(normalized)) return "consumable";
-  if (category === "treatment_amenities" || category === "daily_amenities" || category === "cleaning") return "consumable";
+  if (
+    category === "treatment_amenities" ||
+    category === "daily_amenities" ||
+    category === "cleaning" ||
+    category === "refill" ||
+    category === "paper"
+  )
+    return "consumable";
   return "fixed";
 }
 

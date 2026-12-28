@@ -4,21 +4,71 @@ import test from "node:test";
 import {
   equipmentCategories,
   equipmentCategory,
+  isSupplyCatalogCategoryKey,
   legacyEquipmentCategory,
+  supplyCatalogCategories,
 } from "../src/lib/equipmentCategory.ts";
 import { defaultEquipmentKind } from "../src/lib/facilityEquipment.ts";
 
-test("カテゴリは 施術アメニティ／日用アメニティ／掃除用品／設備／その他 の5区分", () => {
+test("カテゴリは 施術アメニティ／日用アメニティ／掃除用品／詰め替え系／ペーパー系／設備／その他 の7区分", () => {
   assert.deepEqual(
     equipmentCategories.map((c) => `${c.key}:${c.label}`),
     [
       "treatment_amenities:施術アメニティ",
       "daily_amenities:日用アメニティ",
       "cleaning:掃除用品",
+      "refill:詰め替え系",
+      "paper:ペーパー系",
       "equipment:設備",
       "other:その他",
     ]
   );
+});
+
+test("ルーム別カタログの区分には詰め替え系・ペーパー系が入り、設備は入らない", () => {
+  assert.deepEqual(
+    supplyCatalogCategories.map((c) => `${c.key}:${c.label}`),
+    [
+      "treatment_amenities:施術アメニティ",
+      "daily_amenities:日用アメニティ",
+      "cleaning:掃除用品",
+      "refill:詰め替え系",
+      "paper:ペーパー系",
+      "other:その他",
+    ]
+  );
+  for (const key of ["treatment_amenities", "daily_amenities", "cleaning", "refill", "paper", "other"]) {
+    assert.equal(isSupplyCatalogCategoryKey(key), true, key);
+  }
+  assert.equal(isSupplyCatalogCategoryKey("equipment"), false);
+  assert.equal(isSupplyCatalogCategoryKey("備品"), false);
+});
+
+test("詰め替え系・ペーパー系は保存された区分（カテゴリ振り分け）がそのまま使われる", () => {
+  assert.equal(equipmentCategory("シャンプー詰め替え", "refill"), "refill");
+  assert.equal(equipmentCategory("ボディソープ詰め替え", "refill"), "refill");
+  assert.equal(equipmentCategory("何か新しい品目", "refill"), "refill");
+  assert.equal(equipmentCategory("トイレットペーパー", "paper"), "paper");
+  assert.equal(equipmentCategory("フローリングペーパー", "paper"), "paper");
+  assert.equal(equipmentCategory("何か新しい品目", "paper"), "paper");
+  // 詰め替え系・ペーパー系から別のタブへ振り分けた保存値も優先される
+  assert.equal(equipmentCategory("シャンプー詰め替え", "daily_amenities"), "daily_amenities");
+  assert.equal(equipmentCategory("トイレットペーパー", "other"), "other");
+});
+
+test("詰め替え系・ペーパー系を追加しても既存品の自動判定は変わらない（勝手に移動しない）", () => {
+  // 旧区分の保存値（備品/amenities）しかない既存品は、これまでどおり品名から判定される
+  for (const name of ["シャンプー詰め替え", "ボディソープ詰め替え", "リンス詰め替え", "ハンドソープ詰め替え"]) {
+    assert.equal(equipmentCategory(name), "daily_amenities", name);
+    assert.equal(equipmentCategory(name, "備品"), "daily_amenities", name);
+  }
+  for (const name of ["ティッシュ", "トイレットペーパー", "ハンドペーパー", "キッチンペーパー", "ペーパータオル"]) {
+    assert.equal(equipmentCategory(name), "daily_amenities", name);
+    assert.equal(equipmentCategory(name, "備品"), "daily_amenities", name);
+  }
+  // フローリングペーパーは掃除用品のまま
+  assert.equal(equipmentCategory("フローリングペーパー", "備品"), "cleaning");
+  assert.equal(equipmentCategory("ティッシュ", "amenities"), "daily_amenities");
 });
 
 test("施術アメニティ：オイル・極液・マウスウォッシュ・紙パンツ・ボディスポンジ", () => {
@@ -175,6 +225,8 @@ test("旧タブのURL・区分値は新しい区分へ読み替える（掃除�
   assert.equal(legacyEquipmentCategory("furnishings"), "equipment");
   assert.equal(legacyEquipmentCategory("appliances"), "equipment");
   assert.equal(legacyEquipmentCategory("cleaning"), "cleaning");
+  assert.equal(legacyEquipmentCategory("refill"), "refill");
+  assert.equal(legacyEquipmentCategory("paper"), "paper");
   assert.equal(legacyEquipmentCategory("costumes"), "other");
   assert.equal(legacyEquipmentCategory("checkout"), "other");
   assert.equal(legacyEquipmentCategory("equipment"), "equipment");
@@ -186,6 +238,8 @@ test("区分の自動判定（消耗品／常設品）は新区分でも同じ�
   assert.equal(defaultEquipmentKind("水", "daily_amenities"), "consumable");
   assert.equal(defaultEquipmentKind("オイル", "treatment_amenities"), "consumable");
   assert.equal(defaultEquipmentKind("何か", "cleaning"), "consumable");
+  assert.equal(defaultEquipmentKind("何か", "refill"), "consumable");
+  assert.equal(defaultEquipmentKind("何か", "paper"), "consumable");
   // 「シャンプー本体」は品名の「本体」で常設品（既存の判定どおり）
   assert.equal(defaultEquipmentKind("シャンプー本体", "daily_amenities"), "fixed");
   assert.equal(defaultEquipmentKind("客用ソファ", "equipment"), "fixed");
