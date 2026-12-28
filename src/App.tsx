@@ -133,6 +133,7 @@ import CastContract from "./pages/CastContract";
 import NewsletterUnsubscribe from "./pages/public/NewsletterUnsubscribe";
 import DispatchRegistrationAdmin from "./pages/DispatchRegistrationAdmin";
 import { PublicSeo } from "@/components/public/PublicSeo";
+import { AvailabilityPopup } from "@/components/public/AvailabilityPopup";
 import { BackendDownNotice } from "@/components/BackendDownNotice";
 
 const queryClient = new QueryClient();
@@ -332,6 +333,7 @@ const App = () => {
           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
           <Route path="*" element={<NotFound />} />
         </Routes>
+        <AvailabilityPopup />
         <PublicSeo />
       </BrowserRouter>
     </TooltipProvider>
