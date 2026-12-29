@@ -83,8 +83,6 @@ export interface BookingEmailInput {
   room?: BookingEmailRoom | null;
   /** sms_auto_templates の reservation_confirmed（SMSと同じ文面）。空なら既定の文面 */
   template?: string | null;
-  /** 1時間前までの確認ボタンと自動キャンセルの案内を添えるか（既定は添える） */
-  includeAutoCancelNote?: boolean;
 }
 
 export interface BookingEmailContent {
@@ -170,12 +168,12 @@ export function buildBookingEmail(input: BookingEmailInput): BookingEmailContent
   if (input.room?.address) lines.push(`　住所：${input.room.address}`);
   if (input.room?.landmark) lines.push(`　目印：${input.room.landmark}`);
 
-  if (input.includeAutoCancelNote !== false && guideUrl) {
+  // ルームの住所・道順を見たことをお店に知らせる確認ボタンの案内（自動キャンセルの案内は出さない）
+  if (guideUrl) {
     lines.push(
       "",
-      "ご予約の1時間前までに、上の案内ページで予約内容とルームをご確認のうえ、",
+      "お手数ですが、上の案内ページで予約内容とルームをご確認のうえ、",
       "「予約内容を確認しました」ボタンを押してください。",
-      "期限までに確認がいただけない場合、自動でキャンセルとなります。",
     );
   }
 
