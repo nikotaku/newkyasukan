@@ -83,8 +83,11 @@ test("予約詳細メールにゲストページURL・日時・コース・ル�
   assert.ok(text.includes("■ルーム：朧月"));
   assert.ok(text.includes("住所：仙台市青葉区二日町11-15"));
   assert.ok(text.includes("目印：ENEOSの向かい"));
-  assert.ok(text.includes("ご予約の1時間前までに"));
-  assert.ok(text.includes("自動でキャンセルとなります"));
+  // 確認ボタンの案内は残し、自動キャンセル・1時間前の期限の案内は出さない
+  assert.ok(text.includes("「予約内容を確認しました」ボタンを押してください。"));
+  assert.equal(text.includes("自動でキャンセル"), false);
+  assert.equal(text.includes("キャンセルとなります"), false);
+  assert.equal(text.includes("1時間前"), false);
   assert.ok(text.includes("艶華　050-1721-2589"));
 });
 
@@ -112,7 +115,8 @@ test("テンプレートが無い・URLを含まないときも既定文面と�
   });
   assert.equal(noUrl.text.includes("/g/"), false);
   assert.equal(noUrl.text.includes("{guide_url}"), false);
-  assert.equal(noUrl.text.includes("自動でキャンセルとなります"), false);
+  assert.equal(noUrl.text.includes("「予約内容を確認しました」ボタン"), false);
+  assert.equal(noUrl.text.includes("自動でキャンセル"), false);
 });
 
 test("カード・PayPayの予約だけ決済案内の1行が入る（SMSテンプレートと同じ）", () => {
