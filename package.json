@@ -90,7 +90,8 @@
     "test:public-casts": "node --experimental-strip-types --test tests/publicEstamaDummyCasts.test.ts",
     "test:sync-status": "node --experimental-strip-types --test tests/estamaSyncStatus.test.ts",
     "test:earliest-guide": "node --experimental-strip-types --test tests/earliestGuideSlot.test.ts",
-    "test:hp-popup": "node --experimental-strip-types --test tests/hpAvailabilityPopup.test.ts"
+    "test:hp-popup": "node --experimental-strip-types --test tests/hpAvailabilityPopup.test.ts",
+    "test:reservation-add-error": "node --experimental-strip-types --test tests/reservationAddError.test.ts"
   },
   "dependencies": {
     "@browserbasehq/sdk": "^2.16.0",
