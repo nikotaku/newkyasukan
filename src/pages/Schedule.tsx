@@ -56,6 +56,7 @@ import {
 import { formatShiftBreak, overlapsBreaks, shiftBreaks } from "@/lib/shiftBreak";
 import { courseLimitMessage, fetchCourseLimitAlerts, type CourseLimitAlert } from "@/lib/courseLimit";
 import { castAdminLabel } from "@/lib/castProfileCompletion";
+import { extensionMinutesFor } from "@/lib/reservationExtension";
 
 interface Cast {
   id: string;
@@ -208,13 +209,10 @@ function timeToMinutes(time: string) {
   return (h < 6 ? h + 24 : h) * 60 + m;
 }
 
-// 延長オプションによる追加施術分数（option_rates.extension_minutes の合計）
+// 延長オプションによる追加施術分数（option_rates.extension_minutes の合計）。
+// セラピストポータル（TherapistSalesPanel / TherapistCheckout）と同じ正本計算（reservationExtension.ts）を使う。
 function getExtMinutes(options: string[] | null | undefined, optionRates: any[]): number {
-  if (!options || options.length === 0) return 0;
-  return options.reduce((sum, name) => {
-    const o = optionRates.find((r) => r.option_name === name);
-    return sum + (o?.extension_minutes ?? 0);
-  }, 0);
+  return extensionMinutesFor(options, optionRates);
 }
 
 function minutesToPx(minutes: number) {
