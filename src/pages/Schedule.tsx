@@ -31,6 +31,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { PaymentDetail } from "@/lib/paymentFee";
+import { reservationAddErrorMessage } from "@/lib/reservationAddError";
 import { openSmsApp } from "@/lib/sms";
 import { toE164 } from "@/lib/smsLogs";
 import { SmsHistory } from "@/components/SmsHistory";
@@ -1118,8 +1119,8 @@ export default function Schedule({ embedded = false }: { embedded?: boolean } = 
       toast({ title: "予約追加", description: "新しい予約が追加されました" });
       setIsAddOpen(false);
       fetchData();
-    } catch {
-      toast({ title: "エラー", description: "予約の追加に失敗しました", variant: "destructive" });
+    } catch (error) {
+      toast({ title: "予約の追加に失敗しました", description: reservationAddErrorMessage(error), variant: "destructive" });
     }
   };
 

@@ -28,6 +28,7 @@ import { useStore } from "@/hooks/useStore";
 import { runQueuedEstamaAutomation } from "@/lib/estamaAutomation";
 import { ENKA_ROOMS, ROOM_ADDRESS_HINT } from "@/lib/storeRooms";
 import { AI_GENERATION_ENABLED } from "@/lib/aiFeatures";
+import { reservationAddErrorMessage } from "@/lib/reservationAddError";
 
 interface Cast {
   id: string;
@@ -542,11 +543,11 @@ const Shift = () => {
         price: 12000,
         notes: "",
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error("Error adding reservation:", error);
       toast({
-        title: "エラー",
-        description: "予約の追加に失敗しました",
+        title: "予約の追加に失敗しました",
+        description: reservationAddErrorMessage(error),
         variant: "destructive",
       });
     }
