@@ -36,6 +36,17 @@ import {
   resolveDurationForCourse,
   sanitizeOptionsForCourse,
 } from "@/lib/reservationCourseOptions";
+import {
+  addMinutesToDisplayTime,
+  durationLabel,
+  effectiveDurationMinutes,
+  extensionMinutesFor,
+  extensionRates,
+  isExtensionRate,
+  normalizeExtensionOptions,
+  selectedExtensionName,
+  withExtensionOption,
+} from "@/lib/reservationExtension";
 
 interface Cast {
   id: string;
@@ -64,6 +75,7 @@ interface Reservation {
   status: string;
   nomination_type: string | null;
   payment_fee: number | null;
+  free_service_minutes: number | null;
 }
 
 interface BackRate {
@@ -77,6 +89,7 @@ interface OptionRate {
   id: string;
   option_name: string;
   customer_price: number;
+  extension_minutes: number | null;
 }
 
 interface NominationRate {
@@ -251,7 +264,10 @@ export default function TherapistCheckout() {
 
   const courseTypes = useMemo(() => [...new Set(backRates.map(r => r.course_type))], [backRates]);
 
-  const drOptions = useMemo(() => optionRates.filter(r => r.option_name.startsWith("DR")), [optionRates]);
+  // 延長（option_rates.extension_minutes > 0）は通常オプションと別に、1つだけ選べる「延長」として出す
+  const extensionOptions = useMemo(() => extensionRates(optionRates), [optionRates]);
+  const regularOptionRates = useMemo(() => optionRates.filter(r => !isExtensionRate(r)), [optionRates]);
+  const drOptions = useMemo(() => regularOptionRates.filter(r => r.option_name.startsWith("DR")), [regularOptionRates]);
 
   const cardFeePct = useMemo(() => findPaymentSetting(paymentSettings, "card")?.fee_percentage ?? 0, [paymentSettings]);
   const paypayFeePct = useMemo(() => findPaymentSetting(paymentSettings, "paypay")?.fee_percentage ?? 0, [paymentSettings]);
@@ -301,7 +317,7 @@ export default function TherapistCheckout() {
         [r.id]: {
           course_type: courseType,
           duration,
-          selectedOptions: sanitizeOptionsForCourse(rawOptions, optionRates, courseType),
+          selectedOptions: normalizeExtensionOptions(sanitizeOptionsForCourse(rawOptions, optionRates, courseType), optionRates),
           removed_options: removedOptionsForCourse(rawOptions, optionRates, courseType),
           discount_amount,
           payment_method: normalizePaymentMethod(r.payment_method),
@@ -405,8 +421,11 @@ export default function TherapistCheckout() {
       setPaymentEdits(prev => ({ ...prev, [r.id]: split ? split[0].method : state.payment_method }));
       setExpandedId(null);
       toast.success("予約を更新しました");
-    } catch {
-      toast.error("更新に失敗しました");
+    } catch (error: unknown) {
+      const detail = error && typeof error === "object" && "message" in error && typeof (error as { message?: unknown }).message === "string"
+        ? (error as { message: string }).message
+        : null;
+      toast.error(detail ? `更新に失敗しました：${detail}` : "更新に失敗しました");
     } finally {
       setSavingId(null);
     }
@@ -696,8 +715,13 @@ export default function TherapistCheckout() {
                           const calc = state ? calcPrice(state) : null;
                           const isWCourse = isWCourseType(state?.course_type ?? r.course_type);
                           const allowedOptionNames = optionNamesForCourse(optionRates, state?.course_type ?? r.course_type);
+                          const visibleExtensionOptions = isWCourse ? [] : extensionOptions.filter(opt => allowedOptionNames.includes(opt.option_name));
+                          const selectedExtension = state ? selectedExtensionName(state.selectedOptions, optionRates) : null;
+                          const extMinutes = state ? extensionMinutesFor(state.selectedOptions, optionRates) : 0;
+                          const effectiveMinutes = state ? effectiveDurationMinutes(state.duration, state.selectedOptions, optionRates, r.free_service_minutes) : (r.duration ?? 0);
+                          const endTime = addMinutesToDisplayTime(r.start_time, effectiveMinutes);
                           const visibleDrOptions = isWCourse ? [] : drOptions;
-                          const visibleRegularOptions = optionRates.filter(
+                          const visibleRegularOptions = regularOptionRates.filter(
                             opt => !opt.option_name.startsWith("DR") && allowedOptionNames.includes(opt.option_name),
                           );
                           const selectedDR = state?.selectedOptions.find(o => o.startsWith("DR")) ?? "none";
@@ -825,6 +849,39 @@ export default function TherapistCheckout() {
                                       </Select>
                                     </div>
                                   </div>
+
+                                  {/* 延長（正本の option_rates.extension_minutes > 0。1つだけ選べる） */}
+                                  {visibleExtensionOptions.length > 0 && (
+                                    <div>
+                                      <Label className="text-xs">延長</Label>
+                                      <div className="mt-1 grid grid-cols-2 gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => updateEdit(r.id, { selectedOptions: withExtensionOption(state.selectedOptions, null, optionRates) })}
+                                          className={`rounded-md border-2 px-2 py-1.5 text-xs font-medium transition-colors ${selectedExtension ? "border-border bg-background hover:bg-muted" : "border-primary bg-primary/10 text-primary font-bold"}`}
+                                        >
+                                          延長なし
+                                        </button>
+                                        {visibleExtensionOptions.map(opt => {
+                                          const checked = selectedExtension === opt.option_name;
+                                          return (
+                                            <button
+                                              key={opt.id}
+                                              type="button"
+                                              onClick={() => updateEdit(r.id, { selectedOptions: withExtensionOption(state.selectedOptions, opt.option_name, optionRates) })}
+                                              className={`rounded-md border-2 px-2 py-1.5 text-left transition-colors ${checked ? "border-primary bg-primary/10 text-primary" : "border-border bg-background hover:bg-muted"}`}
+                                            >
+                                              <span className="block text-xs font-bold">{opt.option_name}</span>
+                                              <span className="block text-[11px] text-muted-foreground">+¥{opt.customer_price.toLocaleString()}・+{opt.extension_minutes}分</span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                      <p className="mt-1 text-[11px] text-muted-foreground">
+                                        施術時間 {state.duration}分{extMinutes > 0 ? `＋延長${extMinutes}分` : ""}（{toExtTime(r.start_time)}〜{endTime}）
+                                      </p>
+                                    </div>
+                                  )}
 
                                   {/* DR オプション */}
                                   {visibleDrOptions.length > 0 && (
@@ -999,6 +1056,10 @@ export default function TherapistCheckout() {
                                   {/* 金額プレビュー */}
                                   {calc && (
                                     <div className="rounded bg-muted/50 p-2 text-xs space-y-0.5">
+                                      <div className="flex justify-between">
+                                        <span className="text-muted-foreground">実施時間・終了</span>
+                                        <span>{durationLabel(state.duration, state.selectedOptions, optionRates, r.free_service_minutes)}（{endTime}終了）</span>
+                                      </div>
                                       {calc.nominationFee > 0 && (
                                         <div className="flex justify-between text-blue-600">
                                           <span>指名料</span>

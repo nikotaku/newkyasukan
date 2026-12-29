@@ -11,6 +11,17 @@ import {
   sanitizeOptionsForCourse,
 } from "@/lib/reservationCourseOptions";
 import { type SplitRow, balanceSplit, initialSplit, splitError, splitFee } from "@/lib/therapistSplitPayment";
+import {
+  addMinutesToDisplayTime,
+  durationLabel,
+  effectiveDurationMinutes,
+  extensionMinutesFor,
+  extensionRates,
+  isExtensionRate,
+  normalizeExtensionOptions,
+  selectedExtensionName,
+  withExtensionOption,
+} from "@/lib/reservationExtension";
 import { SplitPaymentFields } from "@/components/therapist/SplitPaymentFields";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,6 +53,7 @@ interface Reservation {
   status: string;
   nomination_type: string | null;
   payment_fee: number | null;
+  free_service_minutes: number | null;
 }
 
 interface BackRate {
@@ -55,6 +67,7 @@ interface OptionRate {
   id: string;
   option_name: string;
   customer_price: number;
+  extension_minutes: number | null;
 }
 
 interface NominationRate {
@@ -152,7 +165,10 @@ export function TherapistSalesPanel({
   const [manualAdjustment, setManualAdjustment] = useState(0);
 
   const courseTypes = useMemo(() => [...new Set(backRates.map((rate) => rate.course_type))], [backRates]);
-  const drOptions = useMemo(() => optionRates.filter((rate) => rate.option_name.startsWith("DR")), [optionRates]);
+  // 延長（option_rates.extension_minutes > 0）は通常オプションと別に、1つだけ選べる「延長」として出す
+  const extensionOptions = useMemo(() => extensionRates(optionRates), [optionRates]);
+  const regularOptionRates = useMemo(() => optionRates.filter((rate) => !isExtensionRate(rate)), [optionRates]);
+  const drOptions = useMemo(() => regularOptionRates.filter((rate) => rate.option_name.startsWith("DR")), [regularOptionRates]);
   const cardFeePct = useMemo(() => findPaymentSetting(paymentSettings, "card")?.fee_percentage ?? 0, [paymentSettings]);
   const paypayFeePct = useMemo(() => findPaymentSetting(paymentSettings, "paypay")?.fee_percentage ?? 0, [paymentSettings]);
 
@@ -163,7 +179,7 @@ export function TherapistSalesPanel({
     return {
       course_type: courseType,
       duration,
-      selectedOptions: sanitizeOptionsForCourse(rawOptions, options, courseType),
+      selectedOptions: normalizeExtensionOptions(sanitizeOptionsForCourse(rawOptions, options, courseType), options),
       removed_options: removedOptionsForCourse(rawOptions, options, courseType),
       discount_amount: reservation.discount || 0,
       payment_method: normalizePaymentMethod(reservation.payment_method, reservation.payment_details),
@@ -431,8 +447,14 @@ export function TherapistSalesPanel({
           const calculation = calcPrice(state);
           const isWCourse = isWCourseType(state.course_type);
           const allowedOptionNames = optionNamesForCourse(optionRates, state.course_type);
+          const visibleExtensionOptions = isWCourse ? [] : extensionOptions.filter((option) => allowedOptionNames.includes(option.option_name));
+          const selectedExtension = selectedExtensionName(state.selectedOptions, optionRates);
+          const extMinutes = extensionMinutesFor(state.selectedOptions, optionRates);
+          const effectiveMinutes = effectiveDurationMinutes(state.duration, state.selectedOptions, optionRates, reservation.free_service_minutes);
+          const endTime = addMinutesToDisplayTime(reservation.start_time, effectiveMinutes);
+          const selectedExtensionRate = selectedExtension ? optionRates.find((option) => option.option_name === selectedExtension) : undefined;
           const visibleDrOptions = isWCourse ? [] : drOptions;
-          const visibleRegularOptions = optionRates.filter(
+          const visibleRegularOptions = regularOptionRates.filter(
             (option) => !option.option_name.startsWith("DR") && allowedOptionNames.includes(option.option_name),
           );
           const selectedDr = state.selectedOptions.find((option) => option.startsWith("DR")) || "none";
@@ -495,6 +517,38 @@ export function TherapistSalesPanel({
                       </Select>
                     </div>
                   </div>
+
+                  {visibleExtensionOptions.length > 0 && (
+                    <div>
+                      <Label className="text-xs">延長</Label>
+                      <div className="mt-1.5 grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => updateEdit(reservation.id, { selectedOptions: withExtensionOption(state.selectedOptions, null, optionRates) })}
+                          className={`rounded-lg border-2 px-2 py-2 text-xs font-medium transition-colors ${selectedExtension ? "border-border bg-background hover:bg-muted" : "border-primary bg-primary/10 text-primary font-bold"}`}
+                        >
+                          延長なし
+                        </button>
+                        {visibleExtensionOptions.map((option) => {
+                          const checked = selectedExtension === option.option_name;
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              onClick={() => updateEdit(reservation.id, { selectedOptions: withExtensionOption(state.selectedOptions, option.option_name, optionRates) })}
+                              className={`rounded-lg border-2 px-2 py-2 text-left transition-colors ${checked ? "border-primary bg-primary/10 text-primary" : "border-border bg-background hover:bg-muted"}`}
+                            >
+                              <span className="block text-xs font-bold">{option.option_name}</span>
+                              <span className="block text-[11px] text-muted-foreground">+¥{option.customer_price.toLocaleString()}・+{option.extension_minutes}分</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <p className="mt-1.5 text-[11px] text-muted-foreground">
+                        施術時間 {state.duration}分{extMinutes > 0 ? `＋延長${extMinutes}分` : ""}（{toExtTime(reservation.start_time)}〜{endTime}）
+                      </p>
+                    </div>
+                  )}
 
                   {visibleDrOptions.length > 0 && (
                     <div>
@@ -616,6 +670,10 @@ export function TherapistSalesPanel({
                   </div>
 
                   <div className="rounded-lg bg-muted/50 p-3 text-xs space-y-1">
+                    <div className="flex justify-between"><span className="text-muted-foreground">実施時間・終了</span><span>{durationLabel(state.duration, state.selectedOptions, optionRates, reservation.free_service_minutes)}（{endTime}終了）</span></div>
+                    {extMinutes > 0 && selectedExtension && (
+                      <div className="flex justify-between"><span>{selectedExtension}（+{extMinutes}分）</span><span>+¥{(selectedExtensionRate?.customer_price ?? 0).toLocaleString()}</span></div>
+                    )}
                     {calculation.nominationFee > 0 && <div className="flex justify-between"><span>指名料</span><span>+¥{calculation.nominationFee.toLocaleString()}</span></div>}
                     {calculation.discount > 0 && <div className="flex justify-between text-rose-600"><span>割引</span><span>-¥{calculation.discount.toLocaleString()}</span></div>}
                     {calculation.fee > 0 && <div className="flex justify-between"><span>決済手数料</span><span>+¥{calculation.fee.toLocaleString()}</span></div>}
