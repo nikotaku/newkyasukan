@@ -6864,13 +6864,13 @@ export type Database = {
           customer_id: string
           last_visited: string
           my_last_visit: string
+          my_memo: string | null
           my_visit_count: number
           my_visit_dates: string[]
           name: string
           ng_items: string
           notes: string
           phone: string
-          preference_notes: string
           preferred_pressure: string
           tags: string[]
           total_spent: number
