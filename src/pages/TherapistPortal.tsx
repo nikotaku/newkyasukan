@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Plus, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera, Sparkles, MessageCircle } from "lucide-react";
+import { AtSign, Loader2, FileText, DollarSign, Receipt, CalendarPlus, ChevronLeft, ChevronRight, Send, Calendar, Plus, Banknote, ClipboardCheck, DoorOpen, ExternalLink, ChevronDown, ChevronUp, Users, Search, Heart, PencilLine, Check, X, Copy, CheckCircle2, Megaphone, MapPin, KeyRound, ListOrdered, ImageIcon, Maximize2, ZoomIn, ZoomOut, RotateCcw, Footprints, ImagePlus, BookOpen, Camera, Sparkles, MessageCircle, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { format, addDays } from "date-fns";
@@ -45,6 +45,7 @@ import type { CalendarFocus } from "@/components/therapist/TherapistShiftCalenda
 import { TherapistCalendarCard } from "@/components/therapist/TherapistCalendarCard";
 import { shrinkImageToDataUrl } from "@/lib/receiptImage";
 import { TherapistShiftBanner } from "@/components/therapist/TherapistShiftBanner";
+import { THERAPIST_MEMO_MAX_LENGTH, therapistMemoSaveErrorMessage, therapistMemoSavedMessage, validateTherapistMemo } from "@/lib/therapistMemo";
 
 
 interface Cast {
@@ -151,7 +152,7 @@ interface TherapistCustomer {
   concern_areas: string[] | null;
   conversation_level: string | null;
   ng_items: string | null;
-  preference_notes: string | null;
+  my_memo: string | null;
   my_visit_count: number;
   my_last_visit: string | null;
   my_visit_dates: string[] | null;
@@ -277,6 +278,7 @@ export default function TherapistPortal() {
   const [notesEditing, setNotesEditing] = useState<string | null>(null);
   const [notesValue, setNotesValue] = useState("");
   const [notesSaving, setNotesSaving] = useState(false);
+  const [notesError, setNotesError] = useState<string | null>(null);
 
   // 専用予約ページリンク
   const [bookingLinkCopied, setBookingLinkCopied] = useState(false);
@@ -480,20 +482,40 @@ export default function TherapistPortal() {
     setExpensesLoading(false);
   };
 
+  // 自分メモの編集を閉じて入力前の値に戻す（キャンセル・別のお客様を開いたとき）
+  const cancelNotesEdit = () => {
+    setNotesEditing(null);
+    setNotesValue("");
+    setNotesError(null);
+  };
+
   const handleSaveNotes = async (customerId: string) => {
+    if (notesSaving) return; // 保存中の二重送信を防ぐ
+    const checked = validateTherapistMemo(notesValue);
+    if (!checked.ok) {
+      setNotesError(checked.error);
+      toast.error(checked.error);
+      return;
+    }
     setNotesSaving(true);
+    setNotesError(null);
     const { error } = await supabase.rpc("update_therapist_customer_notes", {
       p_token: token,
       p_customer_id: customerId,
-      p_notes: notesValue,
+      p_notes: checked.memo,
     });
     setNotesSaving(false);
-    if (error) { toast.error("メモの保存に失敗しました"); return; }
+    if (error) {
+      const message = therapistMemoSaveErrorMessage(error);
+      setNotesError(message);
+      toast.error(message);
+      return;
+    }
     setTherapistCustomers(prev =>
-      prev.map(c => c.customer_id === customerId ? { ...c, preference_notes: notesValue || null } : c)
+      prev.map(c => c.customer_id === customerId ? { ...c, my_memo: checked.memo || null } : c)
     );
-    setNotesEditing(null);
-    toast.success("メモを保存しました");
+    toast.success(therapistMemoSavedMessage(checked.memo));
+    cancelNotesEdit();
   };
 
   const handleTransportSubmit = async () => {
@@ -1232,7 +1254,7 @@ export default function TherapistPortal() {
                       <div key={c.customer_id} className="rounded-xl border bg-card overflow-hidden">
                         <button
                           className="w-full px-4 py-3 flex items-center gap-3 text-left"
-                          onClick={() => setExpandedCustomer(expanded ? null : c.customer_id)}
+                          onClick={() => { cancelNotesEdit(); setExpandedCustomer(expanded ? null : c.customer_id); }}
                         >
                           <div className="flex-1 min-w-0">
                             <p className="font-semibold text-sm flex items-center gap-1.5">
@@ -1282,49 +1304,68 @@ export default function TherapistPortal() {
                               </div>
                             ) : null}
 
-                            {/* セラピストメモ（編集可） */}
+                            {/* 自分メモ（本人だけに表示・編集可） */}
                             <div className="border-t pt-2">
-                              <p className="text-xs font-semibold text-muted-foreground mb-1.5">自分メモ</p>
+                              <div className="mb-2 flex items-center gap-1.5">
+                                <Lock size={11} className="text-primary shrink-0" />
+                                <p className="text-xs font-semibold text-muted-foreground">自分メモ</p>
+                                <span className="text-[10px] text-muted-foreground">あなただけに表示</span>
+                              </div>
                               {notesEditing === c.customer_id ? (
-                                <div className="space-y-1.5">
+                                <div className="space-y-2">
                                   <textarea
                                     value={notesValue}
-                                    onChange={(e) => setNotesValue(e.target.value)}
-                                    placeholder="施術の感想・次回への引き継ぎなど"
-                                    rows={3}
-                                    className="w-full rounded-md border bg-background px-3 py-2 text-xs resize-none focus:outline-none focus:ring-1 focus:ring-primary"
+                                    onChange={(e) => { setNotesValue(e.target.value); if (notesError) setNotesError(null); }}
+                                    placeholder="施術の感想・次回への引き継ぎなど（空のまま保存すると削除）"
+                                    rows={4}
+                                    maxLength={THERAPIST_MEMO_MAX_LENGTH}
+                                    className="w-full rounded-md border bg-background px-3 py-2 text-sm leading-relaxed resize-y focus:outline-none focus:ring-1 focus:ring-primary"
                                     autoFocus
                                   />
-                                  <div className="flex gap-1.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] text-muted-foreground tabular-nums">{notesValue.length} / {THERAPIST_MEMO_MAX_LENGTH}</span>
+                                    <span className="text-[11px] text-muted-foreground">本人以外には見えません</span>
+                                  </div>
+                                  {notesError && (
+                                    <p role="alert" className="rounded-md bg-destructive/10 px-2.5 py-2 text-xs text-destructive break-words">{notesError}</p>
+                                  )}
+                                  <div className="flex gap-2">
                                     <button
-                                      onClick={() => handleSaveNotes(c.customer_id)}
+                                      type="button"
+                                      onClick={() => void handleSaveNotes(c.customer_id)}
                                       disabled={notesSaving}
-                                      className="flex-1 flex items-center justify-center gap-1 h-7 rounded-md bg-primary text-primary-foreground text-xs font-medium disabled:opacity-60"
+                                      className="flex-1 flex items-center justify-center gap-1.5 h-10 rounded-md bg-primary text-primary-foreground text-sm font-medium disabled:opacity-60"
                                     >
-                                      {notesSaving ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />}
-                                      保存
+                                      {notesSaving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
+                                      {notesSaving ? "保存中…" : "保存"}
                                     </button>
                                     <button
-                                      onClick={() => setNotesEditing(null)}
-                                      className="h-7 w-7 flex items-center justify-center rounded-md border text-muted-foreground hover:text-foreground"
+                                      type="button"
+                                      onClick={cancelNotesEdit}
+                                      disabled={notesSaving}
+                                      className="flex-1 flex items-center justify-center gap-1.5 h-10 rounded-md border text-sm text-muted-foreground hover:text-foreground disabled:opacity-60"
                                     >
-                                      <X size={12} />
+                                      <X size={15} />
+                                      キャンセル
                                     </button>
                                   </div>
                                 </div>
                               ) : (
                                 <div className="flex items-start gap-2">
-                                  <p className="flex-1 text-xs text-muted-foreground whitespace-pre-wrap">
-                                    {c.preference_notes || <span className="italic">メモなし</span>}
+                                  <p className="flex-1 text-[13px] leading-relaxed text-foreground/90 whitespace-pre-wrap break-words">
+                                    {c.my_memo || <span className="italic text-muted-foreground text-xs">メモなし</span>}
                                   </p>
                                   <button
+                                    type="button"
+                                    aria-label={`${c.name}様の自分メモを編集`}
                                     onClick={() => {
+                                      cancelNotesEdit();
                                       setNotesEditing(c.customer_id);
-                                      setNotesValue(c.preference_notes ?? "");
+                                      setNotesValue(c.my_memo ?? "");
                                     }}
-                                    className="shrink-0 p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors"
+                                    className="shrink-0 flex items-center justify-center h-9 w-9 rounded-md border text-muted-foreground hover:text-foreground hover:bg-muted/50 active:bg-muted transition-colors"
                                   >
-                                    <PencilLine size={13} />
+                                    <PencilLine size={15} />
                                   </button>
                                 </div>
                               )}
