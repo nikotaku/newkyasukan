@@ -1,13 +1,14 @@
-// 電話受付（IVRy 050-1721-2589）の3モード切替の表示まわり。
+// 電話受付（IVRy 050-1721-2589）の4モード切替の表示まわり。
 // DB の public.ivry_reception_settings / get_ivry_reception_state() が返す状態を、画面の言葉と次の操作に直す。
-// モードは3つ:
-//   ① 俺（open）       … ルール③「アプリ呼び出し＋折り返しアナウンス」＝受付中
-//   ② 折り返し（closed）… ルール④「出られない時→折り返し」＝「ただいま電話に出ることができません。すぐに折り返しお電話いたします」と案内してピクルが折り返す
-//   ③ 転送（forward）   … ルール⑤「転送（+18383129003）」へ直接転送
-// 状態は open / closed / forward のほか、switching（切り替え中）／error（失敗・不明）がある。
+// モードは4つ:
+//   ① 通常受付（open）   … ルール③「通常受付」＝スマホが鳴る（アプリ呼び出し＋折り返しアナウンス）
+//   ② 折り返し（closed） … ルール④「本日の受付終了」＝「ただいま電話に出ることができません。すぐに折り返しお電話いたします」と案内してピクルが折り返す
+//   ③ 転送（forward）    … ルール⑤「転送（+18383129003）」へ直接転送（AI電話）
+//   ④ 営業終了（ended）  … ルール①「本日の営業終了」＝「本日の営業は終了いたしました…」と案内して終話（折り返しなし）
+// 状態は open / closed / forward / ended のほか、switching（切り替え中）／error（失敗・不明）がある。
 
-export type ReceptionState = "open" | "closed" | "forward" | "switching" | "error";
-export type ReceptionTarget = "open" | "closed" | "forward";
+export type ReceptionState = "open" | "closed" | "forward" | "ended" | "switching" | "error";
+export type ReceptionTarget = "open" | "closed" | "forward" | "ended";
 
 export interface ReceptionStatus {
   state: ReceptionState;
@@ -19,37 +20,46 @@ export interface ReceptionStatus {
   openRuleLabel: string;
   closedRuleLabel: string;
   forwardRuleLabel: string;
+  endedRuleLabel: string;
 }
 
 export const DEFAULT_OPEN_RULE_LABEL = "ルール③";
 export const DEFAULT_CLOSED_RULE_LABEL = "ルール④";
 export const DEFAULT_FORWARD_RULE_LABEL = "ルール⑤";
+/** ④営業終了のルール（2027-01-03、空いたルール①に「本日の営業終了」を新設） */
+export const DEFAULT_ENDED_RULE_LABEL = "ルール①";
 /** ③転送の転送先（2026-12-20 に疎通確認済みの米国番号） */
 export const FORWARD_NUMBER = "+18383129003";
 
 export interface ReceptionMode {
   target: ReceptionTarget;
-  /** 丸数字（①／②／③） */
+  /** 丸数字（①／②／③／④） */
   badge: string;
-  /** モード名（俺／折り返し／転送） */
+  /** モード名（通常受付／折り返し／転送／営業終了） */
   title: string;
-  /** ボタンに出す短い名前（「① 俺」） */
+  /** ボタンに出す短い名前（「① 通常受付」） */
   label: string;
   /** ボタンの下に出す一言 */
   hint: string;
 }
 
-/** 3モードの並び順（画面のボタンはこの順に横並び） */
+/** 4モードの並び順（画面のボタンはこの順に横並び） */
 export const RECEPTION_MODES: readonly ReceptionMode[] = [
-  { target: "open", badge: "①", title: "俺", label: "① 俺", hint: "受付中（アプリ呼び出し）" },
-  { target: "closed", badge: "②", title: "折り返し", label: "② 折り返し", hint: "出られない時用" },
-  { target: "forward", badge: "③", title: "転送", label: "③ 転送", hint: `${FORWARD_NUMBER} へ直接転送` },
+  { target: "open", badge: "①", title: "通常受付", label: "① 通常受付", hint: "スマホが鳴る" },
+  { target: "closed", badge: "②", title: "折り返し", label: "② 折り返し", hint: "すぐ折り返します" },
+  { target: "forward", badge: "③", title: "転送", label: "③ 転送", hint: "AI電話に転送" },
+  { target: "ended", badge: "④", title: "営業終了", label: "④ 営業終了", hint: "折り返しなし" },
 ];
 
 export const isReceptionTarget = (value: unknown): value is ReceptionTarget =>
-  value === "open" || value === "closed" || value === "forward";
+  value === "open" || value === "closed" || value === "forward" || value === "ended";
 const isState = (value: unknown): value is ReceptionState =>
-  value === "open" || value === "closed" || value === "forward" || value === "switching" || value === "error";
+  value === "open" ||
+  value === "closed" ||
+  value === "forward" ||
+  value === "ended" ||
+  value === "switching" ||
+  value === "error";
 const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 
 /**
@@ -69,22 +79,28 @@ export function normalizeReceptionStatus(raw: unknown): ReceptionStatus {
     openRuleLabel: text(row.open_rule_label) ?? DEFAULT_OPEN_RULE_LABEL,
     closedRuleLabel: text(row.closed_rule_label) ?? DEFAULT_CLOSED_RULE_LABEL,
     forwardRuleLabel: text(row.forward_rule_label) ?? DEFAULT_FORWARD_RULE_LABEL,
+    endedRuleLabel: text(row.ended_rule_label) ?? DEFAULT_ENDED_RULE_LABEL,
   };
 }
 
 /** モードに対応する IVRy のルール名（タブの表示） */
 export function modeRuleLabel(
   target: ReceptionTarget,
-  status: Pick<ReceptionStatus, "openRuleLabel" | "closedRuleLabel" | "forwardRuleLabel">,
+  status: Pick<ReceptionStatus, "openRuleLabel" | "closedRuleLabel" | "forwardRuleLabel" | "endedRuleLabel">,
 ): string {
-  return target === "open"
-    ? status.openRuleLabel
-    : target === "closed"
-      ? status.closedRuleLabel
-      : status.forwardRuleLabel;
+  switch (target) {
+    case "open":
+      return status.openRuleLabel;
+    case "closed":
+      return status.closedRuleLabel;
+    case "forward":
+      return status.forwardRuleLabel;
+    default:
+      return status.endedRuleLabel;
+  }
 }
 
-/** モードの短い名前（「① 俺」） */
+/** モードの短い名前（「① 通常受付」） */
 export function modeLabel(target: ReceptionTarget): string {
   return RECEPTION_MODES.find((mode) => mode.target === target)?.label ?? target;
 }
@@ -93,11 +109,13 @@ export function modeLabel(target: ReceptionTarget): string {
 export function receptionLabel(state: ReceptionState): string {
   switch (state) {
     case "open":
-      return "① 俺（受付中）";
+      return "① 通常受付";
     case "closed":
       return "② 折り返し";
     case "forward":
       return "③ 転送";
+    case "ended":
+      return "④ 営業終了";
     case "switching":
       return "切り替え中";
     default:
@@ -108,16 +126,19 @@ export function receptionLabel(state: ReceptionState): string {
 /** 押す前の確認文言。どのモードへ切り替えるかと、切り替わる IVRy のルールを出す */
 export function receptionConfirmMessage(
   target: ReceptionTarget,
-  status: Pick<ReceptionStatus, "openRuleLabel" | "closedRuleLabel" | "forwardRuleLabel">,
+  status: Pick<ReceptionStatus, "openRuleLabel" | "closedRuleLabel" | "forwardRuleLabel" | "endedRuleLabel">,
 ): string {
   const rule = modeRuleLabel(target, status);
   if (target === "open") {
-    return `① 俺（受付中）に切り替えます。\nIVRy（050-1721-2589）を ${rule}「アプリ呼び出し＋折り返しアナウンス」に切り替えます。`;
+    return `① 通常受付に切り替えます。\nIVRy（050-1721-2589）を ${rule}「通常受付」に切り替えます。\n電話はスマホが鳴る設定（アプリ呼び出し＋折り返しアナウンス）になります。`;
   }
   if (target === "closed") {
     return `② 折り返し（出られない時→ピクルが折り返し）に切り替えます。\nIVRy（050-1721-2589）を ${rule}「出られない時→折り返し」に切り替えます。\n電話には「ただいま電話に出ることができません。すぐに折り返しお電話いたします」と流れます。`;
   }
-  return `③ 転送に切り替えます。\nIVRy（050-1721-2589）を ${rule}「転送（${FORWARD_NUMBER}）」へ直接転送する設定に切り替えます。`;
+  if (target === "forward") {
+    return `③ 転送に切り替えます。\nIVRy（050-1721-2589）を ${rule}「転送（${FORWARD_NUMBER}）」へ直接転送する設定に切り替えます。`;
+  }
+  return `④ 営業終了に切り替えます。\nIVRy（050-1721-2589）を ${rule}「本日の営業終了」に切り替えます。\n電話には「本日の営業は終了いたしました。明日以降のご予約はWebサイトまたは公式LINEより承っております」と流れ、折り返しはしません。`;
 }
 
 /** 結果が返るまで画面を「切り替え中」に保つ（RPC の戻り値が switching のとき） */
