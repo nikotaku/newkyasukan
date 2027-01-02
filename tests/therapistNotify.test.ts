@@ -178,6 +178,14 @@ test("精算の承認：不足分があるときは振込・相殺を選んで�
   const line = buildSettlementLineText(snapshot);
   assert.match(line, /不足分 ¥6,000 は、振込もしくは次回出勤日の相殺になります/);
   assert.match(line, /ホーム画面に追加/);
+  assert.doesNotMatch(line, /マイページで開く/);
+  // 本人のLINEグループに送るときは、マイページの精算画面（?settlement=）のURLを添える
+  const lineWithLink = buildSettlementLineText(snapshot, "/therapist/tok");
+  assert.match(lineWithLink, /▶ マイページで開く\nhttps:\/\/enka-salon\.jp\/therapist\/tok\?settlement=clr-1/);
+  assert.match(lineWithLink, /ホーム画面に追加/);
+  assert.doesNotMatch(lineWithLink, /ホーム画面に追加.*https/s);
+  // マイページのURLでないものにはリンクを付けない
+  assert.doesNotMatch(buildSettlementLineText(snapshot, "https://evil.example/therapist/tok"), /evil/);
 });
 
 test("不足分を振り込んだお知らせ", () => {
@@ -189,6 +197,10 @@ test("不足分を振り込んだお知らせ", () => {
   assert.match(push.body, /10月14日\(水\)の精算の不足分 ¥12,000 をお振込みしました/);
   assert.equal(push.url, "/therapist/token-abc?settlement=c-1");
   assert.match(buildSettlementLineText({ event: "shortage_paid", date: "2026-10-14", shortage: 12000 }), /不足分 ¥12,000 を振り込みました/);
+  assert.match(
+    buildSettlementLineText({ event: "shortage_paid", clearance_id: "c-1", date: "2026-10-14", shortage: 12000 }, "/therapist/token-abc"),
+    /https:\/\/enka-salon\.jp\/therapist\/token-abc\?settlement=c-1/,
+  );
 });
 
 test("写真の確認依頼はマイページの「写真の確認」を開く", async () => {

@@ -118,3 +118,7 @@ verify_jwt = false
 [functions.send-booking-email]
 # えすたま予約のお客様Eメール（予約詳細）送信。DBトリガー・pg_cron は内部シークレット（x-send-sms-secret）、スタッフはJWTを関数内で確かめる
 verify_jwt = false
+
+[functions.notify-line-settlement]
+# DBトリガー（trg_line_settlement_notify）から呼ばれる。x-push-notify-secret（Vault の push_notify_internal_secret）を関数内で確かめる
+verify_jwt = false

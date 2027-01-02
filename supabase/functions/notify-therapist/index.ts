@@ -3,9 +3,10 @@
 //    therapist_notifications の送る時刻になったものを取り、
 //    ① セラピストのマイページ（ホーム画面に追加）へプッシュ通知
 //    ② 端末が無い人だけ、移行中は本人のLINEグループへ（共通グループには送らない）
+//      メインの公式アカウント（LINE_CHANNEL_ACCESS_TOKEN）のトークンが401のときは、予約通知専用アカウント（艶華スタッフアカウント）でも送る
 //    ③ どちらも無い・送れない → 管理画面のスマホ通知（topic therapist_notify）で知らせる
 //    予約の確定・変更・キャンセルのほか、SNSアカウント（X・O2）の準備ができたお知らせ（kind = sns_ready）と
-//    精算の承認（kind = settlement。届かなくてもマイページを開けば見られるので、管理画面には知らせない）と
+//    精算の承認（kind = settlement。2027-01-02 から本人のLINEグループにも送る。届かなくてもマイページを開けば見られるので、管理画面には知らせない）と
 //    加工した写真の確認依頼（kind = photo_review）・お店からのお知らせ（kind = notice）・
 //    シフト時間の変更申請の結果（kind = shift_change。届かなくてもマイページの「カレンダー」で見られる）も送る
 //  - マイページから { action: "test", token } … 本人の端末にテスト通知を送る
@@ -13,6 +14,7 @@
 
 import { sendWebPush, type VapidKeys } from "../_shared/webPush.ts";
 import { pushLineText } from "../_shared/linePush.ts";
+import { loadLineBookingChannel } from "../_shared/lineBookingChannel.ts";
 import type { ReservationLineContext } from "../notify-line-therapist/reservationLineNotification.ts";
 import {
   buildNoticeLineText,
@@ -60,6 +62,40 @@ async function sb(path: string, init: RequestInit = {}) {
   return text ? JSON.parse(text) : null;
 }
 const rpc = (fn: string, args: Record<string, unknown> = {}) => sb(`rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
+
+// 予約通知専用アカウント（艶華スタッフアカウント）のトークンを読むためのクライアント（loadLineBookingChannel 用）
+const bookingChannelClient = {
+  rpc: async (fn: string) => {
+    try {
+      return { data: await rpc(fn), error: null };
+    } catch (error) {
+      return { data: null, error };
+    }
+  },
+};
+
+// 本人のLINEグループへ送る。
+// メインの公式アカウントのトークン（LINE_CHANNEL_ACCESS_TOKEN）は 2026-11-13 から401のままで、
+// セラピストのグループには予約通知専用アカウント（予約通知を出しているアカウント）のボットが入っていることがあるため、
+// メインで送れなければ予約通知専用アカウントのトークンでも試す（submit-cleaning-report と同じ2段）。
+async function pushLineToCast(groupId: string, text: string, retryKey: string) {
+  const tried: string[] = [];
+  let status = 0;
+  if (LINE_TOKEN) {
+    const main = await pushLineText(LINE_TOKEN, groupId, text, retryKey);
+    if (main.ok) return { ok: true as const, status: main.status, account: "main", tried };
+    status = main.status;
+    tried.push(`main:${main.status}`);
+  }
+  const booking = await loadLineBookingChannel(bookingChannelClient);
+  if (booking.token && booking.token !== LINE_TOKEN) {
+    const viaBooking = await pushLineText(booking.token, groupId, text, retryKey);
+    if (viaBooking.ok) return { ok: true as const, status: viaBooking.status, account: "booking", tried };
+    status = viaBooking.status;
+    tried.push(`booking:${viaBooking.status}`);
+  }
+  return { ok: false as const, status, account: null, tried };
+}
 
 interface Notification {
   id: string;
@@ -197,12 +233,10 @@ async function processNotification(notification: Notification) {
     return "sent";
   }
 
-  // ② 端末が無い人だけ、移行中は本人のLINEグループへ
-  //    精算の承認はマイページだけ（LINEには送らない。マイページを開けば上に出る）
-  const lineAllowed = notification.kind !== "settlement";
+  // ② 端末が無い人だけ、移行中は本人のLINEグループへ（精算の承認も含めてすべての通知を送る）
   let lineError = "";
   let lineQuotaExceeded = false;
-  if (!devices.length && lineAllowed && cast.line_group_id && LINE_TOKEN) {
+  if (!devices.length && cast.line_group_id) {
     const text = notification.kind === "sns_ready"
       ? buildSnsReadyLineText()
       : notification.kind === "notice"
@@ -210,23 +244,26 @@ async function processNotification(notification: Notification) {
       : notification.kind === "photo_review"
       ? buildPhotoReviewLineText(notification.snapshot?.count)
       : notification.kind === "settlement"
-      ? buildSettlementLineText(notification.snapshot)
+      ? buildSettlementLineText(notification.snapshot, portalUrl)
       : notification.kind === "shift_change"
       ? buildShiftChangeLineText(notification.snapshot as ShiftChangeSnapshot)
       : buildTherapistLineText({ kind: notification.kind, context, changes: notification.changes, snapshot: notification.snapshot });
-    const line = await pushLineText(LINE_TOKEN, cast.line_group_id, text, notification.id);
+    // LINEの再送キーは同じキーだと24時間1回に畳まれるため、送るたびに新しいキーを使う
+    const line = await pushLineToCast(cast.line_group_id, text, crypto.randomUUID());
     if (line.ok) {
       await finish(notification.id, { status: "sent", channel: "line", sent_at: new Date().toISOString(), error_message: null });
       return "sent";
     }
     lineQuotaExceeded = line.status === 429;
-    lineError = lineQuotaExceeded ? "LINEの月の送信上限に達しています" : `LINEに送れませんでした（${line.status}）`;
+    lineError = lineQuotaExceeded
+      ? "LINEの月の送信上限に達しています"
+      : `LINEに送れませんでした（${line.status}${line.tried.length ? ` ${line.tried.join(" / ")}` : ""}）`;
   }
 
   // ③ 送れなかった
   // 精算の承認・お知らせはマイページを開けば見られるので、管理画面には知らせない（お知らせの既読はお知らせの画面で見る）
   const quiet = notification.kind === "settlement" || notification.kind === "notice" || notification.kind === "shift_change";
-  if (!devices.length && (!cast.line_group_id || !lineAllowed)) {
+  if (!devices.length && !cast.line_group_id) {
     if (quiet) {
       await finish(notification.id, { status: "skipped", error_message: "マイページのスマホ通知が未設定です（マイページを開くと見られます）" });
       return "skipped";
