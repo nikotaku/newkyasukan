@@ -1911,7 +1911,7 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
     return { ok: true, link: data };
   },
 
-  // 電話受付（IVRy 050-1721-2589）の3モード（open=①俺／closed=②折り返し／forward=③転送）。
+  // 電話受付（IVRy 050-1721-2589）の4モード（open=①通常受付／closed=②折り返し／forward=③転送／ended=④営業終了）。
   // 管理画面のスケジュールダッシュボードのボタンと同じ処理
   async get_phone_reception({ caller, params }) {
     const store = await resolveStore(caller, params);
@@ -1923,8 +1923,8 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
   async set_phone_reception({ caller, params }) {
     const store = await resolveStore(caller, params);
     const target = stringValue(params.target) || stringValue(params.state) || (boolValue(params.open) ? "open" : "");
-    if (target !== "open" && target !== "closed" && target !== "forward") {
-      throw new ApiError(400, "target は open（①俺）／closed（②折り返し）／forward（③転送）です", "invalid_target");
+    if (target !== "open" && target !== "closed" && target !== "forward" && target !== "ended") {
+      throw new ApiError(400, "target は open（①通常受付）／closed（②折り返し）／forward（③転送）／ended（④営業終了）です", "invalid_target");
     }
     const { data, error } = await admin().rpc("request_ivry_reception_switch", { p_store_id: store.id, p_target: target });
     if (error) throw new ApiError(500, error.message, "reception_switch_failed");
@@ -2130,8 +2130,8 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       throw new ApiError(403, "この操作はランナー（GitHub Actions の OIDC かシークレット認証）専用です", "forbidden");
     }
     const state = stringValue(params.state);
-    if (state !== "open" && state !== "closed" && state !== "forward") {
-      throw new ApiError(400, "state は open／closed／forward（IVRy で実際に適用されていたルール）です", "invalid_state");
+    if (state !== "open" && state !== "closed" && state !== "forward" && state !== "ended") {
+      throw new ApiError(400, "state は open／closed／forward／ended（IVRy で実際に適用されていたルール）です", "invalid_state");
     }
     const ok = params.ok === undefined ? true : boolValue(params.ok);
     const detail = stringValue(params.detail) || null;

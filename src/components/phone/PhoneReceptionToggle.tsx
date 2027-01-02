@@ -1,12 +1,13 @@
-// 電話受付（IVRy 050-1721-2589）の3モード切替ボタン。
-//   ① 俺（open）       … ルール③「アプリ呼び出し＋折り返しアナウンス」
-//   ② 折り返し（closed）… ルール④「出られない時→折り返し」（出られない時にピクルが着信を折り返す）
-//   ③ 転送（forward）   … ルール⑤「転送（+18383129003）」へ直接転送
-// 横並びの3ボタンから選んでタップする。実際の切り替えは GitHub Actions のランナー
+// 電話受付（IVRy 050-1721-2589）の4モード切替ボタン。
+//   ① 通常受付（open）   … ルール③「通常受付」（スマホが鳴る／アプリ呼び出し＋折り返しアナウンス）
+//   ② 折り返し（closed） … ルール④「本日の受付終了」（出られない時にピクルが着信を折り返す）
+//   ③ 転送（forward）    … ルール⑤「転送（+18383129003）」へ直接転送（AI電話）
+//   ④ 営業終了（ended）  … ルール①「本日の営業終了」（「本日の営業は終了いたしました」と案内して終話・折り返しなし）
+// 横並びの4ボタンから選んでタップする。実際の切り替えは GitHub Actions のランナー
 // （scripts/ivry-rule-switch.ts）が行い、この画面は Supabase の状態（ivry_reception_settings）を
 // 読むだけ。切り替え中は数秒おきに見に行く。
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Loader2, Phone, PhoneForwarded, PhoneOff, RefreshCw } from "lucide-react";
+import { AlertTriangle, Loader2, Moon, Phone, PhoneForwarded, PhoneOff, RefreshCw } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
@@ -36,6 +37,7 @@ const EMPTY_STATUS: ReceptionStatus = {
   openRuleLabel: "ルール③",
   closedRuleLabel: "ルール④",
   forwardRuleLabel: "ルール⑤",
+  endedRuleLabel: "ルール①",
 };
 
 /** 各モードの色（アクティブなときの強調色） */
@@ -43,12 +45,14 @@ const ACTIVE_TONE: Record<ReceptionTarget, string> = {
   open: "border-emerald-500 bg-emerald-100 text-emerald-900 ring-2 ring-emerald-300",
   closed: "border-rose-500 bg-rose-100 text-rose-900 ring-2 ring-rose-300",
   forward: "border-sky-500 bg-sky-100 text-sky-900 ring-2 ring-sky-300",
+  ended: "border-slate-500 bg-slate-200 text-slate-900 ring-2 ring-slate-300",
 };
 
 const MODE_ICON: Record<ReceptionTarget, typeof Phone> = {
   open: Phone,
   closed: PhoneOff,
   forward: PhoneForwarded,
+  ended: Moon,
 };
 
 /** 電話受付の状態を読む。権限がない（店長・オーナー以外）ときは何も出さない */
@@ -138,7 +142,11 @@ export function PhoneReceptionToggle({ storeId, className }: { storeId: string; 
   const switching = state === "switching";
   const busy = sending || switching;
   const mode =
-    state === "open" || state === "closed" || state === "forward" ? state : switching && status.target ? status.target : null;
+    state === "open" || state === "closed" || state === "forward" || state === "ended"
+      ? state
+      : switching && status.target
+        ? status.target
+        : null;
   const summary = receptionSummary(status);
 
   const renderMode = (item: ReceptionMode) => {
@@ -180,7 +188,7 @@ export function PhoneReceptionToggle({ storeId, className }: { storeId: string; 
         </span>
       </div>
 
-      <div role="radiogroup" aria-label="電話受付のモード" className="grid grid-cols-3 gap-1.5">
+      <div role="radiogroup" aria-label="電話受付のモード" className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
         {RECEPTION_MODES.map(renderMode)}
       </div>
 

@@ -1,8 +1,9 @@
 // 電話受付（IVRy 050-1721-2589）の受電ルール切り替え。GitHub Actions のランナー（.github/workflows/ivry-rule-switch.yml）。
 //
-//   IVRY_TARGET=open    ① 俺：ルール③「アプリ呼び出し＋折り返しアナウンス」を適用して受付を再開する
-//   IVRY_TARGET=closed  ② 折り返し：ルール④「出られない時→折り返し」を適用して、出られない時はピクルが折り返す案内にする
-//   IVRY_TARGET=forward ③ 転送：ルール⑤「転送（+18383129003）」を適用して直接転送にする
+//   IVRY_TARGET=open    ① 通常受付：ルール③「通常受付」を適用して受付を再開する（スマホが鳴る）
+//   IVRY_TARGET=closed  ② 折り返し：ルール④「本日の受付終了」を適用して、出られない時はピクルが折り返す案内にする
+//   IVRY_TARGET=forward ③ 転送：ルール⑤「転送（+18383129003）」を適用して直接転送にする（AI電話）
+//   IVRY_TARGET=ended   ④ 営業終了：ルール①「本日の営業終了」を適用して「本日の営業は終了いたしました」の案内で終話する（折り返しなし）
 //   IVRY_TARGET=verify  何も変えずに、いま適用されているルールを確かめるだけ
 //
 // 流れ: IVRy にログイン → /setting/rule/ の対象タブの「適用」スイッチを入れる → 「変更を保存」
@@ -14,17 +15,23 @@
 // ログやエラー文には出さない。
 import { chromium, type Browser, type Locator, type Page } from "playwright-core";
 
-type Target = "open" | "closed" | "forward";
-const TARGETS: Target[] = ["open", "closed", "forward"];
+type Target = "open" | "closed" | "forward" | "ended";
+const TARGETS: Target[] = ["open", "closed", "forward", "ended"];
 const TARGET: Target | "verify" =
-  process.env.IVRY_TARGET === "open" || process.env.IVRY_TARGET === "closed" || process.env.IVRY_TARGET === "forward"
+  process.env.IVRY_TARGET === "open" ||
+  process.env.IVRY_TARGET === "closed" ||
+  process.env.IVRY_TARGET === "forward" ||
+  process.env.IVRY_TARGET === "ended"
     ? process.env.IVRY_TARGET
     : "verify";
 const OPEN_RULE = (process.env.IVRY_OPEN_RULE || "ルール③").trim();
 const CLOSED_RULE = (process.env.IVRY_CLOSED_RULE || "ルール④").trim();
 // 転送ルールのタブ名。環境変数がなければ DB（forward_rule_label）の値を使い、それも無ければ ルール⑤
 let FORWARD_RULE = (process.env.IVRY_FORWARD_RULE || "ルール⑤").trim();
-const ruleLabel = (target: Target) => (target === "open" ? OPEN_RULE : target === "closed" ? CLOSED_RULE : FORWARD_RULE);
+// 営業終了ルールのタブ名。環境変数がなければ DB（ended_rule_label）の値を使い、それも無ければ ルール①
+let ENDED_RULE = (process.env.IVRY_ENDED_RULE || "ルール①").trim();
+const ruleLabel = (target: Target) =>
+  target === "open" ? OPEN_RULE : target === "closed" ? CLOSED_RULE : target === "forward" ? FORWARD_RULE : ENDED_RULE;
 const EMAIL = (process.env.IVRY_EMAIL || "enka@xmail.style").trim();
 const PASSWORD = process.env.IVRY_PASSWORD || "";
 const PICKLE_OPS = "https://enka-salon.jp/api/pickle-ops";
@@ -36,7 +43,7 @@ const RULE_URL = "https://ivry.jp/setting/rule/";
 /** 表示中の「適用」スイッチ（タブを切り替えても前のパネルがDOMに残ることがあるので、見えているものだけ） */
 const visibleSwitch = (page: Page) => page.locator('[role="switch"]:visible').first();
 
-type RuleReading = { open: boolean; closed: boolean; forward: boolean };
+type RuleReading = { open: boolean; closed: boolean; forward: boolean; ended: boolean };
 
 let stage = "start";
 let lastKnown: Target | null = null;
@@ -100,7 +107,15 @@ async function report(input: { state: Target; ok: boolean; detail?: string | nul
     state: input.state,
     ok: input.ok,
     detail: input.detail ?? null,
-    result: { target: TARGET, stage, open_rule: OPEN_RULE, closed_rule: CLOSED_RULE, forward_rule: FORWARD_RULE, ...(input.result ?? {}) },
+    result: {
+      target: TARGET,
+      stage,
+      open_rule: OPEN_RULE,
+      closed_rule: CLOSED_RULE,
+      forward_rule: FORWARD_RULE,
+      ended_rule: ENDED_RULE,
+      ...(input.result ?? {}),
+    },
   };
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
@@ -230,7 +245,7 @@ async function selectRuleTab(page: Page, label: string): Promise<Locator> {
   return toggle;
 }
 
-/** いま適用されているルール（ルール③＝①俺、ルール④＝②折り返し、ルール⑤＝③転送）を読む */
+/** いま適用されているルール（ルール③＝①通常受付、ルール④＝②折り返し、ルール⑤＝③転送、ルール①＝④営業終了）を読む */
 async function readRules(page: Page): Promise<RuleReading> {
   stage = "rules_open";
   if (!page.url().startsWith(RULE_URL)) {
@@ -241,13 +256,14 @@ async function readRules(page: Page): Promise<RuleReading> {
   const open = await ruleApplied(page, OPEN_RULE);
   const closed = await ruleApplied(page, CLOSED_RULE);
   const forward = await ruleApplied(page, FORWARD_RULE);
+  const ended = await ruleApplied(page, ENDED_RULE);
   stage = "rules_read";
-  return { open, closed, forward };
+  return { open, closed, forward, ended };
 }
 
 /** 適用されているルールから現在のモードを返す（1つも適用されていなければ null） */
 function appliedTarget(reading: RuleReading): Target | null {
-  return reading.open ? "open" : reading.closed ? "closed" : reading.forward ? "forward" : null;
+  return reading.open ? "open" : reading.closed ? "closed" : reading.forward ? "forward" : reading.ended ? "ended" : null;
 }
 
 async function ruleApplied(page: Page, label: string) {
@@ -392,16 +408,20 @@ async function main() {
   // 失敗したときに書き戻す状態（DBが知っている直近の状態）と、転送ルールのタブ名
   try {
     const current = (await callPickleOps({ action: "get_phone_reception" })) as {
-      reception?: { state?: string; forward_rule_label?: string };
+      reception?: { state?: string; forward_rule_label?: string; ended_rule_label?: string };
     };
     const state = current?.reception?.state;
-    if (state === "open" || state === "closed" || state === "forward") lastKnown = state;
+    if (state === "open" || state === "closed" || state === "forward" || state === "ended") lastKnown = state;
     if (!process.env.IVRY_FORWARD_RULE) {
       const label = (current?.reception?.forward_rule_label || "").trim();
       if (label) FORWARD_RULE = label;
     }
+    if (!process.env.IVRY_ENDED_RULE) {
+      const label = (current?.reception?.ended_rule_label || "").trim();
+      if (label) ENDED_RULE = label;
+    }
   } catch {
-    // 読めなくても続ける（書き戻しの state は closed で代用、転送ルール名は既定のルール⑤）
+    // 読めなくても続ける（書き戻しの state は closed で代用、転送・営業終了ルール名は既定値）
   }
 
   browser = await chromium.launch({ headless: true, args: ["--disable-blink-features=AutomationControlled"] });
