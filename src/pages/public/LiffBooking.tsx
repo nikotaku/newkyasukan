@@ -10,7 +10,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { useStore } from "@/hooks/useStore";
 import { japanBusinessDate } from "../../../supabase/functions/_shared/liffReservationCore";
-import { DEFAULT_GUIDE_INTERVAL_MINUTES } from "@/lib/availability";
+import {
+  bookingIntervalMinutes,
+  SHIFT_END_GRACE_MINUTES,
+} from "@/lib/availability";
 import { getOrCreateLiffRequestKey, rotateLiffRequestKey } from "@/lib/liffRequestKey";
 import {
   breakOverlapsShiftBooking,
@@ -126,7 +129,8 @@ function eligibleShiftTime(shift: Shift, time: string, duration: number): boolea
   if (end <= start) end += 1440;
   const bookingStart = shiftMinutes(time);
   const bookingEnd = bookingStart + duration;
-  if (bookingStart < start || bookingEnd > end) return false;
+  // 退勤時刻の20分後まで予約の終了を受け付ける
+  if (bookingStart < start || bookingEnd > end + SHIFT_END_GRACE_MINUTES) return false;
   if (shift.break_start && shift.break_end) {
     if (breakOverlapsShiftBooking({
       shiftStart: shift.start_time,
@@ -153,7 +157,7 @@ export default function LiffBooking() {
   const [casts, setCasts] = useState<Cast[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
-  const [intervalMinutes, setIntervalMinutes] = useState(DEFAULT_GUIDE_INTERVAL_MINUTES);
+  const [intervalMinutes, setIntervalMinutes] = useState(() => bookingIntervalMinutes(null));
   const [busy, setBusy] = useState(false);
   const [restoringRequest, setRestoringRequest] = useState(false);
   const [error, setError] = useState("");
@@ -234,7 +238,7 @@ export default function LiffBooking() {
           supabase.rpc("get_public_back_rates", { p_store_id: storeId }),
           supabase.from("option_rates").select("option_name, customer_price").eq("store_id", storeId).eq("is_visible", true).eq("liff_booking_enabled", true).order("display_order", { ascending: true }),
           supabase.from("discounts").select("id, name, discount_type, discount_value, eligible_course_type, eligible_duration, min_advance_days, terms").eq("store_id", storeId).eq("is_active", true).eq("public_booking_enabled", true).order("display_order", { ascending: true }),
-          supabase.from("shop_settings").select("guide_interval_minutes").eq("store_id", storeId).limit(1).maybeSingle(),
+          supabase.from("shop_settings").select("guide_interval_minutes, reservation_interval_minutes").eq("store_id", storeId).limit(1).maybeSingle(),
         ]);
         const results = [rateResult, optionResult, couponResult, settingsResult];
         const failure = results.find((item) => item.error)?.error;
@@ -244,11 +248,13 @@ export default function LiffBooking() {
         const maximumReservationDuration = Math.max(240, ...availableRates
           .map((rate) => Number(rate.duration))
           .filter((duration) => Number.isSafeInteger(duration) && duration > 0));
-        const configuredIntervalMinutes = settingsResult.data?.guide_interval_minutes;
-        const currentIntervalMinutes = typeof configuredIntervalMinutes === "number"
-          && Number.isSafeInteger(configuredIntervalMinutes) && configuredIntervalMinutes >= 0
-          ? configuredIntervalMinutes
-          : DEFAULT_GUIDE_INTERVAL_MINUTES;
+        // 予約同士の間隔は店舗設定（reservation_interval_minutes）を基本に、最小10分まで自動で短縮する
+        const configuredReservationInterval = settingsResult.data?.reservation_interval_minutes;
+        const currentIntervalMinutes = bookingIntervalMinutes(
+          typeof configuredReservationInterval === "number"
+            ? configuredReservationInterval
+            : settingsResult.data?.guide_interval_minutes,
+        );
         const reservationDates = getLiffAvailabilitySlotDates(form.businessDate, maximumReservationDuration, currentIntervalMinutes);
         const reservationResults = await Promise.all(reservationDates.map((date) =>
           supabase.rpc("get_reservation_slots", { p_date: date, p_cast_id: null, p_store_id: storeId }),
@@ -318,7 +324,8 @@ export default function LiffBooking() {
       const start = shiftMinutes(shift.start_time);
       let end = shiftMinutes(shift.end_time);
       if (end <= start) end += 1440;
-      for (let minute = start; minute + form.duration <= end; minute += 10) {
+      // 予約の終了は退勤時刻の20分後まで許可
+      for (let minute = start; minute + form.duration <= end + SHIFT_END_GRACE_MINUTES; minute += 10) {
         const hour = Math.floor(minute / 60) % 24;
         const time = `${String(hour).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
         if (!eligibleShiftTime(shift, time, form.duration)) continue;

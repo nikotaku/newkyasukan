@@ -27,7 +27,10 @@ import { z } from "zod";
 import { PublicNavigation } from "@/components/public/PublicNavigation";
 import { useStore } from "@/hooks/useStore";
 import { useStoreContact } from "@/hooks/useStoreContact";
-import { DEFAULT_GUIDE_INTERVAL_MINUTES, guideIntervalMinutes } from "@/lib/availability";
+import {
+  bookingIntervalMinutes,
+  SHIFT_END_GRACE_MINUTES,
+} from "@/lib/availability";
 import { isOnBreak, overlapsBreaks, shiftBreaks } from "@/lib/shiftBreak";
 import { roomFromShifts } from "@/lib/reservationRoom";
 import {
@@ -204,7 +207,8 @@ const BookingReservation = () => {
   const [referralSource, setReferralSource] = useState<string>("");
   const [referralOther, setReferralOther] = useState<string>("");
   const [paymentSettings, setPaymentSettings] = useState<PaymentSetting[]>([]);
-  const [guideInterval, setGuideInterval] = useState(DEFAULT_GUIDE_INTERVAL_MINUTES);
+  // 予約同士の間隔は店舗設定（reservation_interval_minutes）を基本に、最小10分まで自動で短縮する
+  const [bookingInterval, setBookingInterval] = useState(() => bookingIntervalMinutes(null));
   const [currentTime, setCurrentTime] = useState(() => new Date());
 
   useEffect(() => {
@@ -243,13 +247,13 @@ const BookingReservation = () => {
     fetchBanners();
     supabase
       .from("shop_settings")
-      .select("guide_interval_minutes")
+      .select("guide_interval_minutes, reservation_interval_minutes")
       .eq("store_id", storeId)
       .limit(1)
       .maybeSingle()
       .then(({ data }) => {
-        setGuideInterval(
-          guideIntervalMinutes(data?.guide_interval_minutes),
+        setBookingInterval(
+          bookingIntervalMinutes(data?.reservation_interval_minutes ?? data?.guide_interval_minutes),
         );
       });
   }, [storeId]);
@@ -362,7 +366,7 @@ const BookingReservation = () => {
     if (selectedDate && selectedCastId && shifts.length > 0) {
       calculateAvailableTimeSlots();
     }
-  }, [shifts, reservations, duration, selectedDate, selectedCastId, guideInterval, currentTime]);
+  }, [shifts, reservations, duration, selectedDate, selectedCastId, bookingInterval, currentTime]);
 
   // 指名タイプごとの料金を算出（指名なし=none / ネット指名 / 本指名）
   const computePrice = (nomType: string) => {
@@ -552,13 +556,14 @@ const BookingReservation = () => {
     let shiftEnd = shiftEndHour * 60 + shiftEndMinute;
     // 深夜またぎ（終了時刻が開始より前 = 翌日）
     if (shiftEnd <= shiftStart) shiftEnd += 24 * 60;
-    // guideInterval は店舗設定（正本）の案内表示用インターバルから取得済み
+    // bookingInterval は店舗設定（reservation_interval_minutes）を最小10分まで自動短縮した値
     const checkDuration = 60; // Use 60min as default check duration for overview
     const breaks = shiftBreaks(shift, shiftStart);
 
     const slots: { time: string; available: boolean }[] = [];
     const businessDateKey = format(selectedDate, "yyyy-MM-dd");
-    for (let time = shiftStart; time + checkDuration <= shiftEnd; time += 10) {
+    // 退勤時刻の20分後まで予約の終了を受け付ける
+    for (let time = shiftStart; time + checkDuration <= shiftEnd + SHIFT_END_GRACE_MINUTES; time += 10) {
       const hour = Math.floor(time / 60) % 24;
       const minute = time % 60;
       const timeStr = `${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}`;
@@ -569,9 +574,9 @@ const BookingReservation = () => {
 
       const isBooked = castReservations.some(reservation => {
         const resStart = businessMinutes(reservation.start_time);
-        const resEnd = resStart + reservation.duration + guideInterval;
+        const resEnd = resStart + reservation.duration + bookingInterval;
         const newEnd = time + checkDuration;
-        return (time < resEnd && newEnd > resStart);
+        return (time < resEnd && newEnd + bookingInterval > resStart);
       });
 
       slots.push({ time: timeStr, available: !isBooked && !overlapsBreaks(time, time + checkDuration, breaks) });
@@ -692,15 +697,15 @@ const BookingReservation = () => {
     // 深夜またぎ（終了時刻が開始より前 = 翌日）
     if (shiftEnd <= shiftStart) shiftEnd += 24 * 60;
 
-    // 案内表示用インターバル（分）- 予約と予約の間に空ける準備時間
-    // guideInterval は店舗設定（正本）の guide_interval_minutes から取得済み
+    // 予約と予約の間隔は店舗設定（reservation_interval_minutes）を基本に最小10分まで自動で短縮する
+    // bookingInterval は shop_settings（reservation_interval_minutes）から取得済み
 
     // 中休み（休憩）にかかる時間は出さない
     const breaks = shiftBreaks(shift, shiftStart);
 
-    // 10分刻みで可能な時間を生成
+    // 10分刻みで可能な時間を生成（予約の終了は退勤時刻の20分後まで許可）
     const slots: string[] = [];
-    for (let time = shiftStart; time + duration <= shiftEnd; time += 10) {
+    for (let time = shiftStart; time + duration <= shiftEnd + SHIFT_END_GRACE_MINUTES; time += 10) {
       const hour = Math.floor(time / 60) % 24;
       const minute = time % 60;
       const timeStr = `${hour.toString().padStart(2, '0')}:${minute.toString().padStart(2, '0')}`;
@@ -712,13 +717,13 @@ const BookingReservation = () => {
       // この時間帯が予約可能かチェック（インターバルを考慮）
       const isBooked = reservations.some(reservation => {
         const resStart = businessMinutes(reservation.start_time);
-        const resEnd = resStart + reservation.duration + guideInterval; // 予約終了後に案内用インターバルを追加
+        const resEnd = resStart + reservation.duration + bookingInterval; // 予約終了後に最小間隔（最大10分まで自動短縮）を追加
         
         // 新しい予約の終了時刻
         const newEnd = time + duration;
         
-        // 重複チェック（インターバルを含む）
-        return (time < resEnd && newEnd > resStart);
+        // 重複チェック（前後とも間隔を含む。DBトリガー guard_reservation_occupancy と同じ判定）
+        return (time < resEnd && newEnd + bookingInterval > resStart);
       });
 
       if (!isBooked && !overlapsBreaks(time, time + duration, breaks)) {

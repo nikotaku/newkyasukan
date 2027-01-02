@@ -16,7 +16,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { calcPaymentFee, type PaymentSetting } from "../src/lib/paymentFee.js";
 import { verifyActionsIdentity } from "./github-actions-identity.js";
-import { DEFAULT_RESERVATION_INTERVAL_MINUTES, guideIntervalMinutes, isAvailabilitySlotOpen } from "../src/lib/availability.js";
+import { DEFAULT_RESERVATION_INTERVAL_MINUTES, bookingIntervalMinutes, guideIntervalMinutes, isAvailabilitySlotOpen, SHIFT_END_GRACE_MINUTES } from "../src/lib/availability.js";
 import { shiftBreaks } from "../src/lib/shiftBreak.js";
 import { formatMinutes } from "../src/lib/shiftOpenSlots.js";
 import { canonicalRoomName } from "../src/lib/storeRooms.js";
@@ -384,6 +384,7 @@ function openSlotsForShift(
   reservations: Row[],
   duration: number,
   intervalMinutes: number,
+  shiftEndGraceMinutes = 0,
 ): { open_start_times: string[]; free_ranges: Array<{ from: string; to: string }> } {
   const rawStart = minutesOfTime(String(shift.start_time || ""));
   const rawEnd = minutesOfTime(String(shift.end_time || ""));
@@ -413,7 +414,8 @@ function openSlotsForShift(
 
   const step = 10;
   const openMinutes: number[] = [];
-  for (let cursor = shiftStart; cursor + duration <= shiftEnd; cursor += step) {
+  // 予約の終了は退勤時刻の20分後（shiftEndGraceMinutes）まで許可
+  for (let cursor = shiftStart; cursor + duration <= shiftEnd + shiftEndGraceMinutes; cursor += step) {
     const open = isAvailabilitySlotOpen({
       slotStart: cursor,
       duration,
@@ -422,6 +424,7 @@ function openSlotsForShift(
       reservations: castReservations,
       breaks,
       intervalMinutes,
+      shiftEndGraceMinutes,
     });
     if (open) openMinutes.push(cursor);
   }
@@ -436,6 +439,66 @@ function openSlotsForShift(
     }
   }
   return { open_start_times: openMinutes.map((minutes) => formatMinutes(minutes)), free_ranges: freeRanges };
+}
+
+/** 予約が承認済みシフトの出勤時間（終了は+20分まで）に収まるかを調べる。 */
+function shiftCoverageForBooking(
+  shifts: Row[],
+  startMinutes: number,
+  endMinutes: number,
+): { ok: boolean; grace_minutes: number; shift_start: string | null; shift_end: string | null; over_minutes: number; message: string | null } {
+  const approved = shifts.filter((row) => row.status === "scheduled" && row.approval_status === "approved");
+  let latest: { start: number; end: number } | null = null;
+  let blockedByBreak = false;
+  for (const shift of approved) {
+    const rawStart = minutesOfTime(String(shift.start_time || ""));
+    const rawEnd = minutesOfTime(String(shift.end_time || ""));
+    if (rawStart === null || rawEnd === null) continue;
+    const shiftStart = rawStart < 360 ? rawStart + 1440 : rawStart;
+    const shiftEnd = rawEnd <= rawStart ? rawEnd + 1440 : rawEnd;
+    if (shiftStart > startMinutes) continue;
+    if (!latest || shiftEnd > latest.end) latest = { start: shiftStart, end: shiftEnd };
+    if (endMinutes > shiftEnd + SHIFT_END_GRACE_MINUTES) continue;
+    const breaks = shiftBreaks({
+      start_time: String(shift.start_time || ""),
+      end_time: String(shift.end_time || ""),
+      break_start: shift.break_start ?? null,
+      break_end: shift.break_end ?? null,
+    }, shiftStart);
+    if (breaks.some((block) => startMinutes < block.end && endMinutes > block.start)) {
+      blockedByBreak = true;
+      continue;
+    }
+    return {
+      ok: true,
+      grace_minutes: SHIFT_END_GRACE_MINUTES,
+      shift_start: formatMinutes(shiftStart),
+      shift_end: formatMinutes(shiftEnd),
+      over_minutes: Math.max(0, endMinutes - shiftEnd),
+      message: null,
+    };
+  }
+  if (!latest) {
+    return {
+      ok: false,
+      grace_minutes: SHIFT_END_GRACE_MINUTES,
+      shift_start: null,
+      shift_end: null,
+      over_minutes: 0,
+      message: "この日の承認済みシフト（出勤）がありません",
+    };
+  }
+  const overMinutes = Math.max(0, endMinutes - latest.end);
+  return {
+    ok: false,
+    grace_minutes: SHIFT_END_GRACE_MINUTES,
+    shift_start: formatMinutes(latest.start),
+    shift_end: formatMinutes(latest.end),
+    over_minutes: overMinutes,
+    message: blockedByBreak && overMinutes <= SHIFT_END_GRACE_MINUTES
+      ? "シフトの休憩時間にかかっています"
+      : `出勤の終了（${formatMinutes(latest.end)}）を${SHIFT_END_GRACE_MINUTES}分を超えて過ぎています（${overMinutes}分超過）`,
+  };
 }
 
 // ── 料金計算（ReservationForm と同じ規則） ─────────────────────────
@@ -890,7 +953,13 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
           open_start_times: [],
           free_ranges: [],
         };
-      const slots = openSlotsForShift(shift, reservations, duration, settings.guide_interval_minutes);
+      const slots = openSlotsForShift(
+        shift,
+        reservations,
+        duration,
+        bookingIntervalMinutes(settings.reservation_interval_minutes),
+        SHIFT_END_GRACE_MINUTES,
+      );
       entry.shifts.push({
         id: shift.id,
         start: String(shift.start_time || "").slice(0, 5),
@@ -921,6 +990,8 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       duration_minutes: duration,
       interval_minutes: settings.guide_interval_minutes,
       reservation_interval_minutes: settings.reservation_interval_minutes,
+      booking_interval_minutes: bookingIntervalMinutes(settings.reservation_interval_minutes),
+      shift_end_grace_minutes: SHIFT_END_GRACE_MINUTES,
       summary: {
         shifts: shifts.length,
         casts_working: byCast.size,
@@ -968,7 +1039,9 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
     const parsedStart = parseBusinessStart(stringValue(params.start_time) || stringValue(params.startTime));
     if (!parsedStart) throw new ApiError(400, "start_time は HH:MM で指定してください（0:00〜5:59は翌暦日扱い）", "invalid_start_time");
 
-    const [masters, settings] = await Promise.all([loadMasters(store.id), loadPaymentSettings(store.id)]);
+    const [masters, settings, shopSettings] = await Promise.all([loadMasters(store.id), loadPaymentSettings(store.id), loadShopSettings(store.id)]);
+    // 予約同士の間隔は店舗設定（reservation_interval_minutes）を基本に、最小10分まで自動で縮める
+    const bookingInterval = bookingIntervalMinutes(shopSettings.reservation_interval_minutes);
     const cast = masters.casts.find((row) => row.id === castId);
     if (!cast) throw new ApiError(404, "この店舗のセラピストが見つかりません", "cast_not_found");
     if (!cast.is_active) throw new ApiError(400, `${cast.name} さんは現在 is_active=false です`, "cast_inactive");
@@ -1021,18 +1094,21 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
     for (const row of (sameWindow.data || []) as Row[]) {
       const rowMinutes = minutesOfTime(String(row.start_time || ""));
       if (rowMinutes === null) continue;
-      const rowStart = row.reservation_date === storedDate ? rowMinutes : rowMinutes + 1440;
+      // 予約日は暦日で保存される（深夜0〜5時台は翌暦日）ので、営業日で絞って分に直す
+      if (businessDateOf(row) !== date) continue;
+      const rowStart = rowMinutes < 360 ? rowMinutes + 1440 : rowMinutes;
       const rowEnd = rowStart + Number(row.duration || 0) + Number(row.free_service_minutes || 0);
-      if (!(startMinutes < rowEnd && endMinutes > rowStart)) continue;
+      // 前後の間隔（bookingInterval分）を含めて重なりを判定する（DBトリガーと同じ）
+      if (!(startMinutes < rowEnd + bookingInterval && endMinutes + bookingInterval > rowStart)) continue;
       if (row.cast_id === castId) {
-        conflicts.push({ type: "cast_overlap", reservation_id: row.id, customer_name: row.customer_name, start: formatMinutes(rowStart) });
+        conflicts.push({ type: "cast_overlap", reservation_id: row.id, customer_name: row.customer_name, start: formatMinutes(rowStart), end: formatMinutes(rowEnd) });
       }
       if (room && canonicalRoomName(row.room) === room) {
-        conflicts.push({ type: "room_overlap", reservation_id: row.id, customer_name: row.customer_name, start: formatMinutes(rowStart) });
+        conflicts.push({ type: "room_overlap", reservation_id: row.id, customer_name: row.customer_name, start: formatMinutes(rowStart), end: formatMinutes(rowEnd) });
       }
     }
     if (conflicts.some((row) => row.type === "cast_overlap") && !boolValue(params.allow_overlap)) {
-      throw new ApiError(409, "同じセラピストに重なる予約があります。dry_run で確認するか allow_overlap: true を付けてください", "cast_overlap", { conflicts });
+      throw new ApiError(409, "同じセラピストに重なる予約があります（間隔が不足しています）。dry_run で確認するか allow_overlap: true を付けてください", "cast_overlap", { conflicts, booking_interval_minutes: bookingInterval, shift_end_grace_minutes: SHIFT_END_GRACE_MINUTES });
     }
 
     const [customer, history] = await Promise.all([
@@ -1052,6 +1128,18 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
     }
     if (!requestedRoom && room) warnings.push(`room はこの日のシフトの「${room}」で登録します`);
     if (shiftRoomLookup.error) warnings.push(`シフトのルームを読めませんでした（${shiftRoomLookup.error}）`);
+
+    // 出勤時間との突き合わせ（退勤時刻の20分後まで許可）
+    const shiftCoverageResult = await admin()
+      .from("shifts")
+      .select("start_time, end_time, break_start, break_end, status, approval_status")
+      .eq("store_id", store.id)
+      .eq("cast_id", castId)
+      .eq("shift_date", date);
+    const shiftCoverage = shiftCoverageResult.error
+      ? { ok: false, grace_minutes: SHIFT_END_GRACE_MINUTES, shift_start: null, shift_end: null, over_minutes: 0, message: `シフトを読めませんでした（${shiftCoverageResult.error.message}）` }
+      : shiftCoverageForBooking((shiftCoverageResult.data || []) as Row[], startMinutes, endMinutes);
+    if (shiftCoverage.message) warnings.push(shiftCoverage.message);
 
     const payload = {
       store_id: store.id,
@@ -1094,6 +1182,9 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
         price,
         conflicts,
         warnings,
+        booking_interval_minutes: bookingInterval,
+        shift_end_grace_minutes: SHIFT_END_GRACE_MINUTES,
+        shift_coverage: shiftCoverage,
         customer,
         history,
         auto_sms: "dry_run のため送信しません。本登録では status=confirmed の未来の予約に確認SMSが自動送信されます",
@@ -1112,6 +1203,9 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       price,
       conflicts,
       warnings,
+      booking_interval_minutes: bookingInterval,
+      shift_end_grace_minutes: SHIFT_END_GRACE_MINUTES,
+      shift_coverage: shiftCoverage,
       customer,
       history,
       auto_sms: smsWillSend
@@ -1878,7 +1972,13 @@ const actions: Record<string, (ctx: HandlerContext) => Promise<unknown>> = {
       if (!activeCastIds.has(shift.cast_id)) continue;
       const name = shift.casts?.name || masters.casts.find((row) => row.id === shift.cast_id)?.name || "";
       const entry = byCast.get(shift.cast_id) || { cast_name: name, shifts: [], open_start_times: [], free_ranges: [] };
-      const slots = openSlotsForShift(shift, reservations, duration, settings.guide_interval_minutes);
+      const slots = openSlotsForShift(
+        shift,
+        reservations,
+        duration,
+        bookingIntervalMinutes(settings.reservation_interval_minutes),
+        SHIFT_END_GRACE_MINUTES,
+      );
       entry.shifts.push({
         start: formatMinutes((minutesOfTime(String(shift.start_time || "")) ?? 0) < 360 ? (minutesOfTime(String(shift.start_time || "")) ?? 0) + 1440 : minutesOfTime(String(shift.start_time || "")) ?? 0),
         end: String(shift.end_time || "").slice(0, 5),
