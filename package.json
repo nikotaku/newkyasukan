@@ -24,6 +24,7 @@
     "test:therapist-promotion": "node --experimental-strip-types --test tests/therapistPromotion.test.ts tests/promotionPostingStatus.test.ts tests/therapistPromotionNotify.test.ts tests/promotionTaskOwner.test.ts tests/promotionTaskOwnersSql.test.ts",
     "test:booking-notification": "node --experimental-strip-types --test tests/lineBookingNotification.test.ts",
     "test:sms-notification": "node --experimental-strip-types --test tests/smsReplyLineNotification.test.ts",
+    "test:line-settlement": "node --experimental-strip-types --test tests/lineSettlementNotify.test.ts",
     "test:push-notify": "node --experimental-strip-types --test tests/pushNotify.test.ts",
     "test:phone-ai": "node --experimental-strip-types --test tests/phoneAiReception.test.ts",
     "test:store-manual": "node --experimental-strip-types --test tests/storeManual.test.ts",

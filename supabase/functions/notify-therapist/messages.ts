@@ -293,15 +293,17 @@ export function buildSettlementPush(input: { portalUrl: string; snapshot: Settle
   };
 }
 
-export function buildSettlementLineText(snapshot: SettlementSnapshot) {
+export function buildSettlementLineText(snapshot: SettlementSnapshot, portalUrl?: string | null) {
   const shortage = Math.max(0, Math.round(Number(snapshot.shortage ?? 0)));
   const date = snapshot.date ? formatBusinessDateLabel(snapshot.date, "12:00") : "";
+  const link = settlementPortalLink(portalUrl, snapshot.clearance_id);
   if (snapshot.event === "shortage_paid") {
     return [
       `💴 不足分 ${yen(shortage)} を振り込みました`,
       "",
       `${date ? `${date}の精算の` : ""}不足分をお振込みしました。口座への入金をご確認ください`,
-    ].join("\n") + "\n\n📲 マイページをホーム画面に追加して通知をオンにすると、お知らせがスマホに直接届きます";
+    ].join("\n") + (link ? `\n\n▶ マイページで開く\n${link}` : "")
+      + "\n\n📲 マイページをホーム画面に追加して通知をオンにすると、お知らせがスマホに直接届きます";
   }
   return [
     snapshot.re_approved ? "✏️ 精算の内容が直りました" : "✅ 精算が承認されました",
@@ -310,7 +312,15 @@ export function buildSettlementLineText(snapshot: SettlementSnapshot) {
     `💰 お給料 ${yen(snapshot.salary)}`,
     shortage > 0 ? `\n不足分 ${yen(shortage)} は、振込もしくは次回出勤日の相殺になります。マイページの「精算」で受け取り方を選んでください（振込の方は振込先も入力できます）` : "",
     "明細はマイページで見られます",
-  ].filter((line) => line !== "").join("\n") + "\n\n📲 マイページをホーム画面に追加して通知をオンにすると、お知らせがスマホに直接届きます";
+  ].filter((line) => line !== "").join("\n") + (link ? `\n\n▶ マイページで開く\n${link}` : "")
+    + "\n\n📲 マイページをホーム画面に追加して通知をオンにすると、お知らせがスマホに直接届きます";
+}
+
+// マイページの精算の画面（不足分の受け取り方を選ぶ）をLINEからそのまま開けるURL
+function settlementPortalLink(portalUrl: string | null | undefined, clearanceId: string | undefined) {
+  if (!portalUrl || !portalUrl.startsWith("/therapist/")) return "";
+  const separator = portalUrl.includes("?") ? "&" : "?";
+  return `https://enka-salon.jp${portalUrl}${clearanceId ? `${separator}settlement=${clearanceId}` : ""}`;
 }
 
 /** LINEグループ用（マイページの通知をまだ設定していないセラピストだけ） */
