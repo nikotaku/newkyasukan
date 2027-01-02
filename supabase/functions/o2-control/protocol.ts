@@ -414,6 +414,110 @@ export type O2DmMessage = {
   created_at: string | null;
 };
 
+// ─── セラピストマイページからのDM返信（送信） ───
+// 実際のO2のチャット画面（/cast/dm/chat/）のスクリプトで確認した送信API:
+//   POST /api/dm/send.php  Content-Type: application/json
+//     body: { conversation_id: <会話id>, message: <本文>, image_url?: <画像URL|null> }
+//   成功: { success: true, message: { id, created_at }, dm_remaining?: <今日の残り通数> }
+//   失敗: HTTP 4xx と { success: false, error: "Unauthorized" | "Not a participant" | "Invalid conversation_id" | ... }
+//   DMは1日100通まで（/api/dm/remaining.php → { success, remaining, limit, used }。画面の「残り N / 100」）
+//   会話を開くとチャット画面は /api/dm/read.php（{ conversation_id }）で既読にする
+export const O2_DM_MESSAGE_MAX = 2000;
+export const O2_DM_SEND_EMPTY_ERROR = "メッセージを入力してください";
+export const O2_DM_SEND_TOO_LONG_ERROR = `メッセージは${O2_DM_MESSAGE_MAX}文字以内で入力してください`;
+export const O2_DM_SEND_NOT_PARTICIPANT_ERROR = "このDMには返信できません";
+export const O2_DM_SEND_INVALID_ERROR = "DMの指定が正しくありません";
+export const O2_DM_SEND_LIMIT_ERROR =
+  "今日のDM送信上限（100通）に達しました。明日また返信できます";
+export const O2_DM_SEND_BLOCKED_ERROR =
+  "このDMには返信できません（相手のアカウントが停止中などの可能性があります）";
+export const O2_DM_SEND_LOGIN_FAILED_ERROR =
+  "O2にログインできませんでした。O2のパスワードが変わっていないか確認してください。変わっている場合はお店にご連絡ください";
+export const O2_DM_SEND_FAILED_ERROR =
+  "DMを送信できませんでした。時間をおいてもう一度お試しいただくか、O2で直接返信してください";
+
+/** 返信の入力を整える。前後の空白は送らない（O2の画面も trim してから送る） */
+export function validateDmReply(
+  raw: unknown,
+): { text: string | null; error: string | null } {
+  const text = typeof raw === "string" ? raw.replace(/\r\n?/g, "\n").trim() : "";
+  if (!text) return { text: null, error: O2_DM_SEND_EMPTY_ERROR };
+  if (text.length > O2_DM_MESSAGE_MAX)
+    return { text: null, error: O2_DM_SEND_TOO_LONG_ERROR };
+  return { text, error: null };
+}
+
+export type O2DmSendOutcome =
+  | {
+      ok: true;
+      id: string | null;
+      created_at: string | null;
+      remaining: number | null;
+    }
+  | {
+      ok: false;
+      kind:
+        | "login_failed"
+        | "not_participant"
+        | "invalid"
+        | "limit"
+        | "blocked"
+        | "failed";
+      error: string;
+    };
+
+/** /api/dm/send.php の応答（HTTPステータスとJSON）を画面に返す結果に変える */
+export function o2DmSendOutcome(
+  httpStatus: number,
+  raw: unknown,
+): O2DmSendOutcome {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<
+    string,
+    unknown
+  >;
+  if (data.success === true) {
+    const m = (data.message && typeof data.message === "object"
+      ? data.message
+      : {}) as Record<string, unknown>;
+    const id = m.id !== undefined && m.id !== null ? String(m.id) : "";
+    const remaining = Number(data.dm_remaining);
+    return {
+      ok: true,
+      id: id && id !== "null" ? id : null,
+      created_at:
+        typeof m.created_at === "string" && m.created_at.trim()
+          ? m.created_at.trim()
+          : null,
+      remaining:
+        data.dm_remaining !== undefined &&
+        Number.isFinite(remaining) &&
+        remaining >= 0
+          ? Math.floor(remaining)
+          : null,
+    };
+  }
+  const err = typeof data.error === "string" ? data.error.trim() : "";
+  if (httpStatus === 401 || /unauthori[sz]ed|login required|セッション/i.test(err))
+    return {
+      ok: false,
+      kind: "login_failed",
+      error: O2_DM_SEND_LOGIN_FAILED_ERROR,
+    };
+  if (httpStatus === 403 || /not a participant|forbidden/i.test(err))
+    return {
+      ok: false,
+      kind: "not_participant",
+      error: O2_DM_SEND_NOT_PARTICIPANT_ERROR,
+    };
+  if (/invalid conversation_id/i.test(err))
+    return { ok: false, kind: "invalid", error: O2_DM_SEND_INVALID_ERROR };
+  if (httpStatus === 429 || /limit|上限|reached/i.test(err))
+    return { ok: false, kind: "limit", error: O2_DM_SEND_LIMIT_ERROR };
+  if (/suspend|block|停止|ブロック/i.test(err))
+    return { ok: false, kind: "blocked", error: O2_DM_SEND_BLOCKED_ERROR };
+  return { ok: false, kind: "failed", error: O2_DM_SEND_FAILED_ERROR };
+}
+
 export function normalizeDmMessages(
   raw: unknown,
   myCastId?: number | string | null,

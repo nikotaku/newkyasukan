@@ -1,4 +1,7 @@
 // セラピストマイページ「O2のDM」の日時表示。O2のDM APIは日本時間の "YYYY-MM-DD HH:mm:ss" で返す。
+// 返信の上限文字数（Edge Function 側の validateDmReply と同じ値。テストで一致を確認している）
+export const O2_DM_REPLY_MAX = 2000;
+
 export function o2DmDate(value: string | null | undefined): Date | null {
   if (!value) return null;
   const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/.exec(value.trim());

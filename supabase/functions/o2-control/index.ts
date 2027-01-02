@@ -14,6 +14,9 @@ import {
   memberIds,
   normalizeDmConversations,
   normalizeDmMessages,
+  validateDmReply,
+  o2DmSendOutcome,
+  O2_DM_SEND_FAILED_ERROR,
   type O2DmConversation,
   type Form,
   type VerificationMail,
@@ -64,7 +67,7 @@ const checked = <T>(result: { data: T; error: unknown }) => {
   return result.data;
 };
 type Session = { cookies: Record<string, string>; url?: string };
-type Page = { html: string; url: string };
+type Page = { html: string; url: string; status?: number };
 class O2Session {
   state: Session;
   constructor(state?: Session) {
@@ -74,6 +77,7 @@ class O2Session {
     url: string,
     init: RequestInit = {},
     jsonResponse = false,
+    allowErrorStatus = false,
   ): Promise<Page> {
     url = safeUrl(url);
     for (let n = 0; n < 8; n++) {
@@ -102,11 +106,12 @@ class O2Session {
         if ([301, 302, 303].includes(response.status)) init = {};
         continue;
       }
-      if (!response.ok) fail(`02への接続に失敗しました（${response.status}）`);
+      if (!response.ok && !allowErrorStatus)
+        fail(`02への接続に失敗しました（${response.status}）`);
       const html = await response.text();
       if (!jsonResponse) assertPage(html);
       this.state.url = url;
-      return { html, url };
+      return { html, url, status: response.status };
     }
     return fail("02の画面遷移が完了しませんでした");
   }
@@ -1378,6 +1383,99 @@ async function castDmHistory(
     return json({ status: "error", messages: [], truncated: false, message: DM_FETCH_FAILED });
   }
 }
+// DMの返信（送信）。O2のチャット画面が使う POST /api/dm/send.php をそのまま呼ぶ。
+// 送信に成功したら、O2で開いて返信したときと同じくその会話を既読にし（best-effort）、
+// 一覧キャッシュ（o2_dm_cache）を捨てて次回の取得で最新の最後のメッセージ・未読数が返るようにする。
+async function dmPostJson(
+  session: O2Session,
+  path: string,
+  body: Record<string, unknown>,
+): Promise<{ status: number; data: unknown }> {
+  const page = await session.request(
+    safeUrl(path),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    },
+    true,
+    true,
+  );
+  let data: unknown = null;
+  try {
+    data = JSON.parse(page.html);
+  } catch {
+    data = null;
+  }
+  return { status: page.status ?? 0, data };
+}
+async function castDmSend(
+  cast: { id: string; store_id: string },
+  conversationId: unknown,
+  messageRaw: unknown,
+) {
+  const replyJson = (status: DmSummaryStatus, message: string) =>
+    json({ status, sent: null, dm_remaining: null, message });
+  const cid =
+    typeof conversationId === "number"
+      ? String(conversationId)
+      : typeof conversationId === "string"
+        ? conversationId.trim()
+        : "";
+  if (!/^\d{1,12}$/.test(cid))
+    return replyJson("error", "DMの指定が正しくありません");
+  const reply = validateDmReply(messageRaw);
+  if (reply.error || !reply.text)
+    return replyJson("error", reply.error ?? "メッセージを入力してください");
+  const cred = await dmCastCredentials(cast.id, cast.store_id);
+  if (!cred?.login_id || !cred.password)
+    return replyJson("not_configured", DM_NOT_CONFIGURED);
+  try {
+    const session = await dmLogin(cred);
+    const { status, data } = await dmPostJson(
+      session,
+      `${BASE}/api/dm/send.php`,
+      { conversation_id: Number(cid), message: reply.text },
+    );
+    const outcome = o2DmSendOutcome(status, data);
+    if (!outcome.ok)
+      return replyJson(
+        outcome.kind === "login_failed" ? "login_failed" : "error",
+        outcome.error,
+      );
+    // 返信した会話は「O2で開いて返信した」のと同じく既読にする（失敗しても送信は成功のまま）
+    try {
+      await dmPostJson(session, `${BASE}/api/dm/read.php`, {
+        conversation_id: Number(cid),
+      });
+    } catch {
+      /* 既読にできなくても返信自体は届いている */
+    }
+    const cleared = await admin
+      .from("o2_dm_cache")
+      .delete()
+      .eq("cast_id", cast.id);
+    if (cleared.error)
+      console.error("o2_dm_cache delete failed", cleared.error.message);
+    return json({
+      status: "ok",
+      sent: {
+        id: outcome.id ?? `sent-${Date.now()}`,
+        mine: true,
+        body: reply.text,
+        image_url: null,
+        sticker_url: null,
+        created_at: outcome.created_at,
+      },
+      dm_remaining: outcome.remaining,
+      message: null,
+    });
+  } catch (e) {
+    if (e instanceof DmStateError) return replyJson(e.status, e.message);
+    console.error("cast-dm-send failed", message(e));
+    return replyJson("error", O2_DM_SEND_FAILED_ERROR);
+  }
+}
 async function handleCastDm(payload: Record<string, any>) {
   const token = typeof payload.p_token === "string" ? payload.p_token.trim() : "";
   if (!token || token.length > 256)
@@ -1394,6 +1492,8 @@ async function handleCastDm(payload: Record<string, any>) {
     return json({ error: "無効またはアーカイブ済みのリンクです" }, 401);
   if (payload.action === "cast-dm-history")
     return await castDmHistory(cast, payload.conversation_id);
+  if (payload.action === "cast-dm-send")
+    return await castDmSend(cast, payload.conversation_id, payload.message);
   return await castDmSummary(cast, payload.refresh === true);
 }
 Deno.serve(async (req) => {
@@ -1403,7 +1503,11 @@ Deno.serve(async (req) => {
     const payload = await req.json();
     const { action, storeId } = payload;
     if (action === "ingest") return await ingest(req, payload);
-    if (action === "cast-dm" || action === "cast-dm-history")
+    if (
+      action === "cast-dm" ||
+      action === "cast-dm-history" ||
+      action === "cast-dm-send"
+    )
       return await handleCastDm(payload);
     if (action === "worker") {
       const valid = checked(

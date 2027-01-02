@@ -6,9 +6,20 @@ import {
   normalizeDmMessages,
   o2DmChatUrl,
   o2DmMediaUrl,
+  validateDmReply,
+  o2DmSendOutcome,
   O2_DM_HISTORY_LIMIT,
+  O2_DM_MESSAGE_MAX,
+  O2_DM_SEND_EMPTY_ERROR,
+  O2_DM_SEND_TOO_LONG_ERROR,
+  O2_DM_SEND_NOT_PARTICIPANT_ERROR,
+  O2_DM_SEND_INVALID_ERROR,
+  O2_DM_SEND_LIMIT_ERROR,
+  O2_DM_SEND_BLOCKED_ERROR,
+  O2_DM_SEND_LOGIN_FAILED_ERROR,
+  O2_DM_SEND_FAILED_ERROR,
 } from "../supabase/functions/o2-control/protocol.ts";
-import { formatO2DmTime, o2DmDate } from "../src/lib/therapistO2DmFormat.ts";
+import { formatO2DmTime, o2DmDate, O2_DM_REPLY_MAX } from "../src/lib/therapistO2DmFormat.ts";
 
 test("O2のDM一覧を画面用に整え、返信リンクとアバターURLを作る", () => {
   const raw = {
@@ -126,7 +137,9 @@ test("o2-control に本人トークンで自分のDMだけ読む action があ�
     new URL("../supabase/functions/o2-control/index.ts", import.meta.url),
     "utf8",
   );
-  assert.ok(source.includes('action === "cast-dm" || action === "cast-dm-history"'));
+  assert.ok(source.includes('action === "cast-dm"'));
+  assert.ok(source.includes('action === "cast-dm-history"'));
+  assert.ok(source.includes('action === "cast-dm-send"'));
   assert.ok(source.includes("handleCastDm(payload)"));
   // マイページのトークン（casts.access_token）で本人を確かめる
   assert.ok(source.includes('.eq("access_token", token)'));
@@ -139,4 +152,116 @@ test("o2-control に本人トークンで自分のDMだけ読む action があ�
   const dmSection = source.slice(source.indexOf("async function fetchCastDmSummary"), source.indexOf("Deno.serve("));
   assert.ok(!/password\s*:/.test(dmSection));
   assert.ok(!dmSection.includes("cred.password") || dmSection.includes("!cred.password"));
+});
+
+test("DMの返信の入力を確かめる（空・空白だけ・長すぎる・前後の空白）", () => {
+  for (const empty of ["", "   ", "\n\t ", null, undefined, 123]) {
+    const r = validateDmReply(empty);
+    assert.equal(r.text, null);
+    assert.equal(r.error, O2_DM_SEND_EMPTY_ERROR);
+  }
+  const ok = validateDmReply("  明日の20時から空いています！\n予約お待ちしています  ");
+  assert.equal(ok.error, null);
+  assert.equal(ok.text, "明日の20時から空いています！\n予約お待ちしています");
+  // Windowsの改行は \n にそろえる
+  assert.equal(validateDmReply("1行目\r\n2行目").text, "1行目\n2行目");
+  // 上限ちょうどは送れる、超えたら送れない
+  const max = "あ".repeat(O2_DM_MESSAGE_MAX);
+  assert.equal(validateDmReply(max).error, null);
+  assert.equal(validateDmReply(max).text?.length, O2_DM_MESSAGE_MAX);
+  const over = validateDmReply("あ".repeat(O2_DM_MESSAGE_MAX + 1));
+  assert.equal(over.text, null);
+  assert.equal(over.error, O2_DM_SEND_TOO_LONG_ERROR);
+});
+
+test("返信の文字数上限は画面と Edge Function で同じ", () => {
+  assert.equal(O2_DM_REPLY_MAX, O2_DM_MESSAGE_MAX);
+});
+
+test("O2のDM送信の成功応答（メッセージid・日時・残り通数）を読む", () => {
+  const outcome = o2DmSendOutcome(200, {
+    success: true,
+    message: { id: 98765, created_at: "2027-01-02 15:30:00" },
+    dm_remaining: 99,
+  });
+  assert.deepEqual(outcome, {
+    ok: true,
+    id: "98765",
+    created_at: "2027-01-02 15:30:00",
+    remaining: 99,
+  });
+  // dm_remaining が無い/数値でないときは null
+  const noRemaining = o2DmSendOutcome(200, { success: true, message: { id: 1, created_at: "" } });
+  assert.ok(noRemaining.ok);
+  assert.equal(noRemaining.ok && noRemaining.remaining, null);
+  assert.equal(noRemaining.ok && noRemaining.created_at, null);
+  const zero = o2DmSendOutcome(200, { success: true, message: { id: 2, created_at: "2027-01-02 15:31:00" }, dm_remaining: 0 });
+  assert.equal(zero.ok && zero.remaining, 0);
+});
+
+test("O2のDM送信の失敗を分かりやすい日本語の理由にする", () => {
+  // 実際にO2が返した応答（未ログイン401・会話に参加していない403・不正な会話id400）
+  const unauth = o2DmSendOutcome(401, { success: false, error: "Unauthorized" });
+  assert.deepEqual(unauth, { ok: false, kind: "login_failed", error: O2_DM_SEND_LOGIN_FAILED_ERROR });
+  const notPart = o2DmSendOutcome(403, { success: false, error: "Not a participant" });
+  assert.deepEqual(notPart, { ok: false, kind: "not_participant", error: O2_DM_SEND_NOT_PARTICIPANT_ERROR });
+  const invalid = o2DmSendOutcome(400, { success: false, error: "Invalid conversation_id" });
+  assert.deepEqual(invalid, { ok: false, kind: "invalid", error: O2_DM_SEND_INVALID_ERROR });
+  const limit = o2DmSendOutcome(200, { success: false, error: "Daily limit reached" });
+  assert.deepEqual(limit, { ok: false, kind: "limit", error: O2_DM_SEND_LIMIT_ERROR });
+  const limitJa = o2DmSendOutcome(200, { success: false, error: "送信上限に達しました" });
+  assert.equal(limitJa.ok === false && limitJa.kind, "limit");
+  const blocked = o2DmSendOutcome(200, { success: false, error: "This user is suspended" });
+  assert.deepEqual(blocked, { ok: false, kind: "blocked", error: O2_DM_SEND_BLOCKED_ERROR });
+  // JSONでない応答（障害時のHTMLなど）は一般的な失敗メッセージ
+  const broken = o2DmSendOutcome(502, null);
+  assert.deepEqual(broken, { ok: false, kind: "failed", error: O2_DM_SEND_FAILED_ERROR });
+  // 成功フラグが無いJSONも失敗として扱う（勝手に成功にしない）
+  const noSuccess = o2DmSendOutcome(200, { message: { id: 1 } });
+  assert.equal(noSuccess.ok, false);
+});
+
+test("o2-control の cast-dm-send は O2の送信APIを呼び、送信成功時だけ既読と一覧キャッシュの更新をする", () => {
+  const source = readFileSync(
+    new URL("../supabase/functions/o2-control/index.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(source.includes("/api/dm/send.php"));
+  assert.ok(source.includes("validateDmReply(messageRaw)"));
+  assert.ok(source.includes("o2DmSendOutcome(status, data)"));
+  // 送る本文は trim したものだけ（パスワードなどは送らない）
+  const sendFn = source.slice(source.indexOf("async function castDmSend("), source.indexOf("async function handleCastDm("));
+  assert.ok(sendFn.includes("message: reply.text"));
+  assert.ok(sendFn.includes("/api/dm/read.php"));
+  assert.ok(sendFn.includes('.from("o2_dm_cache")'));
+  assert.ok(sendFn.includes("outcome.kind === \"login_failed\" ? \"login_failed\" : \"error\""));
+  // 既読・キャッシュ更新は送信成功のあと（送信の結果を返す前に必ず成功していた場合だけ通る）
+  assert.ok(sendFn.indexOf("/api/dm/send.php") < sendFn.indexOf("/api/dm/read.php"));
+  assert.ok(sendFn.indexOf("if (!outcome.ok)") < sendFn.indexOf("/api/dm/read.php"));
+  // 閲覧（history）の経路は今までどおり既読も送信もしない
+  const histFn = source.slice(source.indexOf("async function castDmHistory("), source.indexOf("// DMの返信（送信）"));
+  assert.ok(!histFn.includes("/api/dm/send.php"));
+  assert.ok(!histFn.includes("/api/dm/read.php"));
+  assert.ok(histFn.includes("/cast/dm/history.php?conversation_id="));
+});
+
+test("マイページのO2のDMは会話の中に返信欄と送信ボタンを持ち、二重送信を防ぐ", () => {
+  const component = readFileSync(
+    new URL("../src/components/therapist/TherapistSnsO2Dm.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.ok(component.includes("sendO2DmReply(token, conv.id, text)"));
+  assert.ok(component.includes("action: \"cast-dm-send\"") || component.includes("sendO2DmReply("));
+  assert.ok(component.includes("maxLength={O2_DM_REPLY_MAX}"));
+  assert.ok(component.includes("disabled={sending || !replyText.trim()}"));
+  assert.ok(component.includes("if (sendingId) return;"));
+  assert.ok(component.includes("setReplyText"));
+  assert.ok(component.includes("action: \"cast-dm-history\""));
+  // 送信中はスピナーと「送信中」を出し、ボタンを無効にする
+  assert.ok(component.includes("<Loader2 size={14} className=\"animate-spin\" />"));
+  assert.ok(component.includes("sending ? \"送信中\" : \"返信\""));
+  // 送信できない相手には入力欄を出さない
+  assert.ok(component.includes("conv.can_send ?"));
+  // 返信できるようになったので、画面下の案内は「返信はO2で」に戻さない
+  assert.ok(!component.includes("返信は「O2で開いて返信する」から"));
 });
