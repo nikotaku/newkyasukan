@@ -1,14 +1,17 @@
 // セラピストマイページ「SNS」タブの「O2のDM」。
 // 受信一覧・未読数・最終メッセージを表示し、タップで「既読をつけずに」履歴を見られる
-// （O2の history.php は既読をつけない）。返信は「O2で開いて返信する」から O2 の画面へ。
-// データは src/lib/therapistO2Dm.ts（Edge Function o2-control の cast-dm / cast-dm-history）。
+// （O2の history.php は既読をつけない）。開いた会話の中の入力欄から、そのセラピスト本人の
+// O2アカウントとしてそのまま返信を送れる（cast-dm-send）。
+// データは src/lib/therapistO2Dm.ts（Edge Function o2-control の cast-dm / cast-dm-history / cast-dm-send）。
 import { useState } from "react";
-import { ChevronDown, ChevronUp, ExternalLink, Loader2, MessageCircle, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronUp, ExternalLink, Loader2, MessageCircle, RefreshCw, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   callO2Dm,
   formatO2DmTime,
   O2_DM_HOME_URL,
+  O2_DM_REPLY_MAX,
+  sendO2DmReply,
   type O2DmConversation,
   type O2DmHistory,
   type O2DmSummary,
@@ -50,6 +53,14 @@ export function TherapistSnsO2Dm({
   const [openId, setOpenId] = useState<string | null>(null);
   const [histories, setHistories] = useState<Record<string, O2DmHistory>>({});
   const [historyLoadingId, setHistoryLoadingId] = useState<string | null>(null);
+  // 返信の入力中の文（開いている会話のものだけを1つ持つ）
+  const [replyText, setReplyText] = useState("");
+  const [sendingId, setSendingId] = useState<string | null>(null);
+  const [sendFeedback, setSendFeedback] = useState<{
+    convId: string;
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
 
   const loadHistory = async (conv: O2DmConversation) => {
     if (openId === conv.id) {
@@ -57,6 +68,8 @@ export function TherapistSnsO2Dm({
       return;
     }
     setOpenId(conv.id);
+    setReplyText("");
+    setSendFeedback(null);
     if (histories[conv.id]) return;
     setHistoryLoadingId(conv.id);
     try {
@@ -78,6 +91,83 @@ export function TherapistSnsO2Dm({
       }));
     } finally {
       setHistoryLoadingId(null);
+    }
+  };
+
+  const sendReply = async (conv: O2DmConversation) => {
+    if (sendingId) return;
+    const text = replyText.trim();
+    if (!text) {
+      setSendFeedback({ convId: conv.id, kind: "error", text: "メッセージを入力してください" });
+      return;
+    }
+    if (text.length > O2_DM_REPLY_MAX) {
+      setSendFeedback({
+        convId: conv.id,
+        kind: "error",
+        text: `メッセージは${O2_DM_REPLY_MAX}文字以内で入力してください`,
+      });
+      return;
+    }
+    setSendingId(conv.id);
+    setSendFeedback(null);
+    try {
+      const res = await sendO2DmReply(token, conv.id, text);
+      if (res.status !== "ok" || !res.sent) {
+        setSendFeedback({
+          convId: conv.id,
+          kind: "error",
+          text: res.message || "DMを送信できませんでした",
+        });
+        return;
+      }
+      const sent = res.sent;
+      setReplyText((cur) => (cur.trim() === text ? "" : cur));
+      setSendFeedback({
+        convId: conv.id,
+        kind: "ok",
+        text:
+          res.dm_remaining !== null && res.dm_remaining <= 10
+            ? `送信しました（今日の残り ${res.dm_remaining}通）`
+            : "送信しました",
+      });
+      // 最新の履歴を取り直して、送った内容が見えるようにする（ここでは既読をつけるAPIは呼ばない）。
+      // 取り直しに失敗しても、送った内容は手元の履歴に足して見えるようにする。
+      try {
+        const hist = await callO2Dm<O2DmHistory>({
+          action: "cast-dm-history",
+          p_token: token,
+          conversation_id: conv.id,
+        });
+        setHistories((prev) => ({
+          ...prev,
+          [conv.id]:
+            hist.status === "ok" && !hist.messages.some((m) => m.id === sent.id)
+              ? { ...hist, messages: [...hist.messages, sent] }
+              : hist,
+        }));
+      } catch {
+        setHistories((prev) => {
+          const cur = prev[conv.id];
+          if (!cur || cur.status !== "ok") return prev;
+          return {
+            ...prev,
+            [conv.id]: {
+              ...cur,
+              messages: [...cur.messages.filter((m) => m.id !== sent.id), sent],
+            },
+          };
+        });
+      }
+      onReload(true);
+    } catch (e) {
+      setSendFeedback({
+        convId: conv.id,
+        kind: "error",
+        text: e instanceof Error ? e.message : "DMを送信できませんでした",
+      });
+    } finally {
+      setSendingId(null);
     }
   };
 
@@ -159,6 +249,8 @@ export function TherapistSnsO2Dm({
               {conversations.map((conv) => {
                 const open = openId === conv.id;
                 const hist = histories[conv.id];
+                const sending = sendingId === conv.id;
+                const fb = sendFeedback?.convId === conv.id ? sendFeedback : null;
                 return (
                   <div key={conv.id} className="overflow-hidden rounded-lg border bg-background">
                     <button
@@ -271,6 +363,63 @@ export function TherapistSnsO2Dm({
                             {hist.message || "このDMの内容を取得できませんでした"}
                           </p>
                         )}
+                        {hist && hist.status === "ok" && (
+                          conv.can_send ? (
+                            <div className="space-y-1.5 rounded-lg border bg-background p-2">
+                              <div className="flex items-end gap-1.5">
+                                <textarea
+                                  value={replyText}
+                                  onChange={(e) => {
+                                    setReplyText(e.target.value);
+                                    if (fb?.kind === "error") setSendFeedback(null);
+                                  }}
+                                  rows={2}
+                                  maxLength={O2_DM_REPLY_MAX}
+                                  disabled={sending}
+                                  placeholder={`${conv.partner.name}さんへ返信…`}
+                                  aria-label={`${conv.partner.name}さんへ返信するメッセージ`}
+                                  className="min-h-[44px] flex-1 resize-none rounded-md border bg-background px-2.5 py-2 text-xs leading-relaxed outline-none focus:ring-2 focus:ring-primary/40 disabled:opacity-60"
+                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="h-9 shrink-0 px-3"
+                                  onClick={() => void sendReply(conv)}
+                                  disabled={sending || !replyText.trim()}
+                                >
+                                  {sending ? (
+                                    <Loader2 size={14} className="animate-spin" />
+                                  ) : (
+                                    <Send size={13} className="mr-1" />
+                                  )}
+                                  {sending ? "送信中" : "返信"}
+                                </Button>
+                              </div>
+                              <div className="flex items-center justify-between gap-2">
+                                <p
+                                  className={`text-[10px] leading-snug ${
+                                    fb?.kind === "error"
+                                      ? "text-destructive"
+                                      : fb?.kind === "ok"
+                                        ? "text-emerald-600"
+                                        : "text-muted-foreground"
+                                  }`}
+                                >
+                                  {fb
+                                    ? fb.text
+                                    : "送信するとO2のDMとして相手に届きます"}
+                                </p>
+                                <p className="shrink-0 text-[10px] text-muted-foreground">
+                                  {replyText.length}/{O2_DM_REPLY_MAX}
+                                </p>
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="rounded-lg border bg-background p-2 text-[11px] text-muted-foreground">
+                              この相手にはO2側の設定により返信できません。O2で確認してください。
+                            </p>
+                          )
+                        )}
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-[10px] text-muted-foreground">ここで見ても既読にはなりません</p>
                           <Button size="sm" variant="outline" className="h-8" asChild>
@@ -293,7 +442,7 @@ export function TherapistSnsO2Dm({
             </p>
           )}
           <p className="text-[11px] text-muted-foreground">
-            この画面では既読になりません。返信は「O2で開いて返信する」から（O2で開くと既読になります）。
+            見るだけでは既読になりません。ここから返信するとO2のDMとして送信され、そのDMは既読になります。
           </p>
         </>
       )}

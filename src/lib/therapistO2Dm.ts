@@ -1,12 +1,13 @@
 // セラピストマイページの「SNS」タブに出す O2（m-sns.net）のDM。
 // キャスト本人のマイページトークン（p_token）で Edge Function o2-control の
-// action=cast-dm（一覧・未読数）／cast-dm-history（既読にせず履歴を読む）を呼ぶ。
+// action=cast-dm（一覧・未読数）／cast-dm-history（既読にせず履歴を読む）／
+// cast-dm-send（O2のDMとして返信を送る）を呼ぶ。
 // 返ってくるのは本人のO2 DMだけ（O2へのログインはサーバー側で本人の認証情報を使う）。
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { formatO2DmTime, o2DmDate } from "@/lib/therapistO2DmFormat";
+import { formatO2DmTime, o2DmDate, O2_DM_REPLY_MAX } from "@/lib/therapistO2DmFormat";
 
-export { formatO2DmTime, o2DmDate };
+export { formatO2DmTime, o2DmDate, O2_DM_REPLY_MAX };
 
 export const O2_DM_HOME_URL = "https://m-sns.net/cast/dm/";
 
@@ -55,6 +56,26 @@ export interface O2DmHistory {
   messages: O2DmHistoryMessage[];
   truncated: boolean;
   message: string | null;
+}
+
+export interface O2DmSendResult {
+  status: O2DmStatus;
+  sent: O2DmHistoryMessage | null;
+  dm_remaining: number | null;
+  message: string | null;
+}
+
+export async function sendO2DmReply(
+  token: string,
+  conversationId: string,
+  message: string,
+): Promise<O2DmSendResult> {
+  return callO2Dm<O2DmSendResult>({
+    action: "cast-dm-send",
+    p_token: token,
+    conversation_id: conversationId,
+    message,
+  });
 }
 
 export async function callO2Dm<T>(body: Record<string, unknown>): Promise<T> {
