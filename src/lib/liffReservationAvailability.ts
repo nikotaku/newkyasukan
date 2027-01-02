@@ -1,3 +1,5 @@
+import { SHIFT_END_GRACE_MINUTES } from "./availability.ts";
+
 export type LiffAvailabilityReservation = {
   cast_id: string | null;
   reservation_date: string;
@@ -109,7 +111,7 @@ function resolveReservationRoom(
     let shiftEnd = businessMinutes(shift.end_time);
     if (!Number.isFinite(shiftStart) || !Number.isFinite(shiftEnd)) continue;
     if (shiftEnd <= shiftStart) shiftEnd += 1440;
-    if (shiftStart > bookingStart || shiftEnd < bookingEnd) continue;
+    if (shiftStart > bookingStart || shiftEnd + SHIFT_END_GRACE_MINUTES < bookingEnd) continue;
     if (shift.break_start && shift.break_end && breakOverlapsShiftBooking({
       shiftStart: shift.start_time,
       breakStart: shift.break_start,
